@@ -14,6 +14,17 @@ fold_*.png
 shade*.png
 *.log
 *.tmp
+*_ui.xml
+vp.xml
+tools/adbw.sh
+
+# Signing keys (never commit)
+signing/
+*.keystore
+*.jks
+*.p12
+*.pk8
+*.pem
 
 # IDE & OS metadata
 .idea/
@@ -22,4 +33,3 @@ shade*.png
 .DS_Store
 Thumbs.db
 local.properties
-tools/adbw.sh

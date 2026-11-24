@@ -7,7 +7,11 @@
 - **技术栈**：纯 Java 17（`javac --release 17`）+ Android Framework 原生 View API + C++17 JNI（MNN-LLM）。**无 Gradle、无 Kotlin、无 AndroidX、无 Compose、无 Material3 / Miuix**。
 - **禁止引用 `R.*`**：`build.sh` 中 `javac` 仅编译 `src/` 下源码，未将 `build/gen` 纳入编译路径。所有 UI 布局、Drawable、图标与样式必须采用纯 Java View / Canvas / Drawable 实现。
 - **跨进程配置契约**：`MainActivity` 不得直接读写 `SharedPreferences`；所有配置读写必须通过 `ContentResolver.call(content://com.localai.notif.provider, ...)` 与独立 `:inference` 进程的 `InferenceProvider` 通信，并在后台线程调用、回主线程前检查 `isFinishing() || isDestroyed()`。
-- **修改边界**：改动设置页时不要波及 Xposed Hook（`ModuleMain` / `NotificationSummaries` / `SystemUi*` / `PrioritySectionFrame`）、`InferenceProvider` 或 `AndroidManifest.xml`；运行 `build.sh` 会先 `rm -rf build dist`，如需保留旧 APK 请先备份 `dist/`。
+- **修改边界**：改动设置页时不要波及 Xposed Hook（`ModuleMain` / `NotificationSummaries` / `SystemUi*` / `PrioritySectionFrame`）、`InferenceProvider` 或 `AndroidManifest.xml`。
+- **签名与构建契约（严禁回退或泄漏密钥）**：
+  - `build.sh` 兼容 Windows Git Bash 与 Linux（Ubuntu CI），仅清理 `build/`、保留 `dist/` 既有 APK，支持通过 `DIST_DIR` 指定临时输出目录；修改 `build.sh` 时必须保持 Linux 兼容性。
+  - **本地签名**：`build.sh` 通过 `SIGNING_CONFIG`（或 `SIGNING_DIR/signing-backup.json`）读取本机外部目录中的签名配置，使用正式密钥 `localai-notif-release.p12`（`CN=LocalAiNotif, O=InternetBugs`，证书 SHA-256 `89:03:4F:48:BD:F1:31:45:5E:DE:17:C3:60:87:29:36:72:95:D3:53:3A:73:FA:23:18:15:85:14:30:81:CE:CC`）+ APK v3 轮换链 `localai-notif-v3.lineage`（链接旧 debug 密钥 `29:BB:0E:...`，保障旧版无缝覆盖升级）。缺失配置时直接报错退出，**严禁**回退到 `~/.android/debug.keystore` 或静默新建密钥，**严禁**将任何密钥、口令或 `signing-backup.json` 提交入库或打印到日志/文档。
+  - **手动发版（GitHub Actions）**：由 `.github/workflows/release.yml`（仅 `workflow_dispatch` 手动触发，禁止改为自动发版）负责云端构建与发布；签名 Secrets（`RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD` 及 v3 轮换项 `SIGNING_LINEAGE_BASE64`、`LEGACY_KEYSTORE_BASE64`、`LEGACY_KEY_ALIAS`、`LEGACY_KEY_PASSWORD`）已配置在仓库 GitHub Actions Secrets 中。
 
 ---
 
@@ -29,7 +33,8 @@
 | `textSecondary` | `#8C000000` | `#8CFFFFFF` | 选项副标题、分组小标题、底部说明文字 |
 | `textTertiary` | `#66000000` | `#66FFFFFF` | 次级辅助信息/图标 |
 | `divider` | `#14000000` | `#1AFFFFFF` | 吸顶栏底部分割线、同卡多项内部分割线 |
-| 重要通知 / 减少干扰星云极光锚点 | 天青 `#1CA3EC` / 晴空 `#2B75F0` / 冰紫 `#7458F2` / 霜白微胶囊 | 天青 `#5CE1FF` / 晴空 `#3D8BFF` / 冰紫 `#A17DFF` / 烟熏微胶囊 | 与 `PrioritySectionFrame` 锁屏/通知中心逐卡流光呼应 |
+| 超级小爱流光锚点（默认光效风格） | 暖橙 `#F26D1F` / 玫粉 `#E52B7A` / 紫罗兰 `#8C46F2` / 钴蓝 `#1E78F5` | 暖橙 `#FF9238` / 玫粉 `#FF408A` / 紫罗兰 `#B86BFF` / 电光蓝 `#3694FF` | 默认光效，复刻澎湃超级小爱超级岛霓虹流光；覆盖重要通知、AI 摘要、减少干扰超级岛与全部 4 组设置示意图 |
+| 星云极光锚点（可选光效风格） | 天青 `#1CA3EC` / 晴空 `#2B75F0` / 冰紫 `#7458F2` / 霜白微胶囊 | 天青 `#5CE1FF` / 晴空 `#3D8BFF` / 冰紫 `#A17DFF` / 烟熏微胶囊 | 经典冷色调液态玻璃风格，可在「其他 → 光效风格」实时热切换 |
 
 ### 2. 版式、对齐与超椭圆几何
 
@@ -43,8 +48,8 @@
 
 通过 `HyperSettingsUi.typeface(weight)`（`Typeface.create(Typeface.DEFAULT, weight, false)`）在 HyperOS 上自动调用系统 MiSans 可变字重：
 
-- **页面大标题（展开态）**：`32sp`，`weight = 500`，`letterSpacing = -0.01f`，`includeFontPadding = false`；竖屏顶距 `44dp`（单手可达留白），横屏顶距 `16dp`，底距 `22dp`。
-- **吸顶折叠标题**：`19sp`，`weight = 500`，置于 `56dp` 吸顶栏内；未滚动时保持 `INVISIBLE` 且 `alpha = 0`，滚动经过大标题区间时与大标题交叉淡入淡出，并显示 `0.5dp` 底部 `divider`。
+- **页面大标题（展开态）**：`32sp`，`weight = 500`，`letterSpacing = -0.01f`，`includeFontPadding = false`；竖屏顶距 `44dp`（带返回按钮子页 `66dp`），横屏顶距 `16dp`（带返回按钮 `60dp`），底距 `20dp`。
+- **浮动吸顶折叠顶栏（HyperOS 4 样式）**：`56dp` 顶栏 + 底部 `24dp` 柔和纵向渐隐遮罩（`TopBarScrimDrawable`，使用画布底色平滑过渡至透明，**不使用生硬不透明底栏或 `0.5dp` 顶栏分割线**）；带返回按钮时左上角放置 `40dp` 圆形浮起玻璃 `<` 返回胶囊（`BackArrowView`，带柔和弥散阴影与细边、左缘对齐 `12dp` 卡片边）；折叠标题采用 `17.5sp`、`weight = 500` **水平居中**排布，未滚动时保持 `INVISIBLE` 且 `alpha = 0`，滚动经过大标题区间时带轻微上浮与大标题交叉淡入淡出。
 - **分组小标题（`SmallTitle`，多分组扩展时使用）**：`13sp`，`weight = 500`，`textSecondary`，置于卡片**外部上方**（左距 `28dp`，顶距 `16dp`，底距 `8dp`）。
 - **选项主标题**：`16.5sp`，`weight = 500`，`textPrimary`，`includeFontPadding = false`。
 - **选项副标题 / 说明**：`13.5sp`，`weight = 400`，`textSecondary`，上距 `5dp`，行距 `+3dp`。
@@ -59,7 +64,7 @@
   - 防闪烁并发保护：IPC 期间用 `mBusy` + `setClickable(false)` 防重入，不临时降低开关透明度；已在目标方向运行中的动画不被极速返回的 IPC 打断重启；保存失败时再平滑回滚并弹出 `Toast`。
   - 尊重无障碍减弱动效：所有动画均检测 `ValueAnimator.areAnimatorsEnabled()`，并在 `onDetachedFromWindow()` 中及时取消。
 - **卡片按压反馈**：使用 `HyperSettingsUi.createCardBackground(..., interactive = true)` 生成 `StateListDrawable`（`40ms` 淡入 / `120ms` 淡出，支持 `state_pressed` 与 `state_focused`），不要使用 Material 圆形扩散水波纹。
-- **功能示意图卡片（如 `PriorityPreviewView`）**：单核心功能或总览顶部可放置 `18dp` 超椭圆示意图卡片，内嵌 `14dp` 柔和画布（`previewStageBg` + `1dp` 细边），用简洁几何图形与开关实时联动，不堆砌多余文案或渐变装饰。
+- **功能示意图卡片（`SummaryPreviewView` / `PriorityPreviewView` / `PromotionPreviewView` / `ReducePreviewView`）**：统一收归 `HyperSettingsUi` 内静态类，包裹在 `padding(16, 16, 16, 4)` 的 `FrameLayout` 中并限宽 `320dp` 居中绘 `14dp` 超椭圆画布（`previewStageBg` + `1dp` 细边）；使用超椭圆骨架卡片（图标超椭圆 + 圆角骨架条，不写假通知正文）与 `280ms` `HYPER_EASE` 开关实时联动动效。
 
 ### 5. 窗口主题与 Edge-to-Edge 规范
 
