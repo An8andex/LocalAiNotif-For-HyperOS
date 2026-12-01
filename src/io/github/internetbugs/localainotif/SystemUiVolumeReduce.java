@@ -46,6 +46,7 @@ final class SystemUiVolumeReduce {
     private static final int RID_COLUMN_LAYOUT = 0x7f0d0126;
 
     private static final WeakHashMap<Object, WeakReference<Binding>> bindings = new WeakHashMap<>();
+    private static final Set<View> layouts = Collections.newSetFromMap(new WeakHashMap<>());
     private static final Set<Object> reduceTimers = Collections.newSetFromMap(new WeakHashMap<>());
     private static final Set<Object> moonHelpers = Collections.newSetFromMap(new WeakHashMap<>());
     private static final ThreadLocal<Binding> measuringPanel = new ThreadLocal<>();
@@ -54,6 +55,7 @@ final class SystemUiVolumeReduce {
     private static volatile boolean reduceActive;
     private static volatile long reduceDeadline;
     private static volatile long suppressDndExitUntil;
+    private static volatile boolean shortcutVisible = Config.DEFAULT_REDUCE_VOLUME_SHORTCUT;
 
     private static final class Binding {
         View layout;
@@ -72,6 +74,43 @@ final class SystemUiVolumeReduce {
         ImageView icon;
         VolumeReduceIconDrawable sparkle;
         boolean expanded;
+        LinearLayout row;
+        View host;
+        int originalHostHeight;
+        LinearLayout.LayoutParams dividerParams;
+    }
+
+    static void setShortcutVisible(boolean visible) {
+        if (shortcutVisible == visible) return;
+        shortcutVisible = visible;
+        for (WeakReference<Binding> reference : new ArrayList<>(bindings.values())) {
+            Binding binding = reference.get();
+            if (binding != null) updateVisibility(binding);
+        }
+        if (visible) {
+            for (View layout : new ArrayList<>(layouts)) tryAttach(layout);
+        }
+    }
+
+    private static void updateVisibility(Binding binding) {
+        if (shortcutVisible) {
+            if (binding.column.getParent() == null) {
+                binding.row.addView(binding.divider, binding.dividerParams);
+                binding.row.addView(binding.column);
+            }
+            binding.host.getLayoutParams().height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            moonHelpers.add(binding.moonHelper);
+            updateButtonsAndTimer(binding);
+        } else {
+            moonHelpers.remove(binding.moonHelper);
+            binding.moonColumn.setAlpha(1f);
+            binding.moonSeekBar.setEnabled(true);
+            invoke(binding.moonHelper, "updateState");
+            binding.row.removeView(binding.column);
+            binding.row.removeView(binding.divider);
+            binding.host.getLayoutParams().height = binding.originalHostHeight;
+        }
+        binding.host.requestLayout();
     }
 
     static void install(ModuleMain module, ClassLoader loader, Consumer<Context> initializeState) {
@@ -99,6 +138,7 @@ final class SystemUiVolumeReduce {
                 if (result instanceof View view && view.getClass().getName().startsWith(VOLUME)) {
                     View layout = view.findViewById(RID_RINGER_LAYOUT_ROOT);
                     if (layout != null) {
+                        layouts.add(layout);
                         ClassLoader pluginLoader = layout.getClass().getClassLoader();
                         installPluginHooks(module, pluginLoader);
                         if (hookedLoader == pluginLoader) tryAttach(layout);
@@ -124,7 +164,7 @@ final class SystemUiVolumeReduce {
         if (changed) {
             for (WeakReference<Binding> reference : new ArrayList<>(bindings.values())) {
                 Binding binding = reference.get();
-                if (binding != null) updateButtonsAndTimer(binding);
+                if (binding != null && shortcutVisible) updateButtonsAndTimer(binding);
             }
         }
     }
@@ -300,6 +340,10 @@ final class SystemUiVolumeReduce {
             Object owner = chain.getThisObject();
             View[] buttons = (View[]) rows.get(owner);
             Binding binding = bindingFor(layout.get(owner));
+            if (!shortcutVisible && buttons.length == 3) {
+                rows.set(owner, new View[]{buttons[0], buttons[1]});
+                return chain.proceed();
+            }
             if (binding != null && buttons.length == 2 && buttons[1] == binding.moonColumn) {
                 rows.set(owner, new View[]{buttons[0], buttons[1], binding.column});
             }
@@ -394,16 +438,19 @@ final class SystemUiVolumeReduce {
     }
 
     private static boolean shouldSuppressDndNotice(boolean zenOn) {
-        return reduceActive || (!zenOn && SystemClock.elapsedRealtime() < suppressDndExitUntil);
+        return shortcutVisible && (reduceActive || (!zenOn && SystemClock.elapsedRealtime() < suppressDndExitUntil));
     }
 
     private static Binding bindingFor(Object layout) {
+        if (!shortcutVisible) return null;
         WeakReference<Binding> reference = bindings.get(layout);
         return reference == null ? null : reference.get();
     }
 
     private static void tryAttach(View layout) {
-        if (bindingFor(layout) != null) return;
+        WeakReference<Binding> existing = bindings.get(layout);
+        if (existing != null && existing.get() != null) return;
+        if (!shortcutVisible) return;
         try {
             Context context = layout.getContext();
             LinearLayout row = layout.findViewById(RID_BUTTON_ROW);
@@ -460,13 +507,17 @@ final class SystemUiVolumeReduce {
 
             View host = layout.findViewById(RID_HOST_FRAME);
             ViewGroup.LayoutParams hostParams = host.getLayoutParams();
+            binding.row = row;
+            binding.host = host;
+            binding.originalHostHeight = hostParams.height;
+            binding.dividerParams = new LinearLayout.LayoutParams(
+                    (LinearLayout.LayoutParams) nativeDivider.getLayoutParams());
             hostParams.height = ViewGroup.LayoutParams.WRAP_CONTENT;
             host.setLayoutParams(hostParams);
             bindings.put(layout, new WeakReference<>(binding));
             moonHelpers.add(binding.moonHelper);
             reduceTimers.add(timer);
-            row.addView(binding.divider, new LinearLayout.LayoutParams(
-                    (LinearLayout.LayoutParams) nativeDivider.getLayoutParams()));
+            row.addView(binding.divider, binding.dividerParams);
             row.addView(column);
             column.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
                 @Override

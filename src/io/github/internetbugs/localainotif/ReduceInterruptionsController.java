@@ -107,6 +107,8 @@ final class ReduceInterruptionsController {
     private volatile boolean configInitialized;
     /** RTC epoch millis when timed Reduce Interruptions expires; 0 = untimed. */
     private volatile long reduceDeadline;
+    private boolean volumeShortcutVisible = Config.DEFAULT_REDUCE_VOLUME_SHORTCUT;
+    private boolean volumeShortcutPending;
 
     // Native Zen normally expires first. This also handles an unavailable native condition.
     private final Runnable deadlineExpiryRunnable = () -> {
@@ -427,6 +429,54 @@ final class ReduceInterruptionsController {
     }
 
     private void registerReceivers() {
+        context.registerReceiver(new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context ignored, Intent intent) {
+                try {
+                    int moduleUid = context.getPackageManager().getApplicationInfo(
+                            "io.github.internetbugs.localainotif", 0).uid;
+                    if (getSentFromUid() != moduleUid || volumeShortcutPending) return;
+                } catch (Exception e) {
+                    return;
+                }
+                boolean visible = intent.getBooleanExtra(
+                        Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT);
+                boolean confirmed = intent.getBooleanExtra(ReduceInterruptions.EXTRA_VOLUME_CONFIRMED, false);
+                if (!visible && reduceActive && reduceDeadline > 0 && !confirmed) {
+                    setResultCode(ReduceInterruptions.VOLUME_RESULT_CONFIRM);
+                    return;
+                }
+                long originalDeadline = !visible && reduceActive ? reduceDeadline : 0L;
+                if (!visible && reduceActive && reduceDeadline > 0) {
+                    if (!setZenViaSoundMode(true)
+                            || !setSystemZenMode(ZEN_MODE_IMPORTANT_INTERRUPTIONS, null, "localai_reduce_untimed")) {
+                        restoreReduceDeadline(originalDeadline);
+                        return;
+                    }
+                    scheduleReduceDeadline(0L);
+                    broadcastState(safeGetZenMode());
+                }
+                PendingResult pending = goAsync();
+                volumeShortcutPending = true;
+                syncExecutor.execute(() -> {
+                    Bundle input = new Bundle();
+                    input.putBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT, visible);
+                    Bundle reply = ModuleMain.callProvider(context, Config.METHOD_SET_REDUCE_VOLUME_SHORTCUT, input);
+                    handler.post(() -> {
+                        volumeShortcutPending = false;
+                        if (reply != null && "0".equals(reply.getString("status"))) {
+                            volumeShortcutVisible = visible;
+                            broadcastState(safeGetZenMode());
+                            pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_OK);
+                        } else if (originalDeadline > 0) {
+                            restoreReduceDeadline(originalDeadline);
+                        }
+                        pending.finish();
+                    });
+                });
+            }
+        }, new IntentFilter(ReduceInterruptions.ACTION_VOLUME_SHORTCUT),
+                null, handler, Context.RECEIVER_EXPORTED);
         // SystemUI (QuietModeTile / volume panel button) requests mode changes with optional countdown.
         context.registerReceiver(new BroadcastReceiver() {
             @Override
@@ -437,7 +487,7 @@ final class ReduceInterruptionsController {
                     return;
                 }
                 int duration = intent.getIntExtra(ReduceInterruptions.EXTRA_DURATION_MINUTES, KEEP_DURATION);
-                applyMode(mode, true, duration);
+                applyRequestedMode(mode, duration);
             }
         }, new IntentFilter(ReduceInterruptions.ACTION_REQUEST_MODE),
                 "android.permission.STATUS_BAR_SERVICE", handler, Context.RECEIVER_EXPORTED);
@@ -460,9 +510,35 @@ final class ReduceInterruptionsController {
         }
     }
 
+    private void applyRequestedMode(int mode, int duration) {
+        if (volumeShortcutPending) {
+            handler.postDelayed(() -> applyRequestedMode(mode, duration), 100L);
+            return;
+        }
+        applyMode(mode, true, duration);
+    }
+
+    private void restoreReduceDeadline(long deadline) {
+        if (!reduceActive || deadline <= 0) return;
+        long remaining = deadline - System.currentTimeMillis();
+        if (remaining <= 0) {
+            applyMode(ReduceInterruptions.MODE_OFF, true, KEEP_DURATION);
+            return;
+        }
+        int minutes = (int) Math.min(Integer.MAX_VALUE, (remaining + 59_999L) / 60_000L);
+        setSystemZenMode(ZEN_MODE_IMPORTANT_INTERRUPTIONS,
+                nativeCountdownCondition(minutes), "localai_restore_reduce_timer");
+        scheduleReduceDeadline(deadline);
+        broadcastState(safeGetZenMode());
+    }
+
     /** Called on the worker handler whenever AsyncConfig loads or refreshes. */
     void onConfigUpdated(Bundle settings) {
         if (settings == null) return;
+        boolean nextVolumeShortcut = settings.getBoolean(
+                Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT);
+        boolean volumeChanged = volumeShortcutVisible != nextVolumeShortcut;
+        volumeShortcutVisible = nextVolumeShortcut;
         boolean targetEnabled = settings.getBoolean(
                 Config.KEY_REDUCE_ENABLED, Config.DEFAULT_REDUCE_ENABLED);
         boolean targetLockOnly = settings.getBoolean(
@@ -505,7 +581,7 @@ final class ReduceInterruptionsController {
         } else if ((lockOnlyChanged || soundsChanged) && reduceActive) {
             safeApplyRestrictions();
             broadcastState(safeGetZenMode());
-        } else if (iconsChanged) {
+        } else if (iconsChanged || volumeChanged) {
             broadcastState(safeGetZenMode());
         }
     }
@@ -807,7 +883,7 @@ final class ReduceInterruptionsController {
         }
     }
 
-    private void setSystemZenMode(int zenMode, Uri condition, String reason) {
+    private boolean setSystemZenMode(int zenMode, Uri condition, String reason) {
         long token = Binder.clearCallingIdentity();
         internalZenMutation.set(true);
         try {
@@ -827,8 +903,10 @@ final class ReduceInterruptionsController {
                     Boolean.TRUE,
                     Process.SYSTEM_UID);
             safeApplyRestrictions();
+            return true;
         } catch (Throwable t) {
             Log.e(TAG, "Failed to set system ZenMode to " + zenMode, t);
+            return false;
         } finally {
             internalZenMutation.set(false);
             Binder.restoreCallingIdentity(token);
@@ -958,6 +1036,7 @@ final class ReduceInterruptionsController {
                         .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_FOREGROUND)
                         .putExtra(ReduceInterruptions.EXTRA_ACTIVE, active)
                         .putExtra(Config.KEY_REDUCE_FILTER_ICONS, filterIcons)
+                        .putExtra(Config.KEY_REDUCE_VOLUME_SHORTCUT, volumeShortcutVisible)
                         .putExtra(ReduceInterruptions.EXTRA_LOCK_SCREEN_ONLY, lockOnly)
                         .putExtra(ReduceInterruptions.EXTRA_ZEN_MODE, zenMode)
                         .putExtra(ReduceInterruptions.EXTRA_DEADLINE, reduceDeadline)

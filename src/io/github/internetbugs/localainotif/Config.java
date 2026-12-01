@@ -27,6 +27,9 @@ public final class Config {
     public static final String KEY_REDUCE_FILTER_ICONS = "reduce_filter_icons";
     public static final boolean DEFAULT_REDUCE_FILTER_ICONS = false;
     public static final String KEY_REDUCE_NORMAL_SOUNDS = "reduce_normal_sounds";
+    public static final String KEY_REDUCE_VOLUME_SHORTCUT = "reduce_volume_shortcut";
+    public static final boolean DEFAULT_REDUCE_VOLUME_SHORTCUT = true;
+    static final String METHOD_SET_REDUCE_VOLUME_SHORTCUT = "set_reduce_volume_shortcut";
     static final String METHOD_SET_CONFIG = "set_config";
     static final String METHOD_SYNC_REDUCE_STATE = "sync_reduce_state";
     static final String METHOD_SET_MODEL_PATH = "set_model_path";

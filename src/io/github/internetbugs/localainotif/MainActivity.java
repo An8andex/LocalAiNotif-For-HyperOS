@@ -1,6 +1,7 @@
 package io.github.internetbugs.localainotif;
 
 import android.app.Activity;
+import android.app.BroadcastOptions;
 import android.app.StatusBarManager;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
@@ -10,6 +11,8 @@ import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.widget.LinearLayout;
@@ -52,6 +55,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     private HyperSettingsUi.SwitchRowParts mReduceLockOnlyRow;
     private HyperSettingsUi.SwitchRowParts mReduceIconsRow;
     private HyperSettingsUi.SwitchRowParts mReduceSoundsRow;
+    private HyperSettingsUi.SwitchRowParts mReduceVolumeRow;
     private HyperSettingsUi.NavRowParts mReduceTileRow;
     private HyperSettingsUi.NavRowParts mModelRow;
     private HyperSettingsUi.SwitchRowParts mAlwaysLoadRow;
@@ -63,6 +67,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     private boolean mRecapMinLengthBusy;
     private boolean mPriorityBusy;
     private boolean mReduceBusy;
+    private boolean mReduceVolumeBusy;
+    private int mVolumeRequestSequence;
     private boolean mAlwaysLoadBusy;
     private boolean mGlowStyleBusy;
     private int mRecapMinLength = Config.DEFAULT_RECAP_MIN_LENGTH;
@@ -145,6 +151,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 initialReduce, initialReduceLockOnly,
                 savedInstanceState != null && savedInstanceState.getBoolean(Config.KEY_REDUCE_FILTER_ICONS),
                 savedInstanceState != null && savedInstanceState.getBoolean(Config.KEY_REDUCE_NORMAL_SOUNDS),
+                savedInstanceState == null || savedInstanceState.getBoolean(
+                        Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT),
                 initialAlwaysLoad, initialPromotion));
         showRequestedSection(getIntent());
         refreshConfigFromProvider();
@@ -254,6 +262,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         }
         outState.putBoolean(Config.KEY_REDUCE_FILTER_ICONS, mReduceIconsRow.toggle.isChecked());
         outState.putBoolean(Config.KEY_REDUCE_NORMAL_SOUNDS, mReduceSoundsRow.toggle.isChecked());
+        outState.putBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT, mReduceVolumeRow.toggle.isChecked());
         outState.putString(STATE_GLOW_STYLE, mGlowStyle);
     }
 
@@ -275,6 +284,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             boolean initialReduceLockOnly,
             boolean initialReduceFilterIcons,
             boolean initialReduceSounds,
+            boolean initialReduceVolume,
             boolean initialAlwaysLoad, boolean initialPromotionFilter) {
         Intent launchIntent = getIntent();
         boolean showBackButton = isFromSystemSettings(launchIntent)
@@ -428,6 +438,17 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             saveSwitchOption(Config.KEY_REDUCE_NORMAL_SOUNDS, target, mReduceSoundsRow);
         });
         reduceCard.addView(mReduceSoundsRow.row);
+        reduceCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+
+        mReduceVolumeRow = HyperSettingsUi.createSwitchRow(this, mPalette,
+                "侧边音量面板显示快捷开关", "在音量面板中显示减少干扰开关和定时。",
+                initialReduceVolume, false, false);
+        mReduceVolumeRow.row.setOnClickListener(view -> {
+            if (mReduceVolumeBusy) return;
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            requestVolumeShortcut(!mReduceVolumeRow.toggle.isChecked(), false);
+        });
+        reduceCard.addView(mReduceVolumeRow.row);
         reduceCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mReduceTileRow = HyperSettingsUi.createNavRow(
@@ -894,6 +915,49 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 () -> mReduceBusy = false, () -> setReduceVisual(!target, true), "无法保存减少干扰设置");
     }
 
+    private void requestVolumeShortcut(boolean visible, boolean confirmed) {
+        mReduceVolumeBusy = true;
+        mReduceVolumeRow.row.setClickable(false);
+        int sequence = ++mVolumeRequestSequence;
+        Handler main = new Handler(Looper.getMainLooper());
+        Runnable timeout = () -> {
+            if (sequence != mVolumeRequestSequence || isFinishing() || isDestroyed()) return;
+            ++mVolumeRequestSequence;
+            mReduceVolumeBusy = false;
+            mReduceVolumeRow.row.setClickable(true);
+            Toast.makeText(this, "无法连接系统服务，请稍后重试", Toast.LENGTH_SHORT).show();
+            refreshConfigFromProvider();
+        };
+        main.postDelayed(timeout, 10_000L);
+        Intent intent = new Intent(ReduceInterruptions.ACTION_VOLUME_SHORTCUT)
+                .setPackage("android")
+                .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
+                .putExtra(Config.KEY_REDUCE_VOLUME_SHORTCUT, visible)
+                .putExtra(ReduceInterruptions.EXTRA_VOLUME_CONFIRMED, confirmed);
+        Bundle options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle();
+        sendOrderedBroadcast(intent, null, options, new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent result) {
+                if (sequence != mVolumeRequestSequence || isFinishing() || isDestroyed()) return;
+                main.removeCallbacks(timeout);
+                mReduceVolumeBusy = false;
+                mReduceVolumeRow.row.setClickable(true);
+                if (getResultCode() == ReduceInterruptions.VOLUME_RESULT_CONFIRM) {
+                    HyperSettingsUi.showConfirmDialog(MainActivity.this, mPalette,
+                            "隐藏音量面板快捷入口？",
+                            "当前减少干扰正在定时运行。隐藏后将取消定时，模式会持续开启，直到手动关闭。",
+                            "隐藏并取消定时", false, () -> requestVolumeShortcut(false, true));
+                } else if (getResultCode() == ReduceInterruptions.VOLUME_RESULT_OK) {
+                    mReduceVolumeRow.toggle.setChecked(visible, true);
+                    refreshConfigFromProvider();
+                } else {
+                    Toast.makeText(MainActivity.this, "无法保存音量面板设置", Toast.LENGTH_SHORT).show();
+                    refreshConfigFromProvider();
+                }
+            }
+        }, main, 0, null, null);
+    }
+
     private void saveSwitchOption(String key, boolean target, HyperSettingsUi.SwitchRowParts row) {
         row.row.setClickable(false);
         Bundle input = new Bundle();
@@ -964,6 +1028,10 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         }
         if (mReduceSoundsRow.row.isClickable()) {
             mReduceSoundsRow.toggle.setChecked(config.getBoolean(Config.KEY_REDUCE_NORMAL_SOUNDS, false), animate);
+        }
+        if (!mReduceVolumeBusy) {
+            mReduceVolumeRow.toggle.setChecked(config.getBoolean(
+                    Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT), animate);
         }
         if (!mAlwaysLoadBusy) {
             setAlwaysLoadVisual(alwaysLoad, animate);

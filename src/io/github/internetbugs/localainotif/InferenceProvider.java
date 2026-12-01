@@ -199,6 +199,8 @@ public final class InferenceProvider extends ContentProvider {
                 return setConfig(extras);
             case Config.METHOD_SYNC_REDUCE_STATE:
                 return syncReduceState(extras);
+            case Config.METHOD_SET_REDUCE_VOLUME_SHORTCUT:
+                return setReduceVolumeShortcut(extras);
             case Config.METHOD_REPORT_HOOK_ACTIVE:
                 return reportHookActive(extras);
             case Config.METHOD_SET_MODEL_PATH:
@@ -273,6 +275,8 @@ public final class InferenceProvider extends ContentProvider {
         out.putBoolean(Config.KEY_REDUCE_FILTER_ICONS, prefs.getBoolean(
                 Config.KEY_REDUCE_FILTER_ICONS, Config.DEFAULT_REDUCE_FILTER_ICONS));
         out.putBoolean(Config.KEY_REDUCE_NORMAL_SOUNDS, prefs.getBoolean(Config.KEY_REDUCE_NORMAL_SOUNDS, false));
+        out.putBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT, prefs.getBoolean(
+                Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT));
         out.putString(Config.KEY_MODEL_PATH, modelPath);
         out.putString(Config.KEY_DOWNLOAD_SOURCE, sanitizeDownloadSource(
                 prefs.getString(Config.KEY_DOWNLOAD_SOURCE, Config.DEFAULT_DOWNLOAD_SOURCE)));
@@ -474,6 +478,25 @@ public final class InferenceProvider extends ContentProvider {
             return error("could not sync reduce state");
         }
         requestTileRefresh(context);
+        Bundle out = getConfig();
+        out.putString(OUT_STATUS, STATUS_OK);
+        return out;
+    }
+
+    private Bundle setReduceVolumeShortcut(Bundle input) {
+        if (Binder.getCallingUid() != Process.SYSTEM_UID) {
+            throw new SecurityException("Only system_server can change the volume shortcut");
+        }
+        if (input == null || !input.containsKey(Config.KEY_REDUCE_VOLUME_SHORTCUT)) {
+            return error("missing volume shortcut setting");
+        }
+        Context context = getContext();
+        if (!context.getSharedPreferences(Config.PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT,
+                        input.getBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT)).commit()) {
+            return error("could not save volume shortcut setting");
+        }
+        context.sendBroadcast(new Intent(Config.ACTION_CONFIG_CHANGED).setPackage("android"));
         Bundle out = getConfig();
         out.putString(OUT_STATUS, STATUS_OK);
         return out;

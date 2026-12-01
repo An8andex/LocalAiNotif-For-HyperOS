@@ -76,3 +76,17 @@
 - **同一分组多项设置**：放进同一张 `18dp` 超椭圆卡片的竖向 `LinearLayout` 中，每行内部按压区域各自响应（首行顶圆角/末行底圆角或对卡片整体裁剪超椭圆轮廓），项间使用 `0.5dp` 高度的 `palette.divider` 分割线并左右各缩进 `16dp`。
 - **多个功能分组**：每组上方放外置 `SmallTitle`（`28dp` 左对齐），卡片间保持 `12dp` 垂直间距；子页跳转行右侧配简洁细线右箭头（`textTertiary`），副标题或当前值保持简短直白。
 - **文案克制**：禁止堆砌英文全大写眉标、无意义序号或营销式长句；沿用简短、直白的中文系统设置措辞。
+
+## Agent skills
+
+### Issue tracker
+
+本仓库使用 GitHub Issues 跟踪问题。详见 `docs/agents/issue-tracker.md`。
+
+### Triage labels
+
+使用五个默认分诊标签。详见 `docs/agents/triage-labels.md`。
+
+### Domain docs
+
+采用单上下文布局。详见 `docs/agents/domain.md`。

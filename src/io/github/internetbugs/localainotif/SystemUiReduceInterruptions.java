@@ -637,6 +637,8 @@ final class SystemUiReduceInterruptions {
                     boolean lockOnly = intent.getBooleanExtra(
                             ReduceInterruptions.EXTRA_LOCK_SCREEN_ONLY, Config.DEFAULT_REDUCE_LOCK_SCREEN_ONLY);
                     long deadline = intent.getLongExtra(ReduceInterruptions.EXTRA_DEADLINE, 0L);
+                    SystemUiVolumeReduce.setShortcutVisible(intent.getBooleanExtra(
+                            Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT));
                     boolean changed = (active != reduceActive) || (lockOnly != lockScreenOnly)
                             || (deadline != reduceDeadline) || (filter != filterIcons);
                     reduceActive = active;
@@ -683,6 +685,8 @@ final class SystemUiReduceInterruptions {
                         reduceActive = cfgReduce && zen == 1;
                         filterIcons = cfg.getBoolean(Config.KEY_REDUCE_FILTER_ICONS, Config.DEFAULT_REDUCE_FILTER_ICONS);
                         lockScreenOnly = cfgLockOnly;
+                        SystemUiVolumeReduce.setShortcutVisible(cfg.getBoolean(
+                                Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT));
                         SystemUiVolumeReduce.applyReduceState(reduceActive, 0L, false);
                         if (reduceActive && keyguardShowing) SystemUiPrioritySection.requestListInvalidation();
                         if (keyguardZenRow != null) keyguardZenRow.setReduceActive(reduceActive);
