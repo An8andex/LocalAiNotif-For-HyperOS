@@ -60,8 +60,6 @@ public final class AboutActivity extends Activity {
     private static final String RELEASES_URL = REPO_URL + "/releases";
     private static final String LICENSE_URL = REPO_URL + "/blob/main/LICENSE";
     private static final String DEVELOPER_NAME = "酥鱼 (InternetBugs)";
-    private static final String SCOPE_LIST_DISPLAY =
-            "system、com.android.systemui、com.miui.notification、com.android.settings、io.github.internetbugs.localainotif";
     private static final long HOOK_PROBE_TIMEOUT_MS = 750L;
 
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
@@ -259,12 +257,6 @@ public final class AboutActivity extends Activity {
                 this, mPalette, "当前模型与引擎", "正在检测模型状态…", "检测中", true, false, false);
         makeStaticInfoRow(mModelStatusRow);
         envCard.addView(mModelStatusRow.row);
-        envCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
-
-        HyperSettingsUi.NavRowParts scopeRow = HyperSettingsUi.createNavRow(
-                this, mPalette, "推荐作用域", SCOPE_LIST_DISPLAY, null, false, false, false);
-        makeStaticInfoRow(scopeRow);
-        envCard.addView(scopeRow.row);
         envCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         HyperSettingsUi.NavRowParts copyDiagRow = HyperSettingsUi.createNavRow(
@@ -1123,8 +1115,7 @@ public final class AboutActivity extends Activity {
         }
         sb.append("推理后端: ").append(buildBackendDiagnosticsSummary()).append('\n');
         sb.append("系统设置入口: ").append(mShowInSystemSettings ? "开启" : "关闭").append('\n');
-        sb.append("隐藏桌面图标: ").append(isLauncherIconHidden() ? "开启" : "关闭").append('\n');
-        sb.append("推荐作用域: ").append(SCOPE_LIST_DISPLAY);
+        sb.append("隐藏桌面图标: ").append(isLauncherIconHidden() ? "开启" : "关闭");
         return sb.toString();
     }
 
