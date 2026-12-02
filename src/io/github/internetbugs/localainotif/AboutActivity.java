@@ -13,20 +13,31 @@ import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Canvas;
+import android.graphics.Outline;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.BackgroundColorSpan;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.TypefaceSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -35,6 +46,7 @@ import org.json.JSONException;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Method;
+import java.util.List;
 
 /**
  * HyperOS-styled About page:
@@ -70,6 +82,7 @@ public final class AboutActivity extends Activity {
     private boolean mHookProbePending;
     private Bundle mLastConfig;
     private ModelCatalog.ActiveSize mActiveSize;
+    private Dialog mUpdateDialog;
 
     private boolean mReceiversRegistered;
     private final Runnable mHookProbeTimeout = () -> {
@@ -136,6 +149,15 @@ public final class AboutActivity extends Activity {
             mReceiversRegistered = false;
         }
         super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (mUpdateDialog != null && mUpdateDialog.isShowing()) {
+            mUpdateDialog.dismiss();
+        }
+        mUpdateDialog = null;
+        super.onDestroy();
     }
 
     private View buildContentView() {
@@ -655,15 +677,7 @@ public final class AboutActivity extends Activity {
                     }
                     setUpdateStatus("发现新版本 " + update.tag, false);
                     if (!hasWindowFocus()) return;
-                    if (update.downloadUrl == null) {
-                        showUpdateFallback("此版本暂未提供可下载的安装包。",
-                                REPO_URL + "/releases/tag/" + update.tag);
-                        return;
-                    }
-                    HyperSettingsUi.showConfirmDialog(this, mPalette, "发现新版本 " + update.tag,
-                            "当前版本 v" + installed + "。安装包大小为 " + ModelCatalog.formatBytes(update.size)
-                                    + "，将保存到系统「下载」文件夹。",
-                            "下载更新", false, () -> downloadUpdate(update));
+                    showUpdateDialog(update, installed);
                 });
             } catch (IOException | JSONException | PackageManager.NameNotFoundException | RuntimeException failure) {
                 runOnUiThread(() -> {
@@ -673,6 +687,357 @@ public final class AboutActivity extends Activity {
                 });
             }
         }, "LocalAiNotif-check-update").start();
+    }
+
+    private void showUpdateDialog(ReleaseUpdate update, String installedVersion) {
+        if (mUpdateDialog != null && mUpdateDialog.isShowing()) {
+            mUpdateDialog.dismiss();
+        }
+        boolean downloadable = update.downloadUrl != null;
+        String releaseUrl = REPO_URL + "/releases/tag/" + update.tag;
+        List<ReleaseUpdate.NoteBlock> blocks = ReleaseUpdate.parseNotes(update.notes);
+
+        Dialog dialog = HyperSettingsUi.createBottomSheetDialog(this, mPalette);
+        LinearLayout sheet = HyperSettingsUi.createDialogCard(this, mPalette);
+        sheet.setPadding(dp(20), dp(22), dp(20), dp(20));
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView title = new TextView(this);
+        title.setText("发现新版本");
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
+        title.setTypeface(HyperSettingsUi.typeface(500));
+        title.setTextColor(mPalette.textPrimary);
+        title.setIncludeFontPadding(false);
+        titleRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView versionTag = HyperSettingsUi.createInlineBadge(this, mPalette, update.tag, true);
+        versionTag.setSingleLine(true);
+        LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tagLp.setMarginStart(dp(8));
+        titleRow.addView(versionTag, tagLp);
+        sheet.addView(titleRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView meta = new TextView(this);
+        meta.setText(downloadable
+                ? "当前版本 v" + installedVersion + " · 安装包 " + ModelCatalog.formatBytes(update.size)
+                : "当前版本 v" + installedVersion + " · 暂未提供直链安装包");
+        meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        meta.setTypeface(HyperSettingsUi.typeface(400));
+        meta.setTextColor(mPalette.textSecondary);
+        meta.setLineSpacing(dp(2.5f), 1.0f);
+        LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        metaLp.topMargin = dp(8);
+        sheet.addView(meta, metaLp);
+
+        if (!blocks.isEmpty()) {
+            FrameLayout notesCard = new FrameLayout(this);
+            notesCard.setBackground(new HyperSettingsUi.SquircleDrawable(
+                    mPalette.previewStageBg, dpF(14f), dpF(14f), mPalette.previewStageBorder, dpF(0.8f)));
+            notesCard.setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dpF(14f));
+                }
+            });
+            notesCard.setClipToOutline(true);
+
+            int screenH = getResources().getDisplayMetrics().heightPixels;
+            int maxNotesH = Math.max(dp(110), Math.min(dp(360), Math.round(screenH * 0.42f)));
+            MaxHeightScrollView scroll = new MaxHeightScrollView(this, maxNotesH);
+            scroll.setVerticalScrollBarEnabled(true);
+            scroll.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
+            scroll.setVerticalFadingEdgeEnabled(true);
+            scroll.setFadingEdgeLength(dp(16));
+            scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+
+            LinearLayout notesContent = new LinearLayout(this);
+            notesContent.setOrientation(LinearLayout.VERTICAL);
+            notesContent.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+            ReleaseUpdate.NoteBlockType prevType = null;
+            if (blocks.get(0).type() != ReleaseUpdate.NoteBlockType.HEADING) {
+                notesContent.addView(createNoteHeadingView("更新内容", 2, true));
+                prevType = ReleaseUpdate.NoteBlockType.HEADING;
+            }
+            for (ReleaseUpdate.NoteBlock block : blocks) {
+                addNoteBlockView(notesContent, block, prevType);
+                prevType = block.type();
+            }
+
+            scroll.addView(notesContent, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            notesCard.addView(scroll, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cardLp.topMargin = dp(14);
+            sheet.addView(notesCard, cardLp);
+        } else {
+            TextView emptyNotes = new TextView(this);
+            emptyNotes.setText(downloadable
+                    ? "此版本暂无更新说明。"
+                    : "此版本暂未提供可下载的安装包，也暂无更新说明，可前往发布页查看。");
+            emptyNotes.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            emptyNotes.setTypeface(HyperSettingsUi.typeface(400));
+            emptyNotes.setTextColor(mPalette.textSecondary);
+            emptyNotes.setLineSpacing(dp(3f), 1.0f);
+            LinearLayout.LayoutParams emptyLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            emptyLp.topMargin = dp(12);
+            sheet.addView(emptyNotes, emptyLp);
+        }
+
+        if (downloadable || !blocks.isEmpty()) {
+            LinearLayout footRow = new LinearLayout(this);
+            footRow.setOrientation(LinearLayout.HORIZONTAL);
+            footRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView hint = new TextView(this);
+            hint.setText(downloadable
+                    ? "安装包将保存到系统「下载」文件夹。"
+                    : "此版本暂未提供可下载的安装包，可前往发布页查看。");
+            hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            hint.setTypeface(HyperSettingsUi.typeface(400));
+            hint.setTextColor(mPalette.textSecondary);
+            hint.setLineSpacing(dp(2f), 1.0f);
+            footRow.addView(hint, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            if (downloadable) {
+                TextView pageLink = new TextView(this);
+                pageLink.setText("查看发布页");
+                pageLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                pageLink.setTypeface(HyperSettingsUi.typeface(500));
+                pageLink.setTextColor(mPalette.accent);
+                pageLink.setBackground(HyperSettingsUi.createPillDrawable(
+                        this, 0, mPalette.accentSoftBg, 8f, true));
+                pageLink.setPadding(dp(8), dp(6), dp(8), dp(6));
+                pageLink.setClickable(true);
+                pageLink.setFocusable(true);
+                pageLink.setOnClickListener(v -> {
+                    v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                    dialog.dismiss();
+                    openExternalUrl(releaseUrl);
+                });
+                LinearLayout.LayoutParams linkLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                linkLp.setMarginStart(dp(4));
+                footRow.addView(pageLink, linkLp);
+            }
+
+            LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            footLp.topMargin = dp(8);
+            sheet.addView(footRow, footLp);
+        }
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        TextView cancelBtn = HyperSettingsUi.createSheetButton(
+                this, mPalette, "取消", HyperSettingsUi.CapsuleStyle.SECONDARY_GRAY);
+        cancelBtn.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        leftLp.setMarginEnd(dp(10));
+        btnRow.addView(cancelBtn, leftLp);
+
+        TextView primaryBtn = HyperSettingsUi.createSheetButton(
+                this, mPalette, downloadable ? "下载更新" : "查看发布页",
+                HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE);
+        primaryBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            dialog.dismiss();
+            if (downloadable) {
+                downloadUpdate(update);
+            } else {
+                openExternalUrl(releaseUrl);
+            }
+        });
+        btnRow.addView(primaryBtn, new LinearLayout.LayoutParams(0, dp(46), 1f));
+
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = dp(16);
+        sheet.addView(btnRow, rowLp);
+
+        dialog.setOnDismissListener(d -> {
+            if (mUpdateDialog == dialog) {
+                mUpdateDialog = null;
+            }
+        });
+        mUpdateDialog = dialog;
+        HyperSettingsUi.attachBottomSheetContent(this, dialog, sheet);
+        dialog.show();
+    }
+
+    private TextView createNoteHeadingView(CharSequence text, int level, boolean first) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, level <= 2 ? 14.5f : 13.5f);
+        view.setTypeface(HyperSettingsUi.typeface(500));
+        view.setTextColor(mPalette.textPrimary);
+        view.setIncludeFontPadding(false);
+        view.setLineSpacing(dp(2.5f), 1.0f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = first ? 0 : dp(14);
+        lp.bottomMargin = dp(6);
+        view.setLayoutParams(lp);
+        return view;
+    }
+
+    private void addNoteBlockView(
+            LinearLayout container,
+            ReleaseUpdate.NoteBlock block,
+            ReleaseUpdate.NoteBlockType prevType) {
+        boolean first = container.getChildCount() == 0;
+        switch (block.type()) {
+            case HEADING -> container.addView(createNoteHeadingView(
+                    formatNoteSpans(block.spans(), true), block.level(), first));
+            case DIVIDER -> {
+                View divider = new View(this);
+                divider.setBackgroundColor(mPalette.divider);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.5f)));
+                lp.topMargin = dp(10);
+                lp.bottomMargin = dp(10);
+                container.addView(divider, lp);
+            }
+            case QUOTE -> {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                View bar = new View(this);
+                bar.setBackground(new HyperSettingsUi.SquircleDrawable(
+                        HyperSettingsUi.withAlpha(mPalette.accent, 0.55f), dpF(1.5f), dpF(1.5f), 0, 0f));
+                LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                        dp(2.5f), ViewGroup.LayoutParams.MATCH_PARENT);
+                barLp.topMargin = dp(2);
+                barLp.bottomMargin = dp(2);
+                barLp.setMarginEnd(dp(10));
+                row.addView(bar, barLp);
+
+                TextView text = new TextView(this);
+                text.setText(formatNoteSpans(block.spans(), false));
+                text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                text.setTypeface(HyperSettingsUi.typeface(400));
+                text.setTextColor(mPalette.textSecondary);
+                text.setLineSpacing(dp(3f), 1.0f);
+                row.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (!first) {
+                    rowLp.topMargin = prevType == ReleaseUpdate.NoteBlockType.QUOTE ? dp(4) : dp(8);
+                }
+                container.addView(row, rowLp);
+            }
+            case BULLET -> {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+
+                int level = block.level();
+                float textSp = level == 0 ? 13.5f : 13f;
+                int lineSpacingPx = dp(level == 0 ? 3.5f : 3f);
+
+                TextView marker = new TextView(this);
+                String markerText = block.marker() != null
+                        ? block.marker()
+                        : (level == 0 ? "•" : "–");
+                marker.setText(markerText);
+                marker.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp);
+                marker.setTypeface(HyperSettingsUi.typeface(500));
+                marker.setTextColor(level == 0 ? mPalette.textSecondary : mPalette.textTertiary);
+                marker.setLineSpacing(lineSpacingPx, 1.0f);
+                marker.setMinWidth(dp(block.marker() != null ? 18 : 12));
+                LinearLayout.LayoutParams markerLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                markerLp.setMarginEnd(dp(4));
+                row.addView(marker, markerLp);
+
+                TextView body = new TextView(this);
+                body.setText(formatNoteSpans(block.spans(), false));
+                body.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp);
+                body.setTypeface(HyperSettingsUi.typeface(400));
+                body.setTextColor(mPalette.textSecondary);
+                body.setLineSpacing(lineSpacingPx, 1.0f);
+                row.addView(body, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rowLp.setMarginStart(level == 0 ? 0 : (level == 1 ? dp(14) : dp(26)));
+                if (!first && prevType != ReleaseUpdate.NoteBlockType.HEADING) {
+                    rowLp.topMargin = level == 0 ? dp(7) : dp(4);
+                }
+                container.addView(row, rowLp);
+            }
+            case PARAGRAPH -> {
+                TextView body = new TextView(this);
+                body.setText(formatNoteSpans(block.spans(), false));
+                body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                body.setTypeface(HyperSettingsUi.typeface(400));
+                body.setTextColor(mPalette.textSecondary);
+                body.setLineSpacing(dp(3.5f), 1.0f);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (!first && prevType != ReleaseUpdate.NoteBlockType.HEADING) {
+                    lp.topMargin = dp(8);
+                }
+                if (block.level() > 0) {
+                    lp.setMarginStart(dp(8));
+                }
+                container.addView(body, lp);
+            }
+        }
+    }
+
+    private CharSequence formatNoteSpans(List<ReleaseUpdate.InlineSpan> spans, boolean isHeading) {
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        int codeBg = mPalette.dark ? 0x1AFFFFFF : 0x0E000000;
+        for (ReleaseUpdate.InlineSpan span : spans) {
+            String text = span.text();
+            if (text.isEmpty()) continue;
+            if (span.style() == ReleaseUpdate.InlineStyle.CODE && text.length() >= 16) {
+                text = text.replace("/", "/\u200B").replace("\\", "\\\u200B");
+            } else if (span.style() == ReleaseUpdate.InlineStyle.PLAIN
+                    && (text.contains("https://") || text.contains("http://"))) {
+                text = text.replace("/", "/\u200B");
+            }
+            int start = sb.length();
+            sb.append(text);
+            int end = sb.length();
+            if (span.style() == ReleaseUpdate.InlineStyle.BOLD) {
+                sb.setSpan(new TypefaceSpan(HyperSettingsUi.typeface(isHeading ? 600 : 500)),
+                        start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                if (!isHeading) {
+                    sb.setSpan(new ForegroundColorSpan(mPalette.textPrimary),
+                            start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+            } else if (span.style() == ReleaseUpdate.InlineStyle.CODE) {
+                sb.setSpan(new BackgroundColorSpan(codeBg), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new ForegroundColorSpan(mPalette.textPrimary),
+                        start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new RelativeSizeSpan(0.94f), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                if (isAsciiPrintable(span.text())) {
+                    sb.setSpan(new TypefaceSpan(Typeface.MONOSPACE),
+                            start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+            }
+        }
+        return sb;
+    }
+
+    private static boolean isAsciiPrintable(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch < 0x20 || ch > 0x7E) return false;
+        }
+        return !text.isEmpty();
     }
 
     private void downloadUpdate(ReleaseUpdate update) {
@@ -852,6 +1217,23 @@ public final class AboutActivity extends Activity {
             canvas.clipPath(mClipPath);
             mDrawable.draw(canvas);
             canvas.restoreToCount(save);
+        }
+    }
+
+    private static final class MaxHeightScrollView extends ScrollView {
+        private final int mMaxHeightPx;
+
+        MaxHeightScrollView(Context context, int maxHeightPx) {
+            super(context);
+            mMaxHeightPx = maxHeightPx;
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int mode = MeasureSpec.getMode(heightMeasureSpec);
+            int size = MeasureSpec.getSize(heightMeasureSpec);
+            int maxHeight = mode == MeasureSpec.UNSPECIFIED ? mMaxHeightPx : Math.min(size, mMaxHeightPx);
+            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST));
         }
     }
 }
