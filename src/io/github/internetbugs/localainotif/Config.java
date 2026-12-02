@@ -11,8 +11,9 @@ public final class Config {
     public static final int DEFAULT_NOTIFICATION_THRESHOLD = 1;
     public static final int DEFAULT_WAIT_SECONDS = 0;
     public static final String KEY_MODEL_PATH = "model_path";
+    static final String RECOMMENDED_MODEL_DIR = "qwen3.5-2b-mnn";
     public static final String DEFAULT_MODEL_PATH =
-            "/data/user/0/io.github.internetbugs.localainotif/files/models/qwen3.5-0.8b-mnn";
+            "/data/user/0/io.github.internetbugs.localainotif/files/models/" + RECOMMENDED_MODEL_DIR;
     public static final String KEY_CLASSIFY_ENABLED = "classify_enabled";
     public static final boolean DEFAULT_CLASSIFY_ENABLED = true;
     public static final String KEY_PRIORITY_ENABLED = "priority_enabled";
@@ -75,8 +76,8 @@ public final class Config {
     public static final String ACTION_GLOW_STYLE_CHANGED = "io.github.internetbugs.localainotif.GLOW_STYLE_CHANGED";
     public static final String EXTRA_FROM_SYSTEM_SETTINGS = "localai_from_system_settings";
     public static final String LAUNCHER_ALIAS_CLASS = "io.github.internetbugs.localainotif.MainActivityLauncher";
-    static final int MODULE_VERSION_CODE = 28;
-    static final String MODULE_VERSION_NAME = "2.2.0";
+    static final int MODULE_VERSION_CODE = 29;
+    static final String MODULE_VERSION_NAME = "2.2.1";
     static final String KEY_MODEL_READY = "model_ready";
     static final String KEY_ENGINE_LOADED = "engine_loaded";
     static final String KEY_ENGINE_LOADING = "engine_loading";

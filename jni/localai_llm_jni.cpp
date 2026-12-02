@@ -9,6 +9,7 @@
 #include <string>
 #include <MNN/expr/ExecutorScope.hpp>
 #include "llm/llm.hpp"
+#include "HexagonModelRoute.hpp"
 
 using MNN::Transformer::ChatMessages;
 using MNN::Transformer::Llm;
@@ -200,7 +201,8 @@ private:
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_io_github_internetbugs_localainotif_LlmEngine_nativeCreate(JNIEnv* env, jclass, jbyteArray configPath,
-                                                                jbyteArray backend, jbyteArray optionsJson) {
+                                                                jbyteArray backend, jbyteArray optionsJson,
+                                                                jboolean npuBody) {
     try {
         std::string path = readBytes(env, configPath);
         if (env->ExceptionCheck() || path.empty()) return 0;
@@ -226,8 +228,14 @@ Java_io_github_internetbugs_localainotif_LlmEngine_nativeCreate(JNIEnv* env, jcl
             int selected = -1;
             if (!probe || !probe->getInfo(MNN::Interpreter::BACKENDS, &selected) ||
                 selected != type || !runtimes.first.count(type)) return 0;
+            if (type == MNN_FORWARD_HEXAGON && npuBody) {
+                MNN::enableLocalAiHexagonBody(runtimes.first.at(type));
+            }
         }
         llm->set_config(settings);
+        llm->set_config(type == MNN_FORWARD_HEXAGON && npuBody
+                ? R"({"localai_hexagon_greedy":true,"all_logits":false,"speculative_type":"","hidden_states":false})"
+                : R"({"localai_hexagon_greedy":false})");
         // Greedy decoding: MNN defaults to mixed sampling at temperature 1.0, which makes
         // summaries drift from the source text and classification JSON unstable.
         // Must be set before load(), where the sampler is created.

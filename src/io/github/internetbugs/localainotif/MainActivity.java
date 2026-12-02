@@ -507,16 +507,15 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         modelCard.addView(mModelRow.row);
         modelCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
-        mBackendRow = HyperSettingsUi.createNavRow(
+        mBackendRow = HyperSettingsUi.createDropdownRow(
                 this,
                 mPalette,
                 "推理后端",
                 "自动按 Hexagon NPU、Vulkan GPU、CPU 顺序选择。",
                 Config.backendShortLabel(mInferenceBackend),
                 false,
-                false,
                 false);
-        mBackendRow.row.setOnClickListener(v -> showInferenceBackendDialog());
+        mBackendRow.row.setOnClickListener(v -> showInferenceBackendMenu());
         modelCard.addView(mBackendRow.row);
         modelCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
@@ -543,16 +542,15 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         // 5. Section: 其他
         content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "其他", 20));
         LinearLayout otherCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
-        mGlowStyleRow = HyperSettingsUi.createNavRow(
+        mGlowStyleRow = HyperSettingsUi.createDropdownRow(
                 this,
                 mPalette,
                 "光效风格",
                 null,
                 GlowStyle.displayLabel(mGlowStyle),
-                false,
                 true,
                 false);
-        mGlowStyleRow.row.setOnClickListener(v -> showGlowStyleDialog());
+        mGlowStyleRow.row.setOnClickListener(v -> showGlowStyleMenu());
         otherCard.addView(mGlowStyleRow.row);
         otherCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
@@ -624,16 +622,15 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         card.addView(mRecapScreenOnRow.row);
         card.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
-        mRecapMinLengthRow = HyperSettingsUi.createNavRow(
+        mRecapMinLengthRow = HyperSettingsUi.createDropdownRow(
                 this,
                 mPalette,
                 "触发字数门槛",
                 "正文超过此字数时自动概括，英文按约 2 字母折 1 字。",
                 formatRecapMinLength(mRecapMinLength),
                 false,
-                false,
                 true);
-        mRecapMinLengthRow.row.setOnClickListener(v -> showRecapMinLengthDialog());
+        mRecapMinLengthRow.row.setOnClickListener(v -> showRecapMinLengthMenu());
         card.addView(mRecapMinLengthRow.row);
         return card;
     }
@@ -692,8 +689,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         }
     }
 
-    private void showRecapMinLengthDialog() {
-        if (mRecapMinLengthBusy) return;
+    private void showRecapMinLengthMenu() {
+        if (mRecapMinLengthBusy || mRecapMinLengthRow == null) return;
         int selected = 1;
         for (int i = 0; i < Config.RECAP_MIN_LENGTH_OPTIONS.length; i++) {
             if (Config.RECAP_MIN_LENGTH_OPTIONS[i] == mRecapMinLength) {
@@ -702,12 +699,12 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             }
         }
         List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
-                new HyperSettingsUi.ChoiceItem("50 字", "约 50 个汉字或 100 个英文字母，覆盖较短段落"),
-                new HyperSettingsUi.ChoiceItem("80 字（默认）", "约 80 个汉字或 160 个英文字母，兼顾阅读与精简"),
-                new HyperSettingsUi.ChoiceItem("120 字", "约 120 个汉字或 240 个英文字母，仅概括明显长消息"),
-                new HyperSettingsUi.ChoiceItem("200 字", "约 200 个汉字或 400 个英文字母，仅概括超长通知")
+                new HyperSettingsUi.ChoiceItem("50 字"),
+                new HyperSettingsUi.ChoiceItem("80 字（默认）"),
+                new HyperSettingsUi.ChoiceItem("120 字"),
+                new HyperSettingsUi.ChoiceItem("200 字")
         );
-        HyperSettingsUi.showChoiceDialog(this, mPalette, "触发字数门槛", items, selected, idx -> {
+        HyperSettingsUi.showChoiceMenu(this, mPalette, mRecapMinLengthRow.row, items, selected, idx -> {
             if (idx < 0 || idx >= Config.RECAP_MIN_LENGTH_OPTIONS.length) return;
             int target = Config.RECAP_MIN_LENGTH_OPTIONS[idx];
             if (target == mRecapMinLength) return;
@@ -792,8 +789,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         renderAlwaysLoadSubtitle(enabled);
     }
 
-    private void showInferenceBackendDialog() {
-        if (mBackendBusy) return;
+    private void showInferenceBackendMenu() {
+        if (mBackendBusy || mBackendRow == null) return;
         int selected = 0;
         for (int i = 0; i < Config.INFERENCE_BACKEND_OPTIONS.length; i++) {
             if (Config.INFERENCE_BACKEND_OPTIONS[i].equals(mInferenceBackend)) {
@@ -831,7 +828,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                         "CPU",
                         "仅使用处理器推理，兼容全部设备")
         );
-        HyperSettingsUi.showChoiceDialog(this, mPalette, "推理后端", items, selected, idx -> {
+        HyperSettingsUi.showChoiceMenu(this, mPalette, mBackendRow.row, items, selected, idx -> {
             if (idx < 0 || idx >= Config.INFERENCE_BACKEND_OPTIONS.length) return;
             String target = Config.INFERENCE_BACKEND_OPTIONS[idx];
             String fallback = mLastConfig != null
@@ -909,18 +906,18 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         mBackendRow.summary.setVisibility(View.VISIBLE);
     }
 
-    private void showGlowStyleDialog() {
-        if (mGlowStyleBusy) return;
+    private void showGlowStyleMenu() {
+        if (mGlowStyleBusy || mGlowStyleRow == null) return;
         int selected = Config.isXiaoAiGlow(mGlowStyle) ? 0 : 1;
         List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
                 new HyperSettingsUi.ChoiceItem(
                         "超级小爱流光",
-                        "暖橙、粉红与电光紫蓝霓虹光效，贴合澎湃超级岛质感"),
+                        "暖橙、粉红与电光紫蓝霓虹光效"),
                 new HyperSettingsUi.ChoiceItem(
                         "星云极光",
-                        "经典天青、晴空蓝与冰紫液态玻璃光效")
+                        "经典天青、晴空蓝与冰紫液态玻璃")
         );
-        HyperSettingsUi.showChoiceDialog(this, mPalette, "光效风格", items, selected, index -> {
+        HyperSettingsUi.showChoiceMenu(this, mPalette, mGlowStyleRow.row, items, selected, index -> {
             String target = index == 0 ? Config.GLOW_STYLE_XIAOAI : Config.GLOW_STYLE_NEBULA;
             if (target.equals(mGlowStyle)) return;
             String previous = mGlowStyle;
