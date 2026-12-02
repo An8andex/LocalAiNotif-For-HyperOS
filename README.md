@@ -199,8 +199,8 @@ A：模型未就绪时按 fail-closed 策略保持安静，此时「减少干扰
 **Q：「减少干扰」和系统自带「勿扰模式」有什么区别？**  
 A：系统原生「勿扰模式」只能按静态白名单/联系人放行；「减少干扰」在复用系统勿扰底层机制与原生定时的同时叠加本地大模型语义判断，让非白名单应用里的紧急验证码、支付风控、日程变动等也能单次完整补发提醒。两者在控制中心与音量面板严格互斥，点按原生「勿扰模式」即可切回传统严格勿扰。
 
-**Q：为什么需要 `com.miui.notification`、`com.android.settings` 和 `io.github.internetbugs.localainotif` 作用域？**  
-A：`com.miui.notification` 用于运行时虚拟保持系统 AI 通知状态并屏蔽小米云端下载弹窗；`com.android.settings` 用于开启原生设置支持以及在「设置 › 通知与状态栏」的「小米超级岛」下方注入可选入口；`io.github.internetbugs.localainotif` 用于在「关于」页自检 LSPosed 框架版本与模块激活状态。
+**Q：为什么需要 `com.miui.notification` 和 `com.android.settings` 作用域？**  
+A：`com.miui.notification` 用于运行时虚拟保持系统 AI 通知状态并屏蔽小米云端下载弹窗；`com.android.settings` 用于开启原生设置支持以及在「设置 › 通知与状态栏」的「小米超级岛」下方注入可选入口。
 
 ---
 
