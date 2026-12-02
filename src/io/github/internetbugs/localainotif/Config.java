@@ -57,6 +57,15 @@ public final class Config {
     public static final boolean DEFAULT_WIFI_ONLY_DOWNLOAD = true;
     public static final String KEY_ALWAYS_LOAD_MODEL = "always_load_model";
     public static final boolean DEFAULT_ALWAYS_LOAD_MODEL = true;
+    public static final String KEY_INFERENCE_BACKEND = "inference_backend";
+    public static final String BACKEND_AUTO = "auto";
+    public static final String BACKEND_HEXAGON = "hexagon";
+    public static final String BACKEND_VULKAN = "vulkan";
+    public static final String BACKEND_CPU = "cpu";
+    public static final String DEFAULT_INFERENCE_BACKEND = BACKEND_AUTO;
+    static final String[] INFERENCE_BACKEND_OPTIONS = {
+            BACKEND_AUTO, BACKEND_HEXAGON, BACKEND_VULKAN, BACKEND_CPU
+    };
     public static final String KEY_SHOW_IN_SYSTEM_SETTINGS = "show_in_system_settings";
     public static final boolean DEFAULT_SHOW_IN_SYSTEM_SETTINGS = false;
     public static final String KEY_GLOW_STYLE = "glow_style";
@@ -71,10 +80,17 @@ public final class Config {
     static final String KEY_MODEL_READY = "model_ready";
     static final String KEY_ENGINE_LOADED = "engine_loaded";
     static final String KEY_ENGINE_LOADING = "engine_loading";
+    static final String KEY_ACTIVE_BACKEND = "active_backend";
+    static final String KEY_HEXAGON_ARCH = "hexagon_arch";
+    static final String KEY_HEXAGON_SUPPORTED = "hexagon_supported";
+    static final String KEY_BACKEND_FALLBACK_REASON = "backend_fallback_reason";
     static final String KEY_SYSTEM_HOOK_ACTIVE = "system_hook_active";
     static final String KEY_SYSTEM_HOOK_VERSION_CODE = "system_hook_version_code";
     static final String KEY_SYSTEM_HOOK_FRAMEWORK = "system_hook_framework";
     static final String KEY_RESET_PRELOAD = "preload";
+    static final String KEY_CLEAR_TRIPPED_BACKENDS = "clear_tripped_backends";
+    static final String STATUS_RESTARTING = "2";
+    static final int MIN_AUTO_HEXAGON_ARCH = 0x79;
     static final String METHOD_REPORT_HOOK_ACTIVE = "report_hook_active";
     public static final String ACTION_PING_SYSTEM_HOOK = "io.github.internetbugs.localainotif.PING_SYSTEM_HOOK";
     static final String ACTION_HOOK_STATE_CHANGED = "io.github.internetbugs.localainotif.HOOK_STATE_CHANGED";
@@ -95,6 +111,38 @@ public final class Config {
             if (option == value) return option;
         }
         return DEFAULT_RECAP_MIN_LENGTH;
+    }
+
+    static String sanitizeInferenceBackend(String raw) {
+        if (BACKEND_HEXAGON.equals(raw) || BACKEND_VULKAN.equals(raw) || BACKEND_CPU.equals(raw)) {
+            return raw;
+        }
+        return BACKEND_AUTO;
+    }
+
+    static String backendShortLabel(String backend) {
+        return switch (sanitizeInferenceBackend(backend)) {
+            case BACKEND_HEXAGON -> "Hexagon NPU";
+            case BACKEND_VULKAN -> "Vulkan GPU";
+            case BACKEND_CPU -> "CPU";
+            default -> "自动";
+        };
+    }
+
+    static boolean isHexagonAutoVerified(int arch) {
+        return arch >= MIN_AUTO_HEXAGON_ARCH;
+    }
+
+    static String formatActiveBackendLabel(String activeBackend, int hexagonArch) {
+        if (activeBackend == null || activeBackend.isEmpty()) return "";
+        return switch (activeBackend) {
+            case BACKEND_HEXAGON -> hexagonArch > 0
+                    ? String.format(java.util.Locale.ROOT, "Hexagon NPU (v%02x)", hexagonArch)
+                    : "Hexagon NPU";
+            case BACKEND_VULKAN -> "Vulkan GPU";
+            case BACKEND_CPU -> "CPU";
+            default -> activeBackend;
+        };
     }
 
     private Config() {}

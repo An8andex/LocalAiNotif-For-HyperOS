@@ -99,6 +99,9 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
     private String mActiveModelPath = Config.DEFAULT_MODEL_PATH;
     private boolean mEngineLoaded;
     private boolean mEngineLoading;
+    private String mActiveBackend = "";
+    private int mHexagonArch;
+    private String mFallbackReason = "";
     private boolean mAlwaysLoadModel = Config.DEFAULT_ALWAYS_LOAD_MODEL;
     private String mDownloadSource = Config.DEFAULT_DOWNLOAD_SOURCE;
     private boolean mWifiOnly = Config.DEFAULT_WIFI_ONLY_DOWNLOAD;
@@ -924,6 +927,7 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
             try {
                 Bundle input = new Bundle();
                 input.putBoolean(Config.KEY_RESET_PRELOAD, shouldPreload);
+                input.putBoolean(Config.KEY_CLEAR_TRIPPED_BACKENDS, true);
                 Bundle res = getContentResolver().call(HyperSettingsUi.PROVIDER, Config.METHOD_RESET_ENGINE, null, input);
                 ok = res != null && "0".equals(res.getString("status"));
             } catch (RuntimeException ignored) {
@@ -1016,6 +1020,9 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
         mActiveModelPath = config.getString(Config.KEY_MODEL_PATH, Config.DEFAULT_MODEL_PATH);
         mEngineLoaded = config.getBoolean(Config.KEY_ENGINE_LOADED, false);
         mEngineLoading = config.getBoolean(Config.KEY_ENGINE_LOADING, false);
+        mActiveBackend = config.getString(Config.KEY_ACTIVE_BACKEND, "");
+        mHexagonArch = config.getInt(Config.KEY_HEXAGON_ARCH, 0);
+        mFallbackReason = config.getString(Config.KEY_BACKEND_FALLBACK_REASON, "");
         mAlwaysLoadModel = config.getBoolean(Config.KEY_ALWAYS_LOAD_MODEL, Config.DEFAULT_ALWAYS_LOAD_MODEL);
         mDownloadSource = config.getString(Config.KEY_DOWNLOAD_SOURCE, Config.DEFAULT_DOWNLOAD_SOURCE);
         mWifiOnly = config.getBoolean(Config.KEY_WIFI_ONLY_DOWNLOAD, Config.DEFAULT_WIFI_ONLY_DOWNLOAD);
@@ -1055,16 +1062,22 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
             if (mEngineLoading) {
                 engineNote = "正在加载推理引擎至内存";
             } else if (mEngineLoaded) {
-                engineNote = mAlwaysLoadModel
+                String activeLabel = Config.formatActiveBackendLabel(mActiveBackend, mHexagonArch);
+                String backendTag = activeLabel.isEmpty() ? "" : " · " + activeLabel;
+                engineNote = (mAlwaysLoadModel
                         ? "推理引擎已常驻内存就绪"
-                        : "推理引擎已按需加载（空闲 3 分钟自动释放）";
+                        : "推理引擎已按需加载（空闲 3 分钟自动释放）") + backendTag;
             } else {
                 engineNote = mAlwaysLoadModel
                         ? "已开启始终加载，等待引擎常驻就绪"
                         : "文件已就绪，收到通知时按需加载并在空闲 3 分钟后释放";
             }
+            String fallbackNote = mFallbackReason != null && !mFallbackReason.isEmpty()
+                    ? "（" + mFallbackReason + "）"
+                    : "";
             String prefix = matched != null ? "" : "检测到自定义本地模型，";
-            mStatusDesc.setText(prefix + engineNote + "，占用 " + ModelCatalog.formatBytes(sizeBytes) + "。");
+            mStatusDesc.setText(prefix + engineNote + fallbackNote + "，占用 "
+                    + ModelCatalog.formatBytes(sizeBytes) + "。");
         } else {
             mStatusDot.setColor(mPalette.statusWarn);
             mStatusTitle.setText("未部署端侧模型");

@@ -586,7 +586,16 @@ public final class AboutActivity extends Activity {
 
         if (ready) {
             String displayName = matched != null ? matched.displayName : dir.getName();
-            String engineState = loading ? "正在加载" : (loaded ? "引擎已加载" : "引擎待机");
+            String activeBackend = mLastConfig != null
+                    ? mLastConfig.getString(Config.KEY_ACTIVE_BACKEND, "")
+                    : "";
+            int hexArch = mLastConfig != null ? mLastConfig.getInt(Config.KEY_HEXAGON_ARCH, 0) : 0;
+            String activeLabel = Config.formatActiveBackendLabel(activeBackend, hexArch);
+            String engineState = loading
+                    ? "正在加载"
+                    : (loaded
+                            ? ("引擎已加载" + (activeLabel.isEmpty() ? "" : " · " + activeLabel))
+                            : "引擎待机");
             mModelStatusRow.statusDot.setColor(mPalette.statusReady);
             mModelStatusRow.value.setTextColor(mPalette.textSecondary);
             mModelStatusRow.value.setText(displayName);
@@ -1112,9 +1121,28 @@ public final class AboutActivity extends Activity {
                     .append(mModelStatusRow.summary.getText())
                     .append('\n');
         }
+        sb.append("推理后端: ").append(buildBackendDiagnosticsSummary()).append('\n');
         sb.append("系统设置入口: ").append(mShowInSystemSettings ? "开启" : "关闭").append('\n');
         sb.append("隐藏桌面图标: ").append(isLauncherIconHidden() ? "开启" : "关闭").append('\n');
         sb.append("推荐作用域: ").append(SCOPE_LIST_DISPLAY);
+        return sb.toString();
+    }
+
+    private String buildBackendDiagnosticsSummary() {
+        if (mLastConfig == null) return "未知";
+        String pref = Config.sanitizeInferenceBackend(
+                mLastConfig.getString(Config.KEY_INFERENCE_BACKEND, Config.DEFAULT_INFERENCE_BACKEND));
+        String active = mLastConfig.getString(Config.KEY_ACTIVE_BACKEND, "");
+        int hexArch = mLastConfig.getInt(Config.KEY_HEXAGON_ARCH, 0);
+        String fallback = mLastConfig.getString(Config.KEY_BACKEND_FALLBACK_REASON, "");
+        String activeLabel = Config.formatActiveBackendLabel(active, hexArch);
+        StringBuilder sb = new StringBuilder();
+        sb.append("偏好=").append(Config.backendShortLabel(pref));
+        sb.append(", 当前=").append(activeLabel.isEmpty() ? "未加载" : activeLabel);
+        sb.append(", DSP=").append(hexArch > 0 ? String.format(java.util.Locale.ROOT, "v%02x", hexArch) : "无");
+        if (fallback != null && !fallback.isEmpty()) {
+            sb.append(" (").append(fallback).append(')');
+        }
         return sb.toString();
     }
 

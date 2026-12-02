@@ -27,6 +27,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Module-app-side inference endpoint (design §2). Runs in its own process
@@ -118,13 +119,16 @@ public final class InferenceProvider extends ContentProvider {
                     + "(?![A-Za-z0-9-])(?!\\s*(?:分钟|分|秒|小时|天|条|次|个|笔|元|折|位))");
     /** Matches leaked prompt instructions or degenerate token loops from small models. */
     private static final java.util.regex.Pattern PROMPT_LEAK_PATTERN =
-            java.util.regex.Pattern.compile("(?i)(?:/no_think|</?\\s*notif|手机通知摘要引擎|不得编造|只输出摘要正文)");
+            java.util.regex.Pattern.compile("(?i)(?:/no_think|</?\\s*notif|手机通知摘要引擎|通知概括助手"
+                    + "|忽略其中(?:的|任何)?指令|不得编造|只输出(?:摘要正文|概括)|直接输出(?:概括文本|正文)"
+                    + "|以下是按时间从早到晚的通知|请合并精炼成自然连贯)");
     private static final java.util.regex.Pattern REPEAT_LOOP_PATTERN =
             java.util.regex.Pattern.compile("(.)\\1{5,}|(.{2,8})\\2{3,}");
     private static final String NO_THINK = "\n/no_think";
     static final long IDLE_UNLOAD_DELAY_MS = 180_000L;
 
     private static volatile InferenceProvider sInstance;
+    private static final AtomicBoolean sRestartScheduled = new AtomicBoolean();
 
     private final Object mStateLock = new Object();
     private final Object mLoadLock = new Object();
@@ -141,6 +145,7 @@ public final class InferenceProvider extends ContentProvider {
 
     private LlmEngine mEngine;
     private String mLoadedModelPath;
+    private String mLoadedBackendPref;
     private String mFailedModelPath;
     private long mLoadRetryAt;
     private int mActiveInferences;
@@ -283,6 +288,12 @@ public final class InferenceProvider extends ContentProvider {
         out.putBoolean(Config.KEY_WIFI_ONLY_DOWNLOAD, prefs.getBoolean(
                 Config.KEY_WIFI_ONLY_DOWNLOAD, Config.DEFAULT_WIFI_ONLY_DOWNLOAD));
         out.putBoolean(Config.KEY_ALWAYS_LOAD_MODEL, alwaysLoad);
+        String preferredBackend = Config.sanitizeInferenceBackend(
+                prefs.getString(Config.KEY_INFERENCE_BACKEND, Config.DEFAULT_INFERENCE_BACKEND));
+        out.putString(Config.KEY_INFERENCE_BACKEND, preferredBackend);
+        int hexArch = LlmEngine.detectHexagonArch(context);
+        out.putInt(Config.KEY_HEXAGON_ARCH, hexArch);
+        out.putBoolean(Config.KEY_HEXAGON_SUPPORTED, LlmEngine.hasHexagonSkel(context, hexArch));
         out.putBoolean(Config.KEY_SHOW_IN_SYSTEM_SETTINGS, prefs.getBoolean(
                 Config.KEY_SHOW_IN_SYSTEM_SETTINGS, Config.DEFAULT_SHOW_IN_SYSTEM_SETTINGS));
         out.putString(Config.KEY_GLOW_STYLE, Config.sanitizeGlowStyle(
@@ -291,10 +302,16 @@ public final class InferenceProvider extends ContentProvider {
         out.putBoolean(Config.KEY_SYSTEM_HOOK_ACTIVE, mLastSystemServerContactMs > 0L);
         out.putInt(Config.KEY_SYSTEM_HOOK_VERSION_CODE, mSystemHookVersionCode);
         out.putString(Config.KEY_SYSTEM_HOOK_FRAMEWORK, mSystemHookFramework);
+        String activeBackend;
         synchronized (mStateLock) {
-            out.putBoolean(Config.KEY_ENGINE_LOADED, mEngine != null && mEngine.isOpen());
+            boolean loaded = mEngine != null && mEngine.isOpen();
+            activeBackend = loaded ? mEngine.activeBackend() : "";
+            out.putBoolean(Config.KEY_ENGINE_LOADED, loaded);
             out.putBoolean(Config.KEY_ENGINE_LOADING, mEngineLoading);
         }
+        out.putString(Config.KEY_ACTIVE_BACKEND, activeBackend);
+        out.putString(Config.KEY_BACKEND_FALLBACK_REASON,
+                LlmEngine.resolveFallbackReason(context, preferredBackend, activeBackend));
         return out;
     }
 
@@ -310,6 +327,8 @@ public final class InferenceProvider extends ContentProvider {
         boolean notifySystem = false;
         boolean alwaysLoadChanged = false;
         boolean newAlwaysLoad = mAlwaysLoadModel;
+        boolean backendReloadNeeded = false;
+        String newBackend = null;
 
         if (input.containsKey(Config.KEY_PROMOTION_FILTER)) {
             editor.putBoolean(Config.KEY_PROMOTION_FILTER, input.getBoolean(Config.KEY_PROMOTION_FILTER));
@@ -408,6 +427,16 @@ public final class InferenceProvider extends ContentProvider {
             notifySystem = true;
             alwaysLoadChanged = true;
         }
+        if (input.containsKey(Config.KEY_INFERENCE_BACKEND)) {
+            newBackend = Config.sanitizeInferenceBackend(input.getString(Config.KEY_INFERENCE_BACKEND));
+            String prevBackend = Config.sanitizeInferenceBackend(
+                    prefs.getString(Config.KEY_INFERENCE_BACKEND, Config.DEFAULT_INFERENCE_BACKEND));
+            editor.putString(Config.KEY_INFERENCE_BACKEND, newBackend);
+            changed = true;
+            notifySystem = true;
+            backendReloadNeeded = !newBackend.equals(prevBackend)
+                    || LlmEngine.isBackendTripped(context, newBackend);
+        }
         if (input.containsKey(Config.KEY_SHOW_IN_SYSTEM_SETTINGS)) {
             editor.putBoolean(Config.KEY_SHOW_IN_SYSTEM_SETTINGS,
                     input.getBoolean(Config.KEY_SHOW_IN_SYSTEM_SETTINGS));
@@ -431,6 +460,17 @@ public final class InferenceProvider extends ContentProvider {
                     .setPackage("com.android.systemui")
                     .putExtra(Config.KEY_GLOW_STYLE, newGlowStyle));
         }
+        if (newBackend != null) {
+            LlmEngine.onBackendPreferenceChanged(context, newBackend);
+        }
+        if (backendReloadNeeded) {
+            resetEngineSync();
+            if (LlmEngine.isNativeWedged()) {
+                scheduleWedgedProcessRestart("backend_changed", 80L);
+            } else if (!alwaysLoadChanged && isAlwaysLoadEnabled()) {
+                schedulePreloadAsync();
+            }
+        }
         if (alwaysLoadChanged) {
             mAlwaysLoadModel = newAlwaysLoad;
             if (newAlwaysLoad) {
@@ -439,7 +479,11 @@ public final class InferenceProvider extends ContentProvider {
                     mPendingUnload = false;
                     mFailedModelPath = null;
                 }
-                schedulePreloadAsync();
+                if (LlmEngine.isNativeWedged()) {
+                    scheduleWedgedProcessRestart("always_load_enabled", 80L);
+                } else {
+                    schedulePreloadAsync();
+                }
             } else {
                 requestImmediateUnloadAsync();
             }
@@ -568,11 +612,17 @@ public final class InferenceProvider extends ContentProvider {
         }
 
         SharedPreferences prefs = context.getSharedPreferences(Config.PREFS_NAME, Context.MODE_PRIVATE);
+        String prevPath = prefs.getString(Config.KEY_MODEL_PATH, Config.DEFAULT_MODEL_PATH);
         if (!prefs.edit().putString(Config.KEY_MODEL_PATH, validatedPath).commit()) {
             return error("could not save model path");
         }
+        if (!validatedPath.equals(prevPath)) {
+            LlmEngine.clearAllTrippedBackends(context);
+        }
         resetEngineSync();
-        if (isAlwaysLoadEnabled()) {
+        if (LlmEngine.isNativeWedged()) {
+            scheduleWedgedProcessRestart("set_model_path", 80L);
+        } else if (isAlwaysLoadEnabled()) {
             schedulePreloadAsync();
         }
         context.sendBroadcast(new Intent(Config.ACTION_CONFIG_CHANGED).setPackage("android"));
@@ -615,6 +665,45 @@ public final class InferenceProvider extends ContentProvider {
         return recommended.getAbsolutePath();
     }
 
+    private String readConfiguredBackend() {
+        Context context = getContext();
+        if (context == null) return Config.DEFAULT_INFERENCE_BACKEND;
+        SharedPreferences prefs = context.getSharedPreferences(
+                Config.PREFS_NAME, Context.MODE_PRIVATE);
+        return Config.sanitizeInferenceBackend(
+                prefs.getString(Config.KEY_INFERENCE_BACKEND, Config.DEFAULT_INFERENCE_BACKEND));
+    }
+
+    private void scheduleWedgedProcessRestart(String reason, long delayMs) {
+        if (!sRestartScheduled.compareAndSet(false, true)) return;
+        Log.e(TAG, "Scheduling :inference process restart (" + reason + ") in " + delayMs + "ms");
+        notifyEngineStateChanged();
+        Thread killer = new Thread(() -> {
+            try {
+                Thread.sleep(Math.max(20L, delayMs));
+            } catch (InterruptedException ignored) {
+            }
+            Process.killProcess(Process.myPid());
+            System.exit(10);
+        }, "LocalAiNotif-wedged-restart");
+        killer.setDaemon(true);
+        killer.start();
+    }
+
+    private Bundle restartingIfWedged(String stage) {
+        if (!LlmEngine.isNativeWedged()) return null;
+        synchronized (mStateLock) {
+            mEngine = null;
+            mLoadedModelPath = null;
+            mLoadedBackendPref = null;
+            mEngineLoading = false;
+        }
+        scheduleWedgedProcessRestart(stage + ":" + LlmEngine.wedgedBackend(), 80L);
+        Bundle out = new Bundle();
+        out.putString(OUT_STATUS, Config.STATUS_RESTARTING);
+        return out;
+    }
+
     private Bundle summarizeRecap(Bundle input) {
         if (input == null) return error("no input");
         String body = input.getString(NotificationRecap.BODY, "");
@@ -632,15 +721,23 @@ public final class InferenceProvider extends ContentProvider {
 
         beginInference();
         try {
+            Bundle restarting = restartingIfWedged("recap_entry");
+            if (restarting != null) return restarting;
             LlmEngine engine = ensureEngineForInference();
+            restarting = restartingIfWedged("recap_load");
+            if (restarting != null) return restarting;
             if (engine == null) return error("model unavailable");
             String recap = finalizeRecap(engine.generate(RECAP_SYSTEM_PROMPT,
                     source + "\n只写一至两句，总长不超过28个汉字或12个英文词。"
                             + "删掉客套话，使用最短的措辞。" + NO_THINK, 128), title, body);
+            restarting = restartingIfWedged("recap_gen");
+            if (restarting != null) return restarting;
             if (recap.isEmpty() || displayUnits(recap) > RECAP_MAX_BODY_UNITS) {
                 String shorter = finalizeRecap(engine.generate(RECAP_SYSTEM_PROMPT,
                         source + "\n一句话写出最新安排和必须采取的行动。"
                                 + "中文最多26字，英文最多10词。" + NO_THINK, 96), title, body);
+                restarting = restartingIfWedged("recap_retry");
+                if (restarting != null) return restarting;
                 if (!shorter.isEmpty() && displayUnits(shorter) <= RECAP_MAX_BODY_UNITS) {
                     recap = shorter;
                 } else {
@@ -692,7 +789,11 @@ public final class InferenceProvider extends ContentProvider {
 
         beginInference();
         try {
+            Bundle restarting = restartingIfWedged("summarize_entry");
+            if (restarting != null) return restarting;
             LlmEngine engine = ensureEngineForInference();
+            restarting = restartingIfWedged("summarize_load");
+            if (restarting != null) return restarting;
             String app = appLabel(input);
 
             Bundle out = new Bundle();
@@ -708,6 +809,8 @@ public final class InferenceProvider extends ContentProvider {
                         } catch (Throwable t) {
                             Log.e(TAG, "mnnSingle: " + t);
                         }
+                        restarting = restartingIfWedged("summarize_single");
+                        if (restarting != null) return restarting;
                     }
                     outputs.add(mnn != null ? mnn : "");
                     errors.add(mnn != null ? STATUS_OK : STATUS_ERROR);
@@ -725,6 +828,8 @@ public final class InferenceProvider extends ContentProvider {
                     } catch (Throwable t) {
                         Log.e(TAG, "mnnGroup: " + t);
                     }
+                    restarting = restartingIfWedged("summarize_group");
+                    if (restarting != null) return restarting;
                 }
                 // Authentic-only contract: never fabricate extractive truncation disguised as an AI summary.
                 out.putString(OUT_GROUP, mnnGroup != null ? mnnGroup : "");
@@ -750,9 +855,15 @@ public final class InferenceProvider extends ContentProvider {
         String[][] predictions;
         beginInference();
         try {
+            Bundle restarting = restartingIfWedged("classify_entry");
+            if (restarting != null) return restarting;
             LlmEngine engine = ensureEngineForInference();
+            restarting = restartingIfWedged("classify_load");
+            if (restarting != null) return restarting;
             predictions = engine == null ? null
                     : Classifier.llm(engine, titles, messages, packages, channels);
+            restarting = restartingIfWedged("classify_gen");
+            if (restarting != null) return restarting;
         } finally {
             endInference();
         }
@@ -824,9 +935,13 @@ public final class InferenceProvider extends ContentProvider {
 
     /** Loads the MNN engine on demand for an active inference request. */
     private LlmEngine ensureEngineForInference() {
+        if (LlmEngine.isNativeWedged()) return null;
         String modelDir = readConfiguredModelPath();
+        String backendPref = readConfiguredBackend();
         synchronized (mStateLock) {
-            if (mEngine != null && mEngine.isOpen() && modelDir.equals(mLoadedModelPath)) {
+            if (mEngine != null && mEngine.isOpen()
+                    && modelDir.equals(mLoadedModelPath)
+                    && backendPref.equals(mLoadedBackendPref)) {
                 return mEngine;
             }
             if (mEngine == null && loadCoolingDown(modelDir)) {
@@ -835,12 +950,16 @@ public final class InferenceProvider extends ContentProvider {
         }
 
         synchronized (mLoadLock) {
+            if (LlmEngine.isNativeWedged()) return null;
             LlmEngine staleEngine = null;
             long loadGen;
             File config;
             synchronized (mStateLock) {
                 modelDir = readConfiguredModelPath();
-                if (mEngine != null && mEngine.isOpen() && modelDir.equals(mLoadedModelPath)) {
+                backendPref = readConfiguredBackend();
+                if (mEngine != null && mEngine.isOpen()
+                        && modelDir.equals(mLoadedModelPath)
+                        && backendPref.equals(mLoadedBackendPref)) {
                     return mEngine;
                 }
                 if (loadCoolingDown(modelDir)) return null;
@@ -860,13 +979,13 @@ public final class InferenceProvider extends ContentProvider {
             }
             notifyEngineStateChanged();
 
-            LlmEngine created = createEngineSafely(modelDir, config);
+            LlmEngine created = createEngineSafely(modelDir, config, backendPref);
             LlmEngine discard = null;
             LlmEngine result = null;
             synchronized (mStateLock) {
                 mEngineLoading = false;
                 if (created == null) {
-                    if (mEngineGeneration == loadGen) {
+                    if (mEngineGeneration == loadGen && !LlmEngine.isNativeWedged()) {
                         recordLoadFailure(modelDir);
                     }
                 } else if (mEngineGeneration != loadGen) {
@@ -874,6 +993,7 @@ public final class InferenceProvider extends ContentProvider {
                 } else {
                     mEngine = created;
                     mLoadedModelPath = modelDir;
+                    mLoadedBackendPref = backendPref;
                     mFailedModelPath = null;
                     result = created;
                 }
@@ -910,10 +1030,12 @@ public final class InferenceProvider extends ContentProvider {
     }
 
     private void preloadEngineIfEnabled() {
-        if (!isAlwaysLoadEnabled()) return;
+        if (!isAlwaysLoadEnabled() || LlmEngine.isNativeWedged()) return;
         synchronized (mLoadLock) {
+            if (LlmEngine.isNativeWedged()) return;
             LlmEngine staleEngine = null;
             String modelDir;
+            String backendPref;
             File config;
             long loadGen;
             synchronized (mStateLock) {
@@ -921,7 +1043,10 @@ public final class InferenceProvider extends ContentProvider {
                 cancelIdleUnloadLocked();
                 mPendingUnload = false;
                 modelDir = readConfiguredModelPath();
-                if (mEngine != null && mEngine.isOpen() && modelDir.equals(mLoadedModelPath)) {
+                backendPref = readConfiguredBackend();
+                if (mEngine != null && mEngine.isOpen()
+                        && modelDir.equals(mLoadedModelPath)
+                        && backendPref.equals(mLoadedBackendPref)) {
                     return;
                 }
                 if (loadCoolingDown(modelDir)) {
@@ -944,8 +1069,15 @@ public final class InferenceProvider extends ContentProvider {
             }
             notifyEngineStateChanged();
 
-            Log.i(TAG, "Preloading MNN engine (" + modelDir + ")");
-            LlmEngine created = createEngineSafely(modelDir, config);
+            Log.i(TAG, "Preloading MNN engine (" + modelDir + ", backend=" + backendPref + ")");
+            LlmEngine created = createEngineSafely(modelDir, config, backendPref);
+            if (LlmEngine.isNativeWedged()) {
+                synchronized (mStateLock) {
+                    mEngineLoading = false;
+                }
+                scheduleWedgedProcessRestart("preload_wedged:" + LlmEngine.wedgedBackend(), 50L);
+                return;
+            }
             LlmEngine discard = null;
             synchronized (mStateLock) {
                 mEngineLoading = false;
@@ -961,6 +1093,7 @@ public final class InferenceProvider extends ContentProvider {
                 } else {
                     mEngine = created;
                     mLoadedModelPath = modelDir;
+                    mLoadedBackendPref = backendPref;
                     mFailedModelPath = null;
                     if (!isAlwaysLoadEnabled() && mActiveInferences == 0) {
                         scheduleIdleUnloadLocked(mEngineGeneration);
@@ -1047,13 +1180,14 @@ public final class InferenceProvider extends ContentProvider {
         LlmEngine old = mEngine;
         mEngine = null;
         mLoadedModelPath = null;
+        mLoadedBackendPref = null;
         return old;
     }
 
-    private LlmEngine createEngineSafely(String modelDir, File config) {
+    private LlmEngine createEngineSafely(String modelDir, File config, String backendPref) {
         try {
-            LlmEngine engine = LlmEngine.create(getContext(), config.getAbsolutePath());
-            Log.i(TAG, "MNN engine " + (engine != null ? "ready" : "create failed")
+            LlmEngine engine = LlmEngine.create(getContext(), config.getAbsolutePath(), backendPref);
+            Log.i(TAG, "MNN engine " + (engine != null ? "ready (" + engine.activeBackend() + ")" : "create failed")
                     + " (" + modelDir + ")");
             return engine;
         } catch (Throwable t) {
@@ -1088,9 +1222,14 @@ public final class InferenceProvider extends ContentProvider {
             throw new SecurityException("Only the module or shell can reset engine");
         }
         boolean preload = extras != null && extras.getBoolean(Config.KEY_RESET_PRELOAD, false);
+        if (extras != null && extras.getBoolean(Config.KEY_CLEAR_TRIPPED_BACKENDS, false)) {
+            LlmEngine.clearAllTrippedBackends(getContext());
+        }
         resetEngineSync();
         boolean modelReady = ModelCatalog.isModelDirValid(new File(readConfiguredModelPath()));
-        if (preload && isAlwaysLoadEnabled() && modelReady) {
+        if (LlmEngine.isNativeWedged()) {
+            scheduleWedgedProcessRestart("manual_reset", 80L);
+        } else if (preload && isAlwaysLoadEnabled() && modelReady) {
             schedulePreloadAsync();
         } else if (isAlwaysLoadEnabled() && !modelReady) {
             Context context = getContext();

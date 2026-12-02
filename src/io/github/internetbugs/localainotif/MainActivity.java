@@ -34,6 +34,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     private static final String STATE_REDUCE_ENABLED = "state_reduce_enabled";
     private static final String STATE_REDUCE_LOCK_ONLY = "state_reduce_lock_only";
     private static final String STATE_ALWAYS_LOAD_MODEL = "state_always_load_model";
+    private static final String STATE_INFERENCE_BACKEND = "state_inference_backend";
     private static final String STATE_GLOW_STYLE = "state_glow_style";
 
     private HyperSettingsUi.Palette mPalette;
@@ -58,6 +59,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     private HyperSettingsUi.SwitchRowParts mReduceVolumeRow;
     private HyperSettingsUi.NavRowParts mReduceTileRow;
     private HyperSettingsUi.NavRowParts mModelRow;
+    private HyperSettingsUi.NavRowParts mBackendRow;
     private HyperSettingsUi.SwitchRowParts mAlwaysLoadRow;
     private HyperSettingsUi.NavRowParts mGlowStyleRow;
     private ModelDownloadManager mDownloadManager;
@@ -72,8 +74,10 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
     private Runnable mVolumeRequestTimeout;
     private boolean mAlwaysLoadBusy;
+    private boolean mBackendBusy;
     private boolean mGlowStyleBusy;
     private int mRecapMinLength = Config.DEFAULT_RECAP_MIN_LENGTH;
+    private String mInferenceBackend = Config.DEFAULT_INFERENCE_BACKEND;
     private String mGlowStyle = Config.DEFAULT_GLOW_STYLE;
     private boolean mEngineReceiverRegistered;
     private boolean mReduceReceiverRegistered;
@@ -147,6 +151,10 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 ? Config.sanitizeRecapMinLength(
                         savedInstanceState.getInt(STATE_RECAP_MIN_LENGTH, Config.DEFAULT_RECAP_MIN_LENGTH))
                 : Config.DEFAULT_RECAP_MIN_LENGTH;
+        mInferenceBackend = savedInstanceState != null
+                ? Config.sanitizeInferenceBackend(
+                        savedInstanceState.getString(STATE_INFERENCE_BACKEND, Config.DEFAULT_INFERENCE_BACKEND))
+                : Config.DEFAULT_INFERENCE_BACKEND;
         mGlowStyle = savedInstanceState != null
                 ? Config.sanitizeGlowStyle(savedInstanceState.getString(STATE_GLOW_STYLE, Config.DEFAULT_GLOW_STYLE))
                 : Config.DEFAULT_GLOW_STYLE;
@@ -277,6 +285,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         if (mAlwaysLoadRow != null) {
             outState.putBoolean(STATE_ALWAYS_LOAD_MODEL, mAlwaysLoadRow.toggle.isChecked());
         }
+        outState.putString(STATE_INFERENCE_BACKEND, mInferenceBackend);
         outState.putBoolean(Config.KEY_REDUCE_FILTER_ICONS, mReduceIconsRow.toggle.isChecked());
         outState.putBoolean(Config.KEY_REDUCE_NORMAL_SOUNDS, mReduceSoundsRow.toggle.isChecked());
         outState.putBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT, mReduceVolumeRow.toggle.isChecked());
@@ -496,6 +505,19 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         mModelRow.row.setOnClickListener(v ->
                 startActivity(new Intent(this, ModelDownloadActivity.class)));
         modelCard.addView(mModelRow.row);
+        modelCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+
+        mBackendRow = HyperSettingsUi.createNavRow(
+                this,
+                mPalette,
+                "推理后端",
+                "自动按 Hexagon NPU、Vulkan GPU、CPU 顺序选择。",
+                Config.backendShortLabel(mInferenceBackend),
+                false,
+                false,
+                false);
+        mBackendRow.row.setOnClickListener(v -> showInferenceBackendDialog());
+        modelCard.addView(mBackendRow.row);
         modelCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mAlwaysLoadRow = HyperSettingsUi.createSwitchRow(
@@ -768,6 +790,123 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             mAlwaysLoadRow.toggle.setChecked(enabled, animate);
         }
         renderAlwaysLoadSubtitle(enabled);
+    }
+
+    private void showInferenceBackendDialog() {
+        if (mBackendBusy) return;
+        int selected = 0;
+        for (int i = 0; i < Config.INFERENCE_BACKEND_OPTIONS.length; i++) {
+            if (Config.INFERENCE_BACKEND_OPTIONS[i].equals(mInferenceBackend)) {
+                selected = i;
+                break;
+            }
+        }
+        int hexArch = mLastConfig != null ? mLastConfig.getInt(Config.KEY_HEXAGON_ARCH, 0) : 0;
+        boolean hexSupported = mLastConfig != null
+                && mLastConfig.getBoolean(Config.KEY_HEXAGON_SUPPORTED, false);
+        boolean hexExperimental = hexSupported && hexArch > 0
+                && !Config.isHexagonAutoVerified(hexArch);
+        String autoDesc = hexExperimental
+                ? String.format(java.util.Locale.ROOT,
+                        "当前 Hexagon v%02x 默认跳过 NPU，优先使用 Vulkan GPU 和 CPU", hexArch)
+                : "在已验证平台优先使用 Hexagon NPU，否则依次使用 Vulkan GPU 和 CPU";
+        String hexTitle = hexSupported && hexArch > 0
+                ? String.format(java.util.Locale.ROOT, "Hexagon NPU (v%02x)", hexArch)
+                : "Hexagon NPU";
+        String hexDesc;
+        if (hexExperimental) {
+            hexDesc = "手动启用高通 NPU 加速（骁龙 8 Gen 2 / 8 Gen 3 实验性支持，超时自动回退）";
+        } else if (hexSupported) {
+            hexDesc = "优先使用高通 NPU 加速，异常或超时自动回退";
+        } else {
+            hexDesc = "当前设备不支持，选择后将自动回退 Vulkan GPU 或 CPU";
+        }
+        List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
+                new HyperSettingsUi.ChoiceItem("自动（推荐）", autoDesc),
+                new HyperSettingsUi.ChoiceItem(hexTitle, hexDesc),
+                new HyperSettingsUi.ChoiceItem(
+                        "Vulkan GPU",
+                        "使用 GPU 计算加速，不可用或异常时自动回退 CPU"),
+                new HyperSettingsUi.ChoiceItem(
+                        "CPU",
+                        "仅使用处理器推理，兼容全部设备")
+        );
+        HyperSettingsUi.showChoiceDialog(this, mPalette, "推理后端", items, selected, idx -> {
+            if (idx < 0 || idx >= Config.INFERENCE_BACKEND_OPTIONS.length) return;
+            String target = Config.INFERENCE_BACKEND_OPTIONS[idx];
+            String fallback = mLastConfig != null
+                    ? mLastConfig.getString(Config.KEY_BACKEND_FALLBACK_REASON, "")
+                    : "";
+            if (target.equals(mInferenceBackend) && fallback.isEmpty()) return;
+            String previous = mInferenceBackend;
+            setInferenceBackendVisual(target);
+            saveInferenceBackend(target, previous);
+        });
+    }
+
+    private void setInferenceBackendVisual(String backend) {
+        mInferenceBackend = Config.sanitizeInferenceBackend(backend);
+        if (mBackendRow != null) {
+            mBackendRow.value.setText(Config.backendShortLabel(mInferenceBackend));
+            mBackendRow.value.setVisibility(View.VISIBLE);
+        }
+        renderBackendSubtitle();
+    }
+
+    private void saveInferenceBackend(String target, String previous) {
+        mBackendBusy = true;
+        if (mBackendRow != null) mBackendRow.row.setClickable(false);
+        Bundle input = new Bundle();
+        input.putString(Config.KEY_INFERENCE_BACKEND, target);
+        HyperSettingsUi.saveConfigAsync(this, OPTION_IO, null, input,
+                finalResult -> {
+                    mBackendBusy = false;
+                    if (mBackendRow != null) mBackendRow.row.setClickable(true);
+                    applyConfigBundle(finalResult, true);
+                },
+                () -> {
+                    mBackendBusy = false;
+                    if (mBackendRow != null) mBackendRow.row.setClickable(true);
+                    setInferenceBackendVisual(previous);
+                },
+                "无法保存推理后端设置");
+    }
+
+    private void renderBackendSubtitle() {
+        if (mBackendRow == null) return;
+        boolean engineLoaded = mLastConfig != null && mLastConfig.getBoolean(Config.KEY_ENGINE_LOADED, false);
+        boolean engineLoading = mLastConfig != null && mLastConfig.getBoolean(Config.KEY_ENGINE_LOADING, false);
+        String active = mLastConfig != null ? mLastConfig.getString(Config.KEY_ACTIVE_BACKEND, "") : "";
+        int hexArch = mLastConfig != null ? mLastConfig.getInt(Config.KEY_HEXAGON_ARCH, 0) : 0;
+        String fallback = mLastConfig != null
+                ? mLastConfig.getString(Config.KEY_BACKEND_FALLBACK_REASON, "")
+                : "";
+
+        String subtitle;
+        if (engineLoading) {
+            subtitle = "正在初始化推理后端…";
+        } else if (engineLoaded && !active.isEmpty()) {
+            String activeLabel = Config.formatActiveBackendLabel(active, hexArch);
+            subtitle = fallback.isEmpty()
+                    ? "当前使用 " + activeLabel
+                    : "当前使用 " + activeLabel + "（" + fallback + "）";
+        } else if (!fallback.isEmpty()) {
+            subtitle = fallback + "，下次推理将自动回退。";
+        } else {
+            subtitle = switch (mInferenceBackend) {
+                case Config.BACKEND_HEXAGON -> (mLastConfig != null
+                        && mLastConfig.getBoolean(Config.KEY_HEXAGON_SUPPORTED, false)
+                        && hexArch > 0)
+                        ? String.format(java.util.Locale.ROOT,
+                                "已选择 Hexagon NPU (v%02x)，异常或超时自动回退。", hexArch)
+                        : "优先尝试高通 Hexagon NPU，不可用或超时自动回退。";
+                case Config.BACKEND_VULKAN -> "使用 Vulkan GPU 加速，不可用时自动回退 CPU。";
+                case Config.BACKEND_CPU -> "仅使用 CPU 推理，兼容全部设备。";
+                default -> "自动按 Hexagon NPU、Vulkan GPU、CPU 顺序选择。";
+            };
+        }
+        mBackendRow.summary.setText(subtitle);
+        mBackendRow.summary.setVisibility(View.VISIBLE);
     }
 
     private void showGlowStyleDialog() {
@@ -1065,6 +1204,12 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         }
         if (!mAlwaysLoadBusy) {
             setAlwaysLoadVisual(alwaysLoad, animate);
+        }
+        if (!mBackendBusy) {
+            setInferenceBackendVisual(config.getString(
+                    Config.KEY_INFERENCE_BACKEND, Config.DEFAULT_INFERENCE_BACKEND));
+        } else {
+            renderBackendSubtitle();
         }
         if (!mGlowStyleBusy) {
             String glowStyle = Config.sanitizeGlowStyle(

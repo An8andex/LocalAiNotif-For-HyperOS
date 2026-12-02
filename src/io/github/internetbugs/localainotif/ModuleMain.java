@@ -9,6 +9,14 @@ import android.util.Log;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.libxposed.api.XposedModule;
 
@@ -200,28 +208,94 @@ public final class ModuleMain extends XposedModule {
         if (summaries != null) summaries.refresh();
     }
 
-    private static final long[] PROVIDER_RETRY_DELAYS_MS = {150L, 300L};
+    private static final long[] PROVIDER_RETRY_DELAYS_MS = {150L, 450L, 1000L};
+    private static final int MAX_PROVIDER_RESTARTS = 2;
+    private static final long PROVIDER_RESTART_WAIT_MS = 700L;
+    private static final long PROVIDER_INFERENCE_TIMEOUT_MS = 90_000L;
+    private static final long PROVIDER_CONTROL_TIMEOUT_MS = 15_000L;
+    private static final AtomicInteger sIpcThreadSeq = new AtomicInteger();
+    private static final ThreadPoolExecutor PROVIDER_IPC_EXECUTOR = new ThreadPoolExecutor(
+            0, 6, 60L, TimeUnit.SECONDS, new SynchronousQueue<>(), r -> {
+        Thread t = new Thread(r, "LocalAiNotif-ipc-" + sIpcThreadSeq.incrementAndGet());
+        t.setDaemon(true);
+        return t;
+    });
 
     private Bundle queryModuleConfig(Context ctx) {
         return callProvider(ctx, "get_config", null);
     }
 
+    private static boolean isInferenceMethod(String method) {
+        return "classify".equals(method)
+                || "summarize".equals(method)
+                || "summarize_group".equals(method)
+                || NotificationRecap.METHOD.equals(method);
+    }
+
+    private static Bundle callProviderOnceTimed(Context ctx, Uri uri, String method, Bundle input)
+            throws Throwable {
+        long timeoutMs = isInferenceMethod(method)
+                ? PROVIDER_INFERENCE_TIMEOUT_MS
+                : PROVIDER_CONTROL_TIMEOUT_MS;
+        Future<Bundle> future;
+        try {
+            future = PROVIDER_IPC_EXECUTOR.submit(
+                    () -> ctx.getContentResolver().call(uri, method, null, input));
+        } catch (RejectedExecutionException saturated) {
+            Log.w(TAG, "Provider IPC pool saturated on '" + method + "'; skipping call");
+            return null;
+        }
+        try {
+            return future.get(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException timeout) {
+            future.cancel(true);
+            throw new TimeoutException("Provider call '" + method + "' timed out after " + timeoutMs + "ms");
+        } catch (ExecutionException exec) {
+            throw exec.getCause() != null ? exec.getCause() : exec;
+        }
+    }
+
     /**
-     * Calls InferenceProvider with bounded retry to survive MIUI GreezeManager's
-     * frozen-binder race (first synchronous call can get BR_FROZEN_REPLY ~2ms before
-     * GreezeManager thaws the :inference process, causing ContentResolver.call to return null).
+     * Calls InferenceProvider with bounded IPC timeout, MIUI GreezeManager frozen-binder
+     * retry, and automatic recovery when :inference restarts after a wedged accelerator.
      */
     static Bundle callProvider(Context ctx, String method, Bundle input) {
         if (ctx == null) return null;
         Uri uri = Uri.parse("content://" + Config.AUTHORITY);
+        int restarts = 0;
         for (int attempt = 0; attempt <= PROVIDER_RETRY_DELAYS_MS.length; attempt++) {
             try {
-                Bundle reply = ctx.getContentResolver().call(uri, method, null, input);
-                if (reply != null) return reply;
+                Bundle reply = callProviderOnceTimed(ctx, uri, method, input);
+                if (reply != null) {
+                    if (Config.STATUS_RESTARTING.equals(reply.getString("status"))) {
+                        if (restarts < MAX_PROVIDER_RESTARTS) {
+                            restarts++;
+                            Log.w(TAG, "Provider restarting after wedged backend on '" + method
+                                    + "' (restart " + restarts + "/" + MAX_PROVIDER_RESTARTS + "); retrying");
+                            try {
+                                Thread.sleep(PROVIDER_RESTART_WAIT_MS);
+                            } catch (InterruptedException ie) {
+                                Thread.currentThread().interrupt();
+                                return null;
+                            }
+                            attempt = -1;
+                            continue;
+                        }
+                        Log.e(TAG, "Provider still restarting after max retries on '" + method + "'");
+                        return null;
+                    }
+                    return reply;
+                }
                 if (attempt < PROVIDER_RETRY_DELAYS_MS.length) {
                     Log.w(TAG, "Provider call '" + method + "' returned null (attempt "
                             + (attempt + 1) + ", process may be thawing); retrying");
                 }
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return null;
+            } catch (TimeoutException te) {
+                Log.e(TAG, te.getMessage());
+                return null;
             } catch (Throwable t) {
                 if (attempt >= PROVIDER_RETRY_DELAYS_MS.length) {
                     Log.e(TAG, "Provider call '" + method + "' failed after retries", t);

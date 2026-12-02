@@ -13,11 +13,13 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.service.notification.StatusBarNotification;
 import android.util.Log;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -52,6 +54,10 @@ final class NotificationSummaries {
 
     private final AsyncConfig config;
     private final PowerManager power;
+    private static final long TRANSIENT_RETRY_DELAY_MS = 15_000L;
+
+    private record PendingTransientRetry(long dueUptimeMillis, Runnable unlock) {}
+
     private final Map<String, Long> presented = new HashMap<>();
     private final Map<String, Entry> entriesByKey = new HashMap<>();
     private final Map<String, String> attempted = new HashMap<>();
@@ -62,6 +68,11 @@ final class NotificationSummaries {
     private final Set<String> classificationInFlight = new HashSet<>();
     private final Map<String, Long> promotionAttempts = new HashMap<>();
     private final Map<String, Object> recapAttempts = new HashMap<>();
+    private final Map<String, String> retriedTransientBatches = new HashMap<>();
+    private final Map<String, Object> retriedTransientRecaps = new HashMap<>();
+    private final Map<String, Long> retriedTransientPromotions = new HashMap<>();
+    private final ArrayDeque<PendingTransientRetry> pendingTransientRetries = new ArrayDeque<>();
+    private final Runnable delayedTransientRetryRunner = this::drainTransientRetries;
     private String recapModelPath;
     private long recapGeneration;
     private boolean recapInFlight;
@@ -283,12 +294,14 @@ final class NotificationSummaries {
         if ((enabled && !priorityEnabled) || (ready && !modelReady)) {
             attempted.clear();
             submittedItems.clear();
+            retriedTransientBatches.clear();
         }
         modelReady = ready;
         priorityEnabled = enabled;
         boolean filter = currentSettings.getBoolean(Config.KEY_PROMOTION_FILTER);
         if (promotionEnabled != filter) {
             promotionAttempts.clear();
+            retriedTransientPromotions.clear();
             promotionEnabled = filter;
             if (!filter) clearPromotions();
         }
@@ -440,6 +453,7 @@ final class NotificationSummaries {
         }
         if (listRevision.get() != revision) return List.of();
             promotionAttempts.keySet().retainAll(activeKeys);
+            retriedTransientPromotions.keySet().retainAll(activeKeys);
             submittedItems.keySet().retainAll(liveItems);
             priorityDecisions.keySet().retainAll(liveItems);
             presented.keySet().retainAll(activeKeys);
@@ -543,6 +557,7 @@ final class NotificationSummaries {
             }
             cachedGroups.keySet().retainAll(liveGroups);
             attempted.keySet().retainAll(liveBatches);
+            retriedTransientBatches.keySet().retainAll(liveBatches);
             return listRevision.get() == revision ? batches : List.of();
     }
 
@@ -565,8 +580,10 @@ final class NotificationSummaries {
                 recapModelPath = modelPath;
                 recapGeneration++;
                 recapAttempts.clear();
+                retriedTransientRecaps.clear();
             }
             recapAttempts.keySet().retainAll(recordsByKey.keySet());
+            retriedTransientRecaps.keySet().retainAll(recordsByKey.keySet());
             Entry next = null;
             String nextBody = "";
             for (Entry entry : snapshot) {
@@ -621,18 +638,30 @@ final class NotificationSummaries {
         int targetMinLength = recapMinLength;
         long targetGeneration = generation;
         executor.execute(() -> {
-            Bundle input = new Bundle();
-            input.putString(NotificationRecap.TITLE, LlmEngine.clip(target.title, 120));
-            input.putString(NotificationRecap.BODY, LlmEngine.clip(targetBody, NotificationRecap.MAX_INPUT_LENGTH));
-            input.putInt(NotificationRecap.MIN_LENGTH, targetMinLength);
-            Bundle reply = ModuleMain.callProvider(context, NotificationRecap.METHOD, input);
-            String recap = reply != null && "0".equals(reply.getString("status"))
-                    ? reply.getString(NotificationRecap.EXTRA, "") : "";
-            handler.post(() -> finishRecap(target, targetBody, targetGeneration, recap));
+            String recap = "";
+            boolean transientFailure = false;
+            try {
+                Bundle input = new Bundle();
+                input.putString(NotificationRecap.TITLE, LlmEngine.clip(target.title, 120));
+                input.putString(NotificationRecap.BODY, LlmEngine.clip(targetBody, NotificationRecap.MAX_INPUT_LENGTH));
+                input.putInt(NotificationRecap.MIN_LENGTH, targetMinLength);
+                Bundle reply = ModuleMain.callProvider(context, NotificationRecap.METHOD, input);
+                transientFailure = (reply == null);
+                recap = reply != null && "0".equals(reply.getString("status"))
+                        ? reply.getString(NotificationRecap.EXTRA, "") : "";
+            } catch (Throwable t) {
+                transientFailure = true;
+                Log.e(TAG, "Recap request failed", t);
+            } finally {
+                String finalRecap = recap;
+                boolean finalTransient = transientFailure;
+                handler.post(() -> finishRecap(target, targetBody, targetGeneration, finalRecap, finalTransient));
+            }
         });
     }
 
-    private void finishRecap(Entry requested, String body, long generation, String recap) {
+    private void finishRecap(Entry requested, String body, long generation, String recap,
+            boolean transientFailure) {
         recapInFlight = false;
         recapInFlightKey = null;
         recapInFlightRecord = null;
@@ -660,13 +689,24 @@ final class NotificationSummaries {
                 if (!body.equals(latestBody)
                         || !requested.title.equals(GroupSummaryData.title(notification))) {
                     recapAttempts.remove(key, requested.record);
+                    retriedTransientRecaps.remove(key, requested.record);
                 } else if (!NotificationRecap.isLong(latestBody, currentMinLength)) {
                     recapAttempts.remove(key, requested.record);
+                    retriedTransientRecaps.remove(key, requested.record);
                 } else if (canApply && PriorityNotification.isEligible(notification)
                         && !(promotionEnabled && PromotionNotification.isMarked(sbn))
                         && notification.extras != null) {
+                    retriedTransientRecaps.remove(key);
                     notification.extras.putString(NotificationRecap.EXTRA, recap);
                     changed = true;
+                } else if (transientFailure && retriedTransientRecaps.get(key) != requested.record) {
+                    retriedTransientRecaps.put(key, requested.record);
+                    Object expectedRecord = requested.record;
+                    scheduleTransientRetry(() -> {
+                        synchronized (lock) {
+                            recapAttempts.remove(key, expectedRecord);
+                        }
+                    });
                 }
                 if (changed) {
                     PriorityNotification.notifyUpdated(listeners, notifyPosted, requested.record, sbn);
@@ -858,13 +898,21 @@ final class NotificationSummaries {
             for (int start = 0; start < pendingEntries.size(); start += GroupSummaryData.MAX_ITEMS) {
                 int end = Math.min(start + GroupSummaryData.MAX_ITEMS, pendingEntries.size());
                 List<Entry> requested = pendingEntries.subList(start, end);
-                Bundle classification = classify(requested);
-                handler.post(() -> finishPendingClassification(requested, classification));
+                Bundle classification = null;
+                try {
+                    classification = classify(requested);
+                } catch (Throwable t) {
+                    Log.e(TAG, "Pending classification failed", t);
+                } finally {
+                    Bundle finalClassification = classification;
+                    handler.post(() -> finishPendingClassification(requested, finalClassification));
+                }
             }
         });
     }
 
     private void finishPendingClassification(List<Entry> items, Bundle classification) {
+        boolean transientFailure = (classification == null);
         boolean ok = classification != null && "0".equals(classification.getString("status"));
         ArrayList<String> classes = ok ? classification.getStringArrayList(PriorityNotification.CLASS_LIST) : null;
         ArrayList<String> vips = ok ? classification.getStringArrayList(PriorityNotification.VIP_LIST) : null;
@@ -894,6 +942,7 @@ final class NotificationSummaries {
                                     sbn.getNotification().getChannelId());
 
                     if (itemClassified && sameContent) {
+                        retriedTransientPromotions.remove(key);
                         boolean promotion = Classifier.CLASS_NOISE.equals(classes.get(index));
                         priorityDecisions.put(key, new PriorityDecision(
                                 requested.fingerprint,
@@ -910,6 +959,17 @@ final class NotificationSummaries {
                                 && reduceController.isPending(key, requested.fingerprint);
                         if (changed && !breakthroughPending) {
                             PriorityNotification.notifyUpdated(listeners, notifyPosted, record, sbn);
+                        }
+                    } else if (transientFailure && sameContent) {
+                        long postTime = requested.sbn.getPostTime();
+                        if (java.util.Objects.equals(promotionAttempts.get(key), postTime)
+                                && !java.util.Objects.equals(retriedTransientPromotions.get(key), postTime)) {
+                            retriedTransientPromotions.put(key, postTime);
+                            scheduleTransientRetry(() -> {
+                                synchronized (lock) {
+                                    promotionAttempts.remove(key, postTime);
+                                }
+                            });
                         }
                     }
 
@@ -934,49 +994,70 @@ final class NotificationSummaries {
         if (needsSummary) {
             markSummarizing(batch);
         }
-        // Pass1:仅对尚未分类的条目做一次分类;已分类条目与重要通知组不再重复分类,避免耗时与模型抖动导致退出重要通知。
-        Bundle classes = classify(batch.toClassify);
-        if (!batch.toClassify.isEmpty()) handler.post(() -> {
-            try {
-                if (classes != null) applyPriorityClassification(batch.toClassify, classes);
-            } finally {
-                for (Entry entry : batch.toClassify) classificationInFlight.remove(entry.classificationToken);
-                if (reduceController != null && reduceController.hasPendingNotifications()) {
-                    dispatchPendingClassifications();
-                }
-            }
-        });
-        boolean skipGroupSummaryForNewVip = batch.summary != null && !batch.priorityGroup
-                && priorityEnabled && containsImportantVip(classes);
         Bundle reply = null;
-        // 对齐 iOS 语义:单条通知不摘要、原文完整显示;只有成组批次才请求组摘要。
-        // 分类照常执行(单条噪音治理仍然生效),单条时 reply 为 null,finish() 只走静默路径。
-        if (needsSummary && !skipGroupSummaryForNewVip) {
+        boolean skipGroupSummaryForNewVip = false;
+        boolean classifyTransientFailure = false;
+        boolean summaryTransientFailure = false;
+        try {
+            // Pass1:仅对尚未分类的条目做一次分类;已分类条目与重要通知组不再重复分类,避免耗时与模型抖动导致退出重要通知。
+            Bundle classes = null;
             try {
-                Bundle input = new Bundle();
-                ArrayList<String> messages = new ArrayList<>();
-                ArrayList<String> titles = new ArrayList<>();
-                for (Entry entry : batch.requested) {
-                    messages.add(entry.text);
-                    titles.add(entry.title);
+                classes = classify(batch.toClassify);
+            } finally {
+                if (!batch.toClassify.isEmpty()) {
+                    classifyTransientFailure = (classes == null);
+                    Bundle finalClasses = classes;
+                    handler.post(() -> {
+                        try {
+                            if (finalClasses != null) applyPriorityClassification(batch.toClassify, finalClasses);
+                        } finally {
+                            for (Entry entry : batch.toClassify) {
+                                classificationInFlight.remove(entry.classificationToken);
+                            }
+                            if (reduceController != null && reduceController.hasPendingNotifications()) {
+                                dispatchPendingClassifications();
+                            }
+                        }
+                    });
                 }
-                input.putStringArrayList("messageList", messages);
-                input.putStringArrayList("titles", titles);
-                String packageName = batch.children.get(0).sbn.getPackageName();
-                input.putString("package", packageName);
-                input.putString("appLabel", appLabel(packageName));
-                input.putInt("totalCount", batch.children.size());
-                input.putInt("distinctTitles", countDistinctTitles(batch.children));
-                input.putBoolean(Config.KEY_INCLUDE_ITEM_SUMMARIES, false);
-                Log.i(TAG, "Requesting group summary: " + batch.requested.size() + " notification(s)");
-                reply = ModuleMain.callProvider(context, "summarize_group", input);
-            } catch (Exception e) {
-                Log.e(TAG, "Summary request failed", e);
             }
+            skipGroupSummaryForNewVip = batch.summary != null && !batch.priorityGroup
+                    && priorityEnabled && containsImportantVip(classes);
+            // 对齐 iOS 语义:单条通知不摘要、原文完整显示;只有成组批次才请求组摘要。
+            // 分类照常执行(单条噪音治理仍然生效),单条时 reply 为 null,finish() 只走静默路径。
+            if (needsSummary && !skipGroupSummaryForNewVip) {
+                try {
+                    Bundle input = new Bundle();
+                    ArrayList<String> messages = new ArrayList<>();
+                    ArrayList<String> titles = new ArrayList<>();
+                    for (Entry entry : batch.requested) {
+                        messages.add(entry.text);
+                        titles.add(entry.title);
+                    }
+                    input.putStringArrayList("messageList", messages);
+                    input.putStringArrayList("titles", titles);
+                    String packageName = batch.children.get(0).sbn.getPackageName();
+                    input.putString("package", packageName);
+                    input.putString("appLabel", appLabel(packageName));
+                    input.putInt("totalCount", batch.children.size());
+                    input.putInt("distinctTitles", countDistinctTitles(batch.children));
+                    input.putBoolean(Config.KEY_INCLUDE_ITEM_SUMMARIES, false);
+                    Log.i(TAG, "Requesting group summary: " + batch.requested.size() + " notification(s)");
+                    reply = ModuleMain.callProvider(context, "summarize_group", input);
+                    summaryTransientFailure = (reply == null);
+                } catch (Exception e) {
+                    summaryTransientFailure = true;
+                    Log.e(TAG, "Summary request failed", e);
+                }
+            }
+        } finally {
+            Bundle result = reply;
+            boolean skippedSummary = skipGroupSummaryForNewVip;
+            boolean finalClassifyTransient = classifyTransientFailure;
+            boolean finalSummaryTransient = summaryTransientFailure;
+            handler.post(() -> finish(batch, result, skippedSummary,
+                    finalClassifyTransient, finalSummaryTransient));
         }
-        Bundle result = reply;
-        boolean skippedSummary = skipGroupSummaryForNewVip;
-        handler.post(() -> finish(batch, result, skippedSummary));
     }
 
     private static int countDistinctTitles(List<Entry> children) {
@@ -1089,7 +1170,9 @@ final class NotificationSummaries {
         }
     }
 
-    private void finish(Batch requested, Bundle reply, boolean skippedSummary) {
+    private void finish(Batch requested, Bundle reply, boolean skippedSummary,
+            boolean classifyTransientFailure, boolean summaryTransientFailure) {
+        inFlight.remove(requested.id);
         String summary = reply != null && "0".equals(reply.getString("status"))
                 ? reply.getString("group_summary", "") : "";
         if (requested.summary != null && !summary.isBlank()) {
@@ -1100,8 +1183,50 @@ final class NotificationSummaries {
             if (skippedSummary || screenDeferred) attempted.remove(requested.id, requested.fingerprint);
             clearSummarizing(requested);
         }
-        inFlight.remove(requested.id);
+        if ((classifyTransientFailure || summaryTransientFailure) && !skippedSummary) {
+            if (!requested.fingerprint.equals(retriedTransientBatches.get(requested.id))) {
+                retriedTransientBatches.put(requested.id, requested.fingerprint);
+                boolean retryClassify = classifyTransientFailure;
+                scheduleTransientRetry(() -> {
+                    attempted.remove(requested.id, requested.fingerprint);
+                    if (retryClassify) {
+                        for (Entry entry : requested.toClassify) {
+                            submittedItems.remove(entry.sbn.getKey(), entry.fingerprint);
+                        }
+                    }
+                });
+            }
+        } else if (!classifyTransientFailure && !summaryTransientFailure) {
+            retriedTransientBatches.remove(requested.id);
+        }
         refresh();
+    }
+
+    private void scheduleTransientRetry(Runnable unlock) {
+        boolean wasEmpty = pendingTransientRetries.isEmpty();
+        long due = SystemClock.uptimeMillis() + TRANSIENT_RETRY_DELAY_MS;
+        pendingTransientRetries.addLast(new PendingTransientRetry(due, unlock));
+        if (wasEmpty) {
+            handler.postDelayed(delayedTransientRetryRunner, TRANSIENT_RETRY_DELAY_MS);
+        }
+    }
+
+    private void drainTransientRetries() {
+        long now = SystemClock.uptimeMillis();
+        boolean unlocked = false;
+        while (!pendingTransientRetries.isEmpty()
+                && pendingTransientRetries.peekFirst().dueUptimeMillis <= now) {
+            PendingTransientRetry item = pendingTransientRetries.removeFirst();
+            item.unlock.run();
+            unlocked = true;
+        }
+        if (!pendingTransientRetries.isEmpty()) {
+            long delay = Math.max(1L, pendingTransientRetries.peekFirst().dueUptimeMillis - now);
+            handler.postDelayed(delayedTransientRetryRunner, delay);
+        }
+        if (unlocked) {
+            refresh();
+        }
     }
 
     private Entry entryFor(Object record, StatusBarNotification sbn, boolean eligible) {
