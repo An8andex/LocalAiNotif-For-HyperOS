@@ -94,9 +94,9 @@ final class SystemUiPrioritySection {
     static void install(ModuleMain module, ClassLoader loader) {
         try {
             new SystemUiPrioritySection(module, loader);
-            module.log(Log.INFO, TAG, "Hooked priority section for lockscreen and notification shade");
+            DiagnosticLog.xposed(module, Log.INFO, TAG, "Hooked priority section for lockscreen and notification shade");
         } catch (Exception e) {
-            module.log(Log.ERROR, TAG, "Failed to hook priority section", e);
+            DiagnosticLog.xposed(module, Log.ERROR, TAG, "Failed to hook priority section", e);
         }
     }
 
@@ -193,7 +193,7 @@ final class SystemUiPrioritySection {
                     SystemUiReduceInterruptions.setLockQuietCount(0);
                 }
             } catch (Exception e) {
-                module.log(Log.WARN, TAG, "Failed to apply lockscreen quiet filter", e);
+                DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to apply lockscreen quiet filter", e);
                 visible = entries;
                 SystemUiReduceInterruptions.setLockQuietCount(0);
             }
@@ -207,7 +207,7 @@ final class SystemUiPrioritySection {
                 addHeader(root, nodeBuilder, visible, stackRoot instanceof ViewGroup vg ? vg : null);
                 addReducePill(root);
             } catch (Exception e) {
-                module.log(Log.WARN, TAG, "Failed to render priority section heading", e);
+                DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to render priority section heading", e);
             }
             return root;
         });
@@ -216,7 +216,7 @@ final class SystemUiPrioritySection {
             try {
                 return isPriorityRow(chain.getArg(0));
             } catch (Exception e) {
-                module.log(Log.WARN, TAG, "Failed to read priority section membership", e);
+                DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to read priority section membership", e);
                 return false;
             }
         });
@@ -230,29 +230,29 @@ final class SystemUiPrioritySection {
             try {
                 updated = addSection(original);
             } catch (Exception e) {
-                module.log(Log.WARN, TAG, "Failed to register priority section", e);
+                DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to register priority section", e);
             }
             return updated == original ? chain.proceed() : chain.proceed(new Object[]{updated});
         });
         try {
             hookGestureStability(module, loader, stack, pipelineEntry);
         } catch (ReflectiveOperationException e) {
-            module.log(Log.WARN, TAG, "Failed to hook priority gesture handling", e);
+            DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to hook priority gesture handling", e);
         }
         try {
             new LockscreenRevealGesture(module, loader);
         } catch (ReflectiveOperationException e) {
-            module.log(Log.WARN, TAG, "Failed to hook lockscreen reveal gesture", e);
+            DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to hook lockscreen reveal gesture", e);
         }
         try {
             hookIslandQuietFilter(module, loader, builder);
         } catch (ReflectiveOperationException | RuntimeException e) {
-            module.log(Log.WARN, TAG, "Could not connect to the keyguard island filter", e);
+            DiagnosticLog.xposed(module, Log.WARN, TAG, "Could not connect to the keyguard island filter", e);
         }
         try {
             shadeRevealAnimator = new PriorityShadeRevealAnimator(module, loader, stack);
         } catch (ReflectiveOperationException | RuntimeException e) {
-            module.log(Log.ERROR, TAG, "Failed to hook priority shade reveal animator", e);
+            DiagnosticLog.xposed(module, Log.ERROR, TAG, "Failed to hook priority shade reveal animator", e);
         }
     }
 
@@ -312,7 +312,7 @@ final class SystemUiPrioritySection {
                 Object owner = parent.get(attachState.get(entry));
                 if (!groupType.isInstance(owner) || groupSummary.get(owner) != entry) islandQuietCount++;
             } catch (ReflectiveOperationException | RuntimeException e) {
-                module.log(Log.WARN, TAG, "Could not determine island reveal eligibility", e);
+                DiagnosticLog.xposed(module, Log.WARN, TAG, "Could not determine island reveal eligibility", e);
             }
             return true;
         });
@@ -396,7 +396,7 @@ final class SystemUiPrioritySection {
         try {
             invalidate.invoke(manager, LABEL);
         } catch (ReflectiveOperationException e) {
-            Log.w(TAG, "Failed to refresh priority order after touch", e);
+            DiagnosticLog.w(TAG, "Failed to refresh priority order after touch", e);
         }
     }
 
@@ -415,7 +415,7 @@ final class SystemUiPrioritySection {
         try {
             invalidate.invoke(manager, REDUCE_LABEL);
         } catch (Throwable t) {
-            Log.w(TAG, "Failed to refresh notification list after reduce state change", t);
+            DiagnosticLog.w(TAG, "Failed to refresh notification list after reduce state change", t);
         }
     }
 
@@ -533,7 +533,7 @@ final class SystemUiPrioritySection {
             try {
                 notifyHeaderHeightChanged.invoke(view, REDUCE_LABEL, false);
             } catch (ReflectiveOperationException e) {
-                Log.w(TAG, "Failed to update reduce pill height", e);
+                DiagnosticLog.w(TAG, "Failed to update reduce pill height", e);
             }
         });
 
@@ -582,7 +582,7 @@ final class SystemUiPrioritySection {
                 promoters.add(promoter);
                 addPromoter.invoke(chain.getArg(0), promoter);
             } catch (ReflectiveOperationException e) {
-                module.log(Log.WARN, TAG, "Failed to register priority notification promoter", e);
+                DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to register priority notification promoter", e);
             }
             return result;
         });
@@ -731,7 +731,7 @@ final class SystemUiPrioritySection {
                 }
             });
         } catch (Throwable t) {
-            module.log(Log.WARN, TAG, "Failed to hook StackScrollAlgorithm gap for merged priority card", t);
+            DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to hook StackScrollAlgorithm gap for merged priority card", t);
         }
 
         // 2. Unified native HyperOS NotificationBackgroundView height, Liquid Glass SDF & outline
@@ -808,7 +808,7 @@ final class SystemUiPrioritySection {
                     return chain.proceed();
                 });
             } catch (Throwable t) {
-                module.log(Log.WARN, TAG, "Failed to hook updateSummaryBackgroundOutline", t);
+                DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to hook updateSummaryBackgroundOutline", t);
             }
 
             // Keep HyperOS Liquid Glass SDF height locked to merged height across relayout/effect updates
@@ -828,10 +828,10 @@ final class SystemUiPrioritySection {
                     return chain.proceed();
                 });
             } catch (Throwable t) {
-                module.log(Log.WARN, TAG, "Failed to hook MiGlassCompat SDF max size", t);
+                DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to hook MiGlassCompat SDF max size", t);
             }
         } catch (Throwable t) {
-            module.log(Log.WARN, TAG, "Failed to hook NotificationBackgroundView for unified glass card", t);
+            DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to hook NotificationBackgroundView for unified glass card", t);
         }
 
         // 3. Airtight host backdrop locking & suppressed background blocking across all HyperOS animators
@@ -982,7 +982,7 @@ final class SystemUiPrioritySection {
                     return result;
                 });
             } catch (Throwable t) {
-                module.log(Log.WARN, TAG, "Failed to hook stackingOutlineProvider for priority merge", t);
+                DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to hook stackingOutlineProvider for priority merge", t);
             }
 
             Class<?> rowClass = loader.loadClass(NOTIFICATION + "row.ExpandableNotificationRow");
@@ -1013,7 +1013,7 @@ final class SystemUiPrioritySection {
                     return result;
                 });
             } catch (Throwable t) {
-                module.log(Log.WARN, TAG, "Failed to hook NotificationViewState.applyToView", t);
+                DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to hook NotificationViewState.applyToView", t);
             }
 
             // Re-assert managed background states at the end of MIUI group expand ($3) & collapse ($5) animators
@@ -1041,11 +1041,11 @@ final class SystemUiPrioritySection {
                         return result;
                     });
                 } catch (Throwable t) {
-                    module.log(Log.WARN, TAG, "Failed to hook group background animation listener " + suffix, t);
+                    DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to hook group background animation listener " + suffix, t);
                 }
             }
         } catch (Throwable t) {
-            module.log(Log.WARN, TAG, "Failed to hook group background / clip state for priority merge", t);
+            DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to hook group background / clip state for priority merge", t);
         }
 
         // 4. Keep HyperOS Lockscreen / viewport stacking harmonious with our unified Priority Card & Footer
@@ -1296,7 +1296,7 @@ final class SystemUiPrioritySection {
                 return chain.proceed();
             });
         } catch (Throwable t) {
-            module.log(Log.WARN, TAG, "Failed to hook NotificationStackingInteractor for priority footer", t);
+            DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to hook NotificationStackingInteractor for priority footer", t);
         }
     }
 
@@ -1409,7 +1409,7 @@ final class SystemUiPrioritySection {
             try {
                 notifyHeaderHeightChanged.invoke(view, LABEL, false);
             } catch (ReflectiveOperationException e) {
-                Log.w(TAG, "Failed to update priority section footer height", e);
+                DiagnosticLog.w(TAG, "Failed to update priority section footer height", e);
             }
         });
 

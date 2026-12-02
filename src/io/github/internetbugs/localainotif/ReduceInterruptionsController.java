@@ -117,7 +117,7 @@ final class ReduceInterruptionsController {
     private final Runnable deadlineExpiryRunnable = () -> {
         long deadline = reduceDeadline;
         if (reduceActive && deadline > 0L && System.currentTimeMillis() >= deadline) {
-            Log.i(TAG, "Timed Reduce Interruptions expired; turning off");
+            DiagnosticLog.i(TAG, "Timed Reduce Interruptions expired; turning off");
             applyMode(ReduceInterruptions.MODE_OFF, true, KEEP_DURATION);
         }
     };
@@ -197,7 +197,7 @@ final class ReduceInterruptionsController {
 
         installHooks(module, loader, recordClass, zenHelperClass);
         registerReceivers();
-        Log.i(TAG, "ReduceInterruptionsController ready");
+        DiagnosticLog.i(TAG, "ReduceInterruptionsController ready");
     }
 
     private void installHooks(ModuleMain module, ClassLoader loader,
@@ -212,7 +212,7 @@ final class ReduceInterruptionsController {
                         }
                     });
         } catch (Throwable error) {
-            Log.w(TAG, "Could not install Reduce Interruptions notification sound handling", error);
+            DiagnosticLog.w(TAG, "Could not install Reduce Interruptions notification sound handling", error);
         }
         // 1. Honor our independent "仅锁屏时生效" switch instead of MIUI's system DND setting.
         try {
@@ -229,7 +229,7 @@ final class ReduceInterruptionsController {
                 });
             }
         } catch (Throwable t) {
-            Log.w(TAG, "Failed to hook ZenModeStubImpl.shouldInterceptWhenUnLocked", t);
+            DiagnosticLog.w(TAG, "Failed to hook ZenModeStubImpl.shouldInterceptWhenUnLocked", t);
         }
 
         // 2. Allow AI VIP breakthroughs to pass ZenModeHelper.shouldIntercept, and mark newly
@@ -252,7 +252,7 @@ final class ReduceInterruptionsController {
                 });
             }
         } catch (Throwable t) {
-            Log.w(TAG, "Failed to hook ZenModeHelper.shouldIntercept", t);
+            DiagnosticLog.w(TAG, "Failed to hook ZenModeHelper.shouldIntercept", t);
         }
 
         // 3. Keep non-VIP notifications visible on lockscreen and in the notification shade.
@@ -273,7 +273,7 @@ final class ReduceInterruptionsController {
                 });
             }
         } catch (Throwable t) {
-            Log.w(TAG, "Failed to hook ZenModeExtractor.process", t);
+            DiagnosticLog.w(TAG, "Failed to hook ZenModeExtractor.process", t);
         }
 
         // 4. Ensure system_server ("android") and SystemUI remain exempt in MIUI AppOps
@@ -302,13 +302,13 @@ final class ReduceInterruptionsController {
                             applyRestriction.invoke(null, Boolean.FALSE, 5, appOps, exempt);
                         }
                     } catch (Throwable inner) {
-                        Log.w(TAG, "Failed to ensure ReduceInterruptions notification AppOps exemption", inner);
+                        DiagnosticLog.w(TAG, "Failed to ensure ReduceInterruptions notification AppOps exemption", inner);
                     }
                     return res;
                 });
             }
         } catch (Throwable t) {
-            Log.w(TAG, "Failed to hook ZenModeHelperInjector.applyMiuiRestrictions", t);
+            DiagnosticLog.w(TAG, "Failed to hook ZenModeHelperInjector.applyMiuiRestrictions", t);
         }
 
         // 5. Bypass MIUI QuietUtils.checkQuiet in NotificationManagerServiceImpl.isSilenceMode
@@ -332,7 +332,7 @@ final class ReduceInterruptionsController {
                 });
             }
         } catch (Throwable t) {
-            Log.w(TAG, "Failed to hook NotificationManagerServiceImpl.isSilenceMode", t);
+            DiagnosticLog.w(TAG, "Failed to hook NotificationManagerServiceImpl.isSilenceMode", t);
         }
 
         // 6. Allow one-time VIP breakthrough re-alert through NotificationAttentionHelper even
@@ -369,7 +369,7 @@ final class ReduceInterruptionsController {
                 });
             }
         } catch (Throwable t) {
-            Log.w(TAG, "Failed to hook NotificationAttentionHelper.shouldMuteNotificationLocked", t);
+            DiagnosticLog.w(TAG, "Failed to hook NotificationAttentionHelper.shouldMuteNotificationLocked", t);
         }
 
         // 7. Observe external ZenMode changes (e.g., user turns off DND from Settings or switches
@@ -387,7 +387,7 @@ final class ReduceInterruptionsController {
                 });
             }
         } catch (Throwable t) {
-            Log.w(TAG, "Failed to hook ZenModeHelper.dispatchOnZenModeChanged", t);
+            DiagnosticLog.w(TAG, "Failed to hook ZenModeHelper.dispatchOnZenModeChanged", t);
         }
     }
 
@@ -418,7 +418,7 @@ final class ReduceInterruptionsController {
             if (updateMute != null) module.deoptimize(updateMute);
             refreshAudioStreams = ModuleMain.findMethod(audio, "updateRingerModeMutedStreams");
         } catch (Throwable error) {
-            Log.w(TAG, "Could not install Reduce Interruptions audio policy", error);
+            DiagnosticLog.w(TAG, "Could not install Reduce Interruptions audio policy", error);
         }
     }
 
@@ -467,7 +467,7 @@ final class ReduceInterruptionsController {
                             }
                             if (!visible && reduceActive && reduceDeadline > 0) {
                                 if (!clearReduceCountdown()) {
-                                    Log.w(TAG, "Failed to cancel Reduce Interruptions countdown before hiding volume shortcut");
+                                    DiagnosticLog.w(TAG, "Failed to cancel Reduce Interruptions countdown before hiding volume shortcut");
                                     revertVolumeShortcutAsync(volumeShortcutVisible);
                                     pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
                                     return;
@@ -519,7 +519,7 @@ final class ReduceInterruptionsController {
                     if (lockScreenOnly) onNotificationListChanged();
                 });
             } catch (RuntimeException error) {
-                Log.w(TAG, "Keyguard listener unavailable, using screen broadcasts", error);
+                DiagnosticLog.w(TAG, "Keyguard listener unavailable, using screen broadcasts", error);
             }
         }
     }
@@ -557,7 +557,7 @@ final class ReduceInterruptionsController {
             input.putBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT, previousVisible);
             Bundle reply = ModuleMain.callProvider(context, Config.METHOD_SET_REDUCE_VOLUME_SHORTCUT, input);
             if (reply == null || !"0".equals(reply.getString("status"))) {
-                Log.w(TAG, "Failed to revert volume shortcut setting to " + previousVisible);
+                DiagnosticLog.w(TAG, "Failed to revert volume shortcut setting to " + previousVisible);
             }
         });
     }
@@ -621,7 +621,7 @@ final class ReduceInterruptionsController {
 
     private void handleExternalZenChanged(int zenMode) {
         if (reduceActive && zenMode != ZEN_MODE_IMPORTANT_INTERRUPTIONS) {
-            Log.i(TAG, "System ZenMode changed externally to " + zenMode + "; exiting Reduce Interruptions");
+            DiagnosticLog.i(TAG, "System ZenMode changed externally to " + zenMode + "; exiting Reduce Interruptions");
             deactivateStateOnly();
             if (normalSounds) safeApplyRestrictions();
             syncProviderStateAsync(false);
@@ -662,7 +662,7 @@ final class ReduceInterruptionsController {
                 }
                 if (syncProvider) syncProviderStateAsync(true);
                 broadcastState(safeGetZenMode());
-                Log.i(TAG, "Reduce Interruptions enabled (lockScreenOnly=" + lockScreenOnly
+                DiagnosticLog.i(TAG, "Reduce Interruptions enabled (lockScreenOnly=" + lockScreenOnly
                         + ", deadline=" + reduceDeadline + ")");
                 break;
             }
@@ -682,7 +682,7 @@ final class ReduceInterruptionsController {
                     }
                     if (syncProvider) syncProviderStateAsync(false);
                     broadcastState(safeGetZenMode(), ending, ending && zenWasOn);
-                    Log.i(TAG, "Reduce Interruptions disabled (no retroactive re-alerts)");
+                    DiagnosticLog.i(TAG, "Reduce Interruptions disabled (no retroactive re-alerts)");
                 } else {
                     // Always re-assert manual ZenMode WITHOUT a countdown condition so the
                     // previous Reduce timer cannot silently end the new strict DND session.
@@ -691,7 +691,7 @@ final class ReduceInterruptionsController {
                     }
                     if (syncProvider) syncProviderStateAsync(false);
                     broadcastState(safeGetZenMode(), ending, false);
-                    Log.i(TAG, "Switched from Reduce Interruptions to traditional strict DND");
+                    DiagnosticLog.i(TAG, "Switched from Reduce Interruptions to traditional strict DND");
                 }
                 break;
 
@@ -744,7 +744,7 @@ final class ReduceInterruptionsController {
                     }
                 }
             } catch (Throwable t) {
-                Log.w(TAG, "Failed to snapshot existing notifications", t);
+                DiagnosticLog.w(TAG, "Failed to snapshot existing notifications", t);
             }
         }
     }
@@ -796,7 +796,7 @@ final class ReduceInterruptionsController {
                             }
                         }
                     } catch (ReflectiveOperationException error) {
-                        Log.w(TAG, "Could not read native status icon exemptions", error);
+                        DiagnosticLog.w(TAG, "Could not read native status icon exemptions", error);
                     }
                 }
             }
@@ -816,7 +816,7 @@ final class ReduceInterruptionsController {
             context.sendBroadcast(update, "android.permission.STATUS_BAR_SERVICE");
             lastIconVersions = allowed;
         } catch (RuntimeException error) {
-            Log.w(TAG, "Could not publish status icon filter", error);
+            DiagnosticLog.w(TAG, "Could not publish status icon filter", error);
         }
     }
 
@@ -889,9 +889,9 @@ final class ReduceInterruptionsController {
             notifyPosted.invoke(listeners, record, record);
             grantedIconVersions.put(key, GroupSummaryData.versionPart(sbn));
             onNotificationListChanged();
-            Log.i(TAG, "Reduce Interruptions VIP breakthrough re-alert: " + key + " (seq=" + seq + ")");
+            DiagnosticLog.i(TAG, "Reduce Interruptions VIP breakthrough re-alert: " + key + " (seq=" + seq + ")");
         } catch (Throwable t) {
-            Log.e(TAG, "Failed to re-alert VIP breakthrough notification: " + key, t);
+            DiagnosticLog.e(TAG, "Failed to re-alert VIP breakthrough notification: " + key, t);
         }
     }
 
@@ -911,7 +911,7 @@ final class ReduceInterruptionsController {
         try {
             return (int) zenGetZenMode.invoke(zenModeHelper);
         } catch (Throwable t) {
-            Log.w(TAG, "Failed to read ZenModeHelper.getZenMode()", t);
+            DiagnosticLog.w(TAG, "Failed to read ZenModeHelper.getZenMode()", t);
             return ZEN_MODE_OFF;
         }
     }
@@ -938,7 +938,7 @@ final class ReduceInterruptionsController {
             safeApplyRestrictions();
             return true;
         } catch (Throwable t) {
-            Log.e(TAG, "Failed to set system ZenMode to " + zenMode, t);
+            DiagnosticLog.e(TAG, "Failed to set system ZenMode to " + zenMode, t);
             return false;
         } finally {
             internalZenMutation.set(false);
@@ -961,7 +961,7 @@ final class ReduceInterruptionsController {
             safeApplyRestrictions();
             return true;
         } catch (Throwable t) {
-            Log.w(TAG, "SoundMode.setZenModeOn(" + on + ") unavailable, falling back", t);
+            DiagnosticLog.w(TAG, "SoundMode.setZenModeOn(" + on + ") unavailable, falling back", t);
             return false;
         } finally {
             Binder.restoreCallingIdentity(token);
@@ -977,7 +977,7 @@ final class ReduceInterruptionsController {
             Condition condition = (Condition) toTimeCondition.invoke(null, context, minutes, user, true);
             return condition.id;
         } catch (ReflectiveOperationException e) {
-            Log.w(TAG, "Native Zen countdown unavailable", e);
+            DiagnosticLog.w(TAG, "Native Zen countdown unavailable", e);
             return null;
         }
     }
@@ -992,7 +992,7 @@ final class ReduceInterruptionsController {
                 return System.currentTimeMillis() + remain;
             }
         } catch (Throwable t) {
-            Log.w(TAG, "ExtraNotificationManager.getRemainTime unavailable", t);
+            DiagnosticLog.w(TAG, "ExtraNotificationManager.getRemainTime unavailable", t);
         }
         return 0L;
     }
@@ -1034,7 +1034,7 @@ final class ReduceInterruptionsController {
                 if (refreshAudioStreams.getDeclaringClass().isInstance(audioService)) refreshAudioStreams.invoke(audioService);
             }
         } catch (Throwable t) {
-            Log.w(TAG, "Failed to re-apply ZenMode restrictions", t);
+            DiagnosticLog.w(TAG, "Failed to re-apply ZenMode restrictions", t);
         } finally {
             Binder.restoreCallingIdentity(token);
         }
@@ -1083,7 +1083,7 @@ final class ReduceInterruptionsController {
                     context.sendBroadcast(intent);
                 }
             } catch (Throwable t) {
-                Log.w(TAG, "Failed to broadcast ReduceInterruptions state to " + pkg, t);
+                DiagnosticLog.w(TAG, "Failed to broadcast ReduceInterruptions state to " + pkg, t);
             }
         }
     }
@@ -1097,7 +1097,7 @@ final class ReduceInterruptionsController {
             input.putBoolean(Config.KEY_REDUCE_ENABLED, active);
             Bundle reply = ModuleMain.callProvider(context, Config.METHOD_SYNC_REDUCE_STATE, input);
             if (reply == null) {
-                Log.w(TAG, "Failed to sync ReduceInterruptions state back to provider");
+                DiagnosticLog.w(TAG, "Failed to sync ReduceInterruptions state back to provider");
             }
         });
     }

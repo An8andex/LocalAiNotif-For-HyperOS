@@ -152,7 +152,7 @@ final class SystemUiVolumeReduce {
                 return result;
             });
         } catch (ReflectiveOperationException | RuntimeException e) {
-            Log.w(TAG, "Volume plugin loader hook unavailable", e);
+            DiagnosticLog.w(TAG, "Volume plugin loader hook unavailable", e);
         }
 
         try {
@@ -172,7 +172,7 @@ final class SystemUiVolumeReduce {
                 return result;
             });
         } catch (ReflectiveOperationException | RuntimeException e) {
-            Log.e(TAG, "Volume layout hook unavailable", e);
+            DiagnosticLog.e(TAG, "Volume layout hook unavailable", e);
         }
     }
 
@@ -282,9 +282,9 @@ final class SystemUiVolumeReduce {
             hookDndNotice(module, loader);
             hookPanelMotion(module, loader);
             hookedLoader = loader;
-            Log.i(TAG, "Volume panel hooks ready");
+            DiagnosticLog.i(TAG, "Volume panel hooks ready");
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            Log.e(TAG, "Volume plugin hooks failed", e);
+            DiagnosticLog.e(TAG, "Volume plugin hooks failed", e);
         }
     }
 
@@ -308,7 +308,7 @@ final class SystemUiVolumeReduce {
             hookCollapsedRenderThreadMotion(module, loader);
             hookCollapsedUiMotion(module, loader);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            Log.w(TAG, "Volume panel animation hook unavailable", e);
+            DiagnosticLog.w(TAG, "Volume panel animation hook unavailable", e);
         }
     }
 
@@ -586,9 +586,9 @@ final class SystemUiVolumeReduce {
             } else {
                 updateButtonsAndTimer(binding);
             }
-            Log.i(TAG, "Reduce Interruptions row attached");
+            DiagnosticLog.i(TAG, "Reduce Interruptions row attached");
         } catch (ReflectiveOperationException | RuntimeException e) {
-            Log.e(TAG, "Volume panel attach failed", e);
+            DiagnosticLog.e(TAG, "Volume panel attach failed", e);
         }
     }
 
@@ -619,7 +619,7 @@ final class SystemUiVolumeReduce {
             for (int i = 0; i < args.length; i++) types[i] = args[i] instanceof Boolean ? boolean.class : int.class;
             ModuleMain.findMethod(target.getClass(), name, types).invoke(target, args);
         } catch (ReflectiveOperationException | RuntimeException e) {
-            Log.w(TAG, "Volume panel " + name + " failed", e);
+            DiagnosticLog.w(TAG, "Volume panel " + name + " failed", e);
         }
     }
 

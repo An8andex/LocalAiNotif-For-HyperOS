@@ -786,7 +786,7 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
             } catch (ReflectiveOperationException exception) {
                 boundsFailed = true;
                 restoreAllManagedBackgrounds();
-                Log.w(TAG, "Failed to update priority merged card state", exception);
+                DiagnosticLog.w(TAG, "Failed to update priority merged card state", exception);
             }
         } else {
             clearFrameVisuals();

@@ -2,6 +2,7 @@ package io.github.internetbugs.localainotif;
 
 public final class Config {
     public static final String AUTHORITY = "io.github.internetbugs.localainotif.provider";
+    public static final String LOG_PROVIDER_AUTHORITY = "io.github.internetbugs.localainotif.logprovider";
     public static final String PREFS_NAME = "localai_notif_prefs";
 
     public static final String KEY_SUMMARIZE_SCREEN_ON = "summarize_screen_on";
@@ -93,7 +94,23 @@ public final class Config {
     static final String STATUS_RESTARTING = "2";
     static final int MIN_AUTO_HEXAGON_ARCH = 0x79;
     static final String METHOD_REPORT_HOOK_ACTIVE = "report_hook_active";
+    static final String METHOD_BEGIN_LOG_EXPORT = "begin_log_export";
+    static final String METHOD_REPORT_PROCESS_LOGS = "report_process_logs";
+    static final String METHOD_FINISH_LOG_EXPORT = "finish_log_export";
     public static final String ACTION_PING_SYSTEM_HOOK = "io.github.internetbugs.localainotif.PING_SYSTEM_HOOK";
+    public static final String ACTION_DUMP_LOGS = "io.github.internetbugs.localainotif.DUMP_LOGS";
+    static final String EXTRA_LOG_REQUEST_ID = "localai_log_request_id";
+    static final String KEY_LOG_REQUEST_ID = "log_request_id";
+    static final String KEY_LOG_PROCESS = "log_process";
+    static final String KEY_LOG_PID = "log_pid";
+    static final String KEY_LOG_ENTRIES = "log_entries";
+    static final String KEY_LOG_DROPPED = "log_dropped";
+    static final String KEY_LOG_TEXT = "log_text";
+    static final String KEY_INFERENCE_PID = "inference_pid";
+    static final String KEY_INFERENCE_FILE_LOGS = "inference_file_logs";
+    static final String KEY_INFERENCE_RING_LOGS = "inference_ring_logs";
+    static final String KEY_INFERENCE_DIAGNOSTICS = "inference_diagnostics";
+    static final String KEY_PROCESS_LOG_BUNDLE = "process_log_bundle";
     static final String ACTION_HOOK_STATE_CHANGED = "io.github.internetbugs.localainotif.HOOK_STATE_CHANGED";
     static final String ACTION_ENGINE_STATE_CHANGED = "io.github.internetbugs.localainotif.ENGINE_STATE_CHANGED";
 

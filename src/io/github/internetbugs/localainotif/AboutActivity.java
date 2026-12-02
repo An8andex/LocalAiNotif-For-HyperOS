@@ -61,6 +61,10 @@ public final class AboutActivity extends Activity {
     private static final String LICENSE_URL = REPO_URL + "/blob/main/LICENSE";
     private static final String DEVELOPER_NAME = "酥鱼 (InternetBugs)";
     private static final long HOOK_PROBE_TIMEOUT_MS = 750L;
+    private static final int REQUEST_CODE_SAVE_LOG_AS = 1042;
+    private static final String STATE_PENDING_LOG_PATH = "state_pending_log_path";
+    private static final String DEFAULT_EXPORT_LOG_SUMMARY =
+            "汇总诊断信息与各进程运行日志，自动隐藏通知标题。";
 
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
     private HyperSettingsUi.Palette mPalette;
@@ -71,9 +75,11 @@ public final class AboutActivity extends Activity {
     private HyperSettingsUi.NavRowParts mModuleStatusRow;
     private HyperSettingsUi.NavRowParts mDeviceRow;
     private HyperSettingsUi.NavRowParts mModelStatusRow;
+    private HyperSettingsUi.NavRowParts mExportLogRow;
 
     private boolean mShowInSystemSettings = Config.DEFAULT_SHOW_IN_SYSTEM_SETTINGS;
     private boolean mSystemEntryBusy;
+    private boolean mLogExportBusy;
     private boolean mSystemHookActive;
     private int mSystemHookVersionCode;
     private String mSystemHookFramework = "";
@@ -81,6 +87,8 @@ public final class AboutActivity extends Activity {
     private Bundle mLastConfig;
     private ModelCatalog.ActiveSize mActiveSize;
     private Dialog mUpdateDialog;
+    private Dialog mExportDialog;
+    private String mPendingSaveLogPath;
 
     private boolean mReceiversRegistered;
     private final Runnable mHookProbeTimeout = () -> {
@@ -108,6 +116,11 @@ public final class AboutActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         boolean isDark = HyperSettingsUi.applyTheme(this);
         super.onCreate(savedInstanceState);
+        DiagnosticLog.initProcess("app");
+        DiagnosticLog.enableFileSink(this, "app.log");
+        if (savedInstanceState != null) {
+            mPendingSaveLogPath = savedInstanceState.getString(STATE_PENDING_LOG_PATH);
+        }
 
         mPalette = HyperSettingsUi.Palette.of(isDark);
         HyperSettingsUi.configureEdgeToEdge(this, mPalette);
@@ -150,11 +163,58 @@ public final class AboutActivity extends Activity {
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (mPendingSaveLogPath != null) {
+            outState.putString(STATE_PENDING_LOG_PATH, mPendingSaveLogPath);
+        }
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_CODE_SAVE_LOG_AS || resultCode != RESULT_OK
+                || data == null || data.getData() == null) {
+            return;
+        }
+        String cachedPath = mPendingSaveLogPath;
+        if (cachedPath == null || cachedPath.isEmpty()) {
+            Toast.makeText(this, "日志缓存已失效，请重新导出", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Uri destination = data.getData();
+        File source = new File(cachedPath);
+        setExportLogStatus("正在保存日志…", "保存中…", true);
+        new Thread(() -> {
+            try {
+                LogExporter.copyToUri(getApplicationContext(), source, destination);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    setExportLogStatus("日志已保存到选定位置。", "导出", false);
+                    Toast.makeText(this, "已保存运行日志", Toast.LENGTH_SHORT).show();
+                });
+            } catch (IOException | RuntimeException e) {
+                DiagnosticLog.w("LocalAiNotif", "Failed to save log via SAF", e);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    setExportLogStatus("保存失败，点按重试。", "导出", false);
+                    Toast.makeText(this, "保存日志失败", Toast.LENGTH_SHORT).show();
+                });
+            }
+        }, "LocalAiNotif-save-log-saf").start();
+    }
+
+    @Override
     protected void onDestroy() {
         if (mUpdateDialog != null && mUpdateDialog.isShowing()) {
             mUpdateDialog.dismiss();
         }
         mUpdateDialog = null;
+        if (mExportDialog != null && mExportDialog.isShowing()) {
+            mExportDialog.dismiss();
+        }
+        mExportDialog = null;
         super.onDestroy();
     }
 
@@ -261,13 +321,22 @@ public final class AboutActivity extends Activity {
 
         HyperSettingsUi.NavRowParts copyDiagRow = HyperSettingsUi.createNavRow(
                 this, mPalette, "复制诊断信息", "汇总版本、模块状态、系统与模型信息，便于反馈问题。",
-                "复制", false, false, true);
+                "复制", false, false, false);
         copyDiagRow.value.setTextColor(mPalette.accent);
         copyDiagRow.row.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             copyToClipboard("LocalAiNotif 诊断信息", buildDiagnosticsText(), "已复制诊断信息");
         });
         envCard.addView(copyDiagRow.row);
+        envCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+
+        mExportLogRow = HyperSettingsUi.createNavRow(
+                this, mPalette, "导出日志", DEFAULT_EXPORT_LOG_SUMMARY,
+                "导出", false, false, true);
+        mExportLogRow.value.setTextColor(mPalette.accent);
+        mExportLogRow.summary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        mExportLogRow.row.setOnClickListener(v -> onExportLogClicked());
+        envCard.addView(mExportLogRow.row);
         content.addView(envCard);
 
         // Footer: Privacy & offline commitment
@@ -1091,6 +1160,305 @@ public final class AboutActivity extends Activity {
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText(label, text));
             Toast.makeText(this, toastMessage, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void onExportLogClicked() {
+        if (mLogExportBusy || mExportLogRow == null) return;
+        mExportLogRow.row.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        setExportLogStatus("正在汇总诊断信息与各进程运行日志…", "采集中…", true);
+        String uiDiagnostics = buildDiagnosticsText();
+        new Thread(() -> {
+            try {
+                LogExporter.ExportResult result =
+                        LogExporter.collect(getApplicationContext(), uiDiagnostics);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    mPendingSaveLogPath = result.file.getAbsolutePath();
+                    setExportLogStatus(DEFAULT_EXPORT_LOG_SUMMARY, "导出", false);
+                    showExportLogDialog(result);
+                });
+            } catch (IOException | RuntimeException e) {
+                DiagnosticLog.e("LocalAiNotif", "Failed to collect diagnostic logs", e);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    setExportLogStatus("采集失败，点按重试。", "导出", false);
+                    Toast.makeText(this, "导出日志失败", Toast.LENGTH_SHORT).show();
+                });
+            }
+        }, "LocalAiNotif-export-log").start();
+    }
+
+    private void setExportLogStatus(String summaryText, String valueText, boolean busy) {
+        mLogExportBusy = busy;
+        if (mExportLogRow == null) return;
+        mExportLogRow.row.setEnabled(!busy);
+        mExportLogRow.summary.setText(summaryText);
+        mExportLogRow.value.setText(valueText);
+    }
+
+    private void showExportLogDialog(LogExporter.ExportResult result) {
+        if (mExportDialog != null && mExportDialog.isShowing()) {
+            mExportDialog.dismiss();
+        }
+        Dialog dialog = HyperSettingsUi.createBottomSheetDialog(this, mPalette);
+        LinearLayout sheet = HyperSettingsUi.createDialogCard(this, mPalette);
+        sheet.setPadding(dp(20), dp(22), dp(20), dp(20));
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView title = new TextView(this);
+        title.setText("导出运行日志");
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
+        title.setTypeface(HyperSettingsUi.typeface(500));
+        title.setTextColor(mPalette.textPrimary);
+        title.setIncludeFontPadding(false);
+        titleRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView sizeBadge = HyperSettingsUi.createInlineBadge(
+                this, mPalette, ModelCatalog.formatBytes(result.sizeBytes), true);
+        sizeBadge.setSingleLine(true);
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        badgeLp.setMarginStart(dp(8));
+        titleRow.addView(sizeBadge, badgeLp);
+        sheet.addView(titleRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView fileMeta = new TextView(this);
+        fileMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        fileMeta.setTypeface(HyperSettingsUi.typeface(400));
+        fileMeta.setTextColor(mPalette.textSecondary);
+        fileMeta.setLineSpacing(dp(2.5f), 1.0f);
+        HyperSettingsUi.setPathText(fileMeta, result.fileName);
+        LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        metaLp.topMargin = dp(8);
+        sheet.addView(fileMeta, metaLp);
+
+        LinearLayout summaryCard = new LinearLayout(this);
+        summaryCard.setOrientation(LinearLayout.VERTICAL);
+        summaryCard.setBackground(new HyperSettingsUi.SquircleDrawable(
+                mPalette.previewStageBg, dpF(14f), dpF(14f), mPalette.previewStageBorder, dpF(0.8f)));
+        summaryCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+        addExportSummaryRow(
+                summaryCard,
+                "诊断与配置状态",
+                result.providerResponded ? "已包含" : "部分（引擎未响应）",
+                result.providerResponded ? mPalette.statusReady : mPalette.statusWarn,
+                true);
+
+        LogExporter.ProcessReport sysRep = result.reportOf(LogExporter.PROC_SYSTEM_SERVER);
+        boolean sysOk = sysRep != null && sysRep.responded;
+        addExportSummaryRow(
+                summaryCard,
+                "系统服务 Hook",
+                sysOk ? ("已采集 " + sysRep.entryCount + " 条") : "未响应",
+                sysOk ? mPalette.statusReady : mPalette.statusWarn,
+                false);
+
+        LogExporter.ProcessReport uiRep = result.reportOf(LogExporter.PROC_SYSTEM_UI);
+        boolean uiOk = uiRep != null && uiRep.responded;
+        addExportSummaryRow(
+                summaryCard,
+                "系统界面 Hook",
+                uiOk ? ("已采集 " + uiRep.entryCount + " 条") : "未响应",
+                uiOk ? mPalette.statusReady : mPalette.statusWarn,
+                false);
+
+        String inferenceText = result.inferenceHistoryLines > 0
+                ? ("历史 " + result.inferenceHistoryLines + " 行 · 实时 " + result.appLogcatLines + " 行")
+                : ("实时 " + result.appLogcatLines + " 行");
+        addExportSummaryRow(
+                summaryCard,
+                "推理与原生日志",
+                inferenceText,
+                (result.inferenceHistoryLines > 0 || result.appLogcatLines > 0)
+                        ? mPalette.statusReady
+                        : mPalette.textSecondary,
+                false);
+
+        if (result.crashLines > 0) {
+            addExportSummaryRow(
+                    summaryCard,
+                    "崩溃日志",
+                    "捕获 " + result.crashLines + " 行",
+                    mPalette.danger,
+                    false);
+        }
+        LogExporter.ProcessReport settingsRep = result.reportOf(LogExporter.PROC_SETTINGS);
+        LogExporter.ProcessReport miuiNotifRep = result.reportOf(LogExporter.PROC_MIUI_NOTIF);
+        int extraEntries = (settingsRep != null && settingsRep.responded ? settingsRep.entryCount : 0)
+                + (miuiNotifRep != null && miuiNotifRep.responded ? miuiNotifRep.entryCount : 0);
+        if ((settingsRep != null && settingsRep.responded) || (miuiNotifRep != null && miuiNotifRep.responded)) {
+            addExportSummaryRow(
+                    summaryCard,
+                    "其他系统 Hook",
+                    "已采集 " + extraEntries + " 条",
+                    mPalette.statusReady,
+                    false);
+        }
+
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardLp.topMargin = dp(14);
+        sheet.addView(summaryCard, cardLp);
+
+        LinearLayout footRow = new LinearLayout(this);
+        footRow.setOrientation(LinearLayout.HORIZONTAL);
+        footRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView hint = new TextView(this);
+        hint.setText((!sysOk || !uiOk)
+                ? "已隐藏通知标题。更新模块后软重启可采集完整 Hook 日志。"
+                : "已自动隐藏通知标题，不含通知正文与摘要。");
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        hint.setTypeface(HyperSettingsUi.typeface(400));
+        hint.setTextColor(mPalette.textSecondary);
+        hint.setLineSpacing(dp(2f), 1.0f);
+        footRow.addView(hint, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView saveAsLink = new TextView(this);
+        saveAsLink.setText("另存为…");
+        saveAsLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        saveAsLink.setTypeface(HyperSettingsUi.typeface(500));
+        saveAsLink.setTextColor(mPalette.accent);
+        saveAsLink.setBackground(HyperSettingsUi.createPillDrawable(
+                this, 0, mPalette.accentSoftBg, 8f, true));
+        saveAsLink.setPadding(dp(8), dp(6), dp(8), dp(6));
+        saveAsLink.setClickable(true);
+        saveAsLink.setFocusable(true);
+        saveAsLink.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            dialog.dismiss();
+            launchSaveLogAsPicker(result.fileName);
+        });
+        LinearLayout.LayoutParams linkLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        linkLp.setMarginStart(dp(6));
+        footRow.addView(saveAsLink, linkLp);
+
+        LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        footLp.topMargin = dp(10);
+        sheet.addView(footRow, footLp);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        TextView shareBtn = HyperSettingsUi.createSheetButton(
+                this, mPalette, "分享", HyperSettingsUi.CapsuleStyle.SECONDARY_GRAY);
+        shareBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            dialog.dismiss();
+            shareExportedLog(result);
+        });
+        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        leftLp.setMarginEnd(dp(10));
+        btnRow.addView(shareBtn, leftLp);
+
+        TextView saveBtn = HyperSettingsUi.createSheetButton(
+                this, mPalette, "保存到下载", HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE);
+        saveBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            dialog.dismiss();
+            saveExportedLogToDownloads(result);
+        });
+        btnRow.addView(saveBtn, new LinearLayout.LayoutParams(0, dp(46), 1f));
+
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = dp(16);
+        sheet.addView(btnRow, rowLp);
+
+        dialog.setOnDismissListener(d -> {
+            if (mExportDialog == dialog) {
+                mExportDialog = null;
+            }
+        });
+        mExportDialog = dialog;
+        HyperSettingsUi.attachBottomSheetContent(this, dialog, sheet);
+        dialog.show();
+    }
+
+    private void addExportSummaryRow(
+            LinearLayout container, String labelText, String statusText, int statusColor, boolean first) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView label = new TextView(this);
+        label.setText(labelText);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        label.setTypeface(HyperSettingsUi.typeface(400));
+        label.setTextColor(mPalette.textSecondary);
+        label.setIncludeFontPadding(false);
+        row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView status = new TextView(this);
+        status.setText(statusText);
+        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        status.setTypeface(HyperSettingsUi.typeface(500));
+        status.setTextColor(statusColor);
+        status.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statusLp.setMarginStart(dp(12));
+        row.addView(status, statusLp);
+
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (!first) {
+            rowLp.topMargin = dp(9);
+        }
+        container.addView(row, rowLp);
+    }
+
+    private void saveExportedLogToDownloads(LogExporter.ExportResult result) {
+        setExportLogStatus("正在保存到「下载」文件夹…", "保存中…", true);
+        new Thread(() -> {
+            try {
+                String savedPath = LogExporter.saveToDownloads(
+                        getApplicationContext(), result.file, result.fileName);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    setExportLogStatus("已保存到 " + savedPath, "导出", false);
+                    Toast.makeText(this, "已保存到「下载/LocalAiNotif」文件夹", Toast.LENGTH_LONG).show();
+                });
+            } catch (IOException | RuntimeException e) {
+                DiagnosticLog.e("LocalAiNotif", "Failed to save log to Downloads", e);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    setExportLogStatus("保存失败，点按重试。", "导出", false);
+                    Toast.makeText(this, "保存到下载失败，可尝试「另存为」", Toast.LENGTH_SHORT).show();
+                });
+            }
+        }, "LocalAiNotif-save-log-downloads").start();
+    }
+
+    private void shareExportedLog(LogExporter.ExportResult result) {
+        try {
+            startActivity(LogExporter.createShareIntent(result.file, result.fileName));
+        } catch (RuntimeException e) {
+            DiagnosticLog.w("LocalAiNotif", "Failed to share exported log", e);
+            Toast.makeText(this, "无法打开分享菜单，请使用「保存到下载」", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void launchSaveLogAsPicker(String fileName) {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_TITLE, fileName);
+        try {
+            startActivityForResult(intent, REQUEST_CODE_SAVE_LOG_AS);
+        } catch (RuntimeException e) {
+            DiagnosticLog.w("LocalAiNotif", "Failed to launch SAF create document picker", e);
+            Toast.makeText(this, "系统未提供文件选择器，请使用「保存到下载」", Toast.LENGTH_SHORT).show();
         }
     }
 

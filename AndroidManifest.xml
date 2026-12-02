@@ -94,5 +94,11 @@
             android:authorities="io.github.internetbugs.localainotif.provider"
             android:exported="true"
             android:process=":inference" />
+
+        <provider
+            android:name=".LogShareProvider"
+            android:authorities="io.github.internetbugs.localainotif.logprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

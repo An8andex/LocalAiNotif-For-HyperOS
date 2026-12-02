@@ -118,6 +118,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     protected void onCreate(Bundle savedInstanceState) {
         boolean isDark = HyperSettingsUi.applyTheme(this);
         super.onCreate(savedInstanceState);
+        DiagnosticLog.initProcess("app");
+        DiagnosticLog.enableFileSink(this, "app.log");
 
         mPalette = HyperSettingsUi.Palette.of(isDark);
         HyperSettingsUi.configureEdgeToEdge(this, mPalette);

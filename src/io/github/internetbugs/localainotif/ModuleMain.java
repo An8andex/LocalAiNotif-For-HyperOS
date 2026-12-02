@@ -28,7 +28,8 @@ public final class ModuleMain extends XposedModule {
 
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
-        log(Log.INFO, TAG, "Loaded in process: " + param.getProcessName()
+        DiagnosticLog.initProcess(param.getProcessName());
+        DiagnosticLog.xposed(this, Log.INFO, TAG, "Loaded in process: " + param.getProcessName()
                 + " (isSystemServer=" + param.isSystemServer() + ")");
     }
 
@@ -65,11 +66,11 @@ public final class ModuleMain extends XposedModule {
                     "markActivated", String.class, String.class, int.class);
             mark.setAccessible(true);
             mark.invoke(null, getFrameworkName(), getFrameworkVersion(), getApiVersion());
-            log(Log.INFO, TAG, "Marked module self-status active ("
+            DiagnosticLog.xposed(this, Log.INFO, TAG, "Marked module self-status active ("
                     + getFrameworkName() + " " + getFrameworkVersion()
                     + ", API " + getApiVersion() + ")");
         } catch (Throwable t) {
-            log(Log.ERROR, TAG, "Failed to mark module self-status", t);
+            DiagnosticLog.xposed(this, Log.ERROR, TAG, "Failed to mark module self-status", t);
         }
     }
 
@@ -81,7 +82,10 @@ public final class ModuleMain extends XposedModule {
             // isMiAccountLogin(context) -> true: 免账号门槛;
             // checkAndDownloadModel(...) -> null: 禁走小米云端下载。
             Method getModelStatus = sysUtilsClass.getDeclaredMethod("getModelStatus", String.class, Context.class);
-            hook(getModelStatus).intercept(chain -> Boolean.TRUE);
+            hook(getModelStatus).intercept(chain -> {
+                DiagnosticLog.installDumpReceiverOnce((Context) chain.getArg(1), "com.miui.notification");
+                return Boolean.TRUE;
+            });
 
             Method isMiAccountLogin = sysUtilsClass.getDeclaredMethod("isMiAccountLogin", Context.class);
             hook(isMiAccountLogin).intercept(chain -> Boolean.TRUE);
@@ -95,7 +99,10 @@ public final class ModuleMain extends XposedModule {
             // 运行时把小米的端侧总结开关虚构成开启;停用/卸载模块后系统设置保持原值。
             Method isAiNotificationSettingOn =
                     sysUtilsClass.getDeclaredMethod("isAiNotificationSettingOn", Context.class);
-            hook(isAiNotificationSettingOn).intercept(chain -> Boolean.TRUE);
+            hook(isAiNotificationSettingOn).intercept(chain -> {
+                DiagnosticLog.installDumpReceiverOnce((Context) chain.getArg(0), "com.miui.notification");
+                return Boolean.TRUE;
+            });
 
             // updateAiNotificationSetting(context, value) -> 不落盘: 设置页开关、账号登录
             // 与模型下载回调都不再写系统设置,真实值保持用户原本状态。
@@ -103,9 +110,9 @@ public final class ModuleMain extends XposedModule {
                     sysUtilsClass.getDeclaredMethod("updateAiNotificationSetting", Context.class, int.class);
             hook(updateAiNotificationSetting).intercept(chain -> null);
 
-            log(Log.INFO, TAG, "Hooked com.miui.notification SystemUtils");
+            DiagnosticLog.xposed(this, Log.INFO, TAG, "Hooked com.miui.notification SystemUtils");
         } catch (Throwable t) {
-            log(Log.ERROR, TAG, "Failed to hook com.miui.notification", t);
+            DiagnosticLog.xposed(this, Log.ERROR, TAG, "Failed to hook com.miui.notification", t);
         }
     }
     private void hookSettings(ClassLoader cl) {
@@ -113,9 +120,9 @@ public final class ModuleMain extends XposedModule {
             Class<?> notifSettingsClass = cl.loadClass("com.android.settings.NotificationStatusBarSettings");
             Method getAiPreSettings = notifSettingsClass.getDeclaredMethod("getAIPreSettings");
             hook(getAiPreSettings).intercept(chain -> Boolean.TRUE);
-            log(Log.INFO, TAG, "Hooked com.android.settings NotificationStatusBarSettings.getAIPreSettings");
+            DiagnosticLog.xposed(this, Log.INFO, TAG, "Hooked com.android.settings NotificationStatusBarSettings.getAIPreSettings");
         } catch (Throwable t) {
-            log(Log.ERROR, TAG, "Failed to hook com.android.settings", t);
+            DiagnosticLog.xposed(this, Log.ERROR, TAG, "Failed to hook com.android.settings", t);
         }
     }
 
@@ -135,6 +142,7 @@ public final class ModuleMain extends XposedModule {
                 sHyperNotifService = chain.getThisObject();
                 Field enabled = findField(hyper, "mNotificationEnabled");
                 if (enabled != null) enabled.setBoolean(sHyperNotifService, true);
+                DiagnosticLog.installDumpReceiverOnce((Context) chain.getArg(0), "system_server");
                 startSummaries(cl);
                 return result;
             });
@@ -183,9 +191,9 @@ public final class ModuleMain extends XposedModule {
                 }
                 return chain.proceed();
             });
-            log(Log.INFO, TAG, "Hooked live notification grouping and native summary writeback");
+            DiagnosticLog.xposed(this, Log.INFO, TAG, "Hooked live notification grouping and native summary writeback");
         } catch (Throwable t) {
-            log(Log.ERROR, TAG, "Failed to hook system_server", t);
+            DiagnosticLog.xposed(this, Log.ERROR, TAG, "Failed to hook system_server", t);
         }
     }
 
@@ -195,11 +203,12 @@ public final class ModuleMain extends XposedModule {
             // NMS.mContext field: "getContext" method is absent from the on-device NMS (dump verified).
             Context context = (Context) findField(sNotificationService.getClass(), "mContext")
                     .get(sNotificationService);
+            DiagnosticLog.installDumpReceiverOnce(context, "system_server");
             sSummaries = new NotificationSummaries(this, context, sNotificationService,
                     cl, () -> queryModuleConfig(context));
-            log(Log.INFO, TAG, "Notification summary controller ready");
+            DiagnosticLog.xposed(this, Log.INFO, TAG, "Notification summary controller ready");
         } catch (Exception e) {
-            log(Log.ERROR, TAG, "Failed to initialize notification summaries", e);
+            DiagnosticLog.xposed(this, Log.ERROR, TAG, "Failed to initialize notification summaries", e);
         }
     }
 
@@ -242,7 +251,7 @@ public final class ModuleMain extends XposedModule {
             future = PROVIDER_IPC_EXECUTOR.submit(
                     () -> ctx.getContentResolver().call(uri, method, null, input));
         } catch (RejectedExecutionException saturated) {
-            Log.w(TAG, "Provider IPC pool saturated on '" + method + "'; skipping call");
+            DiagnosticLog.w(TAG, "Provider IPC pool saturated on '" + method + "'; skipping call");
             return null;
         }
         try {
@@ -270,7 +279,7 @@ public final class ModuleMain extends XposedModule {
                     if (Config.STATUS_RESTARTING.equals(reply.getString("status"))) {
                         if (restarts < MAX_PROVIDER_RESTARTS) {
                             restarts++;
-                            Log.w(TAG, "Provider restarting after wedged backend on '" + method
+                            DiagnosticLog.w(TAG, "Provider restarting after wedged backend on '" + method
                                     + "' (restart " + restarts + "/" + MAX_PROVIDER_RESTARTS + "); retrying");
                             try {
                                 Thread.sleep(PROVIDER_RESTART_WAIT_MS);
@@ -281,27 +290,27 @@ public final class ModuleMain extends XposedModule {
                             attempt = -1;
                             continue;
                         }
-                        Log.e(TAG, "Provider still restarting after max retries on '" + method + "'");
+                        DiagnosticLog.e(TAG, "Provider still restarting after max retries on '" + method + "'");
                         return null;
                     }
                     return reply;
                 }
                 if (attempt < PROVIDER_RETRY_DELAYS_MS.length) {
-                    Log.w(TAG, "Provider call '" + method + "' returned null (attempt "
+                    DiagnosticLog.w(TAG, "Provider call '" + method + "' returned null (attempt "
                             + (attempt + 1) + ", process may be thawing); retrying");
                 }
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 return null;
             } catch (TimeoutException te) {
-                Log.e(TAG, te.getMessage());
+                DiagnosticLog.e(TAG, te.getMessage());
                 return null;
             } catch (Throwable t) {
                 if (attempt >= PROVIDER_RETRY_DELAYS_MS.length) {
-                    Log.e(TAG, "Provider call '" + method + "' failed after retries", t);
+                    DiagnosticLog.e(TAG, "Provider call '" + method + "' failed after retries", t);
                     return null;
                 }
-                Log.w(TAG, "Provider call '" + method + "' threw on attempt "
+                DiagnosticLog.w(TAG, "Provider call '" + method + "' threw on attempt "
                         + (attempt + 1) + "; retrying: " + t.getMessage());
             }
             if (attempt < PROVIDER_RETRY_DELAYS_MS.length) {
@@ -313,7 +322,7 @@ public final class ModuleMain extends XposedModule {
                 }
             }
         }
-        Log.w(TAG, "Provider call '" + method + "' returned null after all retries");
+        DiagnosticLog.w(TAG, "Provider call '" + method + "' returned null after all retries");
         return null;
     }
 

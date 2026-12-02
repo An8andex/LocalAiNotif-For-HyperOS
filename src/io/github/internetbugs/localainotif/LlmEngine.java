@@ -5,7 +5,6 @@ import android.content.SharedPreferences;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.system.Os;
-import android.util.Log;
 
 import org.json.JSONObject;
 
@@ -133,7 +132,7 @@ public final class LlmEngine implements AutoCloseable {
     /** Loads the model at configPath (MNN llm config.json). Returns null on failure. */
     static LlmEngine create(Context context, String configPath, String preferredBackend) {
         if (sNativeWedged) {
-            Log.w(TAG, "Cannot create LlmEngine: native worker wedged on " + sWedgedBackend);
+            DiagnosticLog.w(TAG, "Cannot create LlmEngine: native worker wedged on " + sWedgedBackend);
             return null;
         }
         File config = new File(configPath);
@@ -158,7 +157,7 @@ public final class LlmEngine implements AutoCloseable {
                 npuBody = ModelCatalog.isNpuBodyGraph(new File(config.getParentFile(), "llm.mnn"));
             }
         } catch (Exception e) {
-            Log.w(TAG, "Cannot read model backend", e);
+            DiagnosticLog.w(TAG, "Cannot read model backend", e);
         }
         String effective;
         if (!autoMode) {
@@ -172,7 +171,7 @@ public final class LlmEngine implements AutoCloseable {
 
         if (preset == ModelCatalog.RECOMMENDED && !npuBody
                 && (Config.BACKEND_AUTO.equals(effective) || Config.BACKEND_HEXAGON.equals(effective))) {
-            Log.w(TAG, "Unrecognized 2B graph, skipping the Hexagon body path");
+            DiagnosticLog.w(TAG, "Unrecognized 2B graph, skipping the Hexagon body path");
             effective = Config.BACKEND_VULKAN;
         }
         boolean autoTargetHexagon = autoMode
@@ -223,7 +222,7 @@ public final class LlmEngine implements AutoCloseable {
             return false;
         }
         if (!forceHexagon && !isHexagonAutoVerified(arch)) {
-            Log.i(TAG, String.format(Locale.ROOT,
+            DiagnosticLog.i(TAG, String.format(Locale.ROOT,
                     "Skipping unverified Hexagon v%02x in auto mode; select Hexagon NPU explicitly to test",
                     arch));
             return false;
@@ -233,12 +232,12 @@ public final class LlmEngine implements AutoCloseable {
                     ? remainingAutoNpuCooldownMs(context)
                     : -1L;
             if (cooldownMs > 0L) {
-                Log.w(TAG, String.format(Locale.ROOT,
+                DiagnosticLog.w(TAG, String.format(Locale.ROOT,
                         "Deferring Hexagon v%02x for %ds cooldown (%s); will auto-retry NPU",
                         arch, Math.max(1L, (cooldownMs + 999L) / 1000L),
                         getTrippedReason(context, Config.BACKEND_HEXAGON)));
             } else {
-                Log.w(TAG, String.format(Locale.ROOT,
+                DiagnosticLog.w(TAG, String.format(Locale.ROOT,
                         "Skipping Hexagon v%02x: circuit breaker tripped (%s)",
                         arch, getTrippedReason(context, Config.BACKEND_HEXAGON)));
             }
@@ -333,7 +332,7 @@ public final class LlmEngine implements AutoCloseable {
                 boolean needsSmokeProbe = hardwareAccel
                         && (mContext == null || !hasPassedSmokeProbe(mContext, backend, probeKey));
                 if (needsSmokeProbe && mContext != null && !beginProbeGuard(mContext, backend, probeKey)) {
-                    Log.w(TAG, "Skipping MNN backend=" + backend + " after repeated native probe crashes");
+                    DiagnosticLog.w(TAG, "Skipping MNN backend=" + backend + " after repeated native probe crashes");
                     break;
                 }
                 try {
@@ -361,10 +360,10 @@ public final class LlmEngine implements AutoCloseable {
                             clearProbeCrashCount(mContext, backend, probeKey);
                         }
                         if (attempt + 1 < maxAttempts) {
-                            Log.w(TAG, "Hexagon NPU load failed (attempt " + (attempt + 1) + "/"
+                            DiagnosticLog.w(TAG, "Hexagon NPU load failed (attempt " + (attempt + 1) + "/"
                                     + maxAttempts + "), retrying NPU");
                         } else {
-                            Log.w(TAG, "Cannot load MNN backend=" + backend);
+                            DiagnosticLog.w(TAG, "Cannot load MNN backend=" + backend);
                         }
                         continue;
                     }
@@ -380,10 +379,10 @@ public final class LlmEngine implements AutoCloseable {
                             }
                             destroyPtrQuietly(ptr, backend);
                             if (attempt + 1 < maxAttempts) {
-                                Log.w(TAG, "Hexagon NPU smoke probe failed (attempt " + (attempt + 1) + "/"
+                                DiagnosticLog.w(TAG, "Hexagon NPU smoke probe failed (attempt " + (attempt + 1) + "/"
                                         + maxAttempts + "), retrying NPU");
                             } else {
-                                Log.w(TAG, "MNN smoke probe failed on backend=" + backend + ", falling back");
+                                DiagnosticLog.w(TAG, "MNN smoke probe failed on backend=" + backend + ", falling back");
                             }
                             continue;
                         }
@@ -401,7 +400,7 @@ public final class LlmEngine implements AutoCloseable {
                     }
                     String route = isHexagon ? (npuBody ? ", body=NPU" : ", body=hybrid") : "";
                     String retryNote = attempt > 0 ? " (recovered on attempt " + (attempt + 1) + ")" : "";
-                    Log.i(TAG, "MNN backend=" + mActiveBackend + route + ", model loaded" + retryNote);
+                    DiagnosticLog.i(TAG, "MNN backend=" + mActiveBackend + route + ", model loaded" + retryNote);
                     return true;
                 } catch (NativeWedgedException wedged) {
                     return false;
@@ -410,10 +409,10 @@ public final class LlmEngine implements AutoCloseable {
                         clearProbeCrashCount(mContext, backend, probeKey);
                     }
                     if (attempt + 1 < maxAttempts) {
-                        Log.w(TAG, "Hexagon NPU load threw (attempt " + (attempt + 1) + "/"
+                        DiagnosticLog.w(TAG, "Hexagon NPU load threw (attempt " + (attempt + 1) + "/"
                                 + maxAttempts + "), retrying NPU", e);
                     } else {
-                        Log.w(TAG, "Cannot load MNN backend=" + backend, e);
+                        DiagnosticLog.w(TAG, "Cannot load MNN backend=" + backend, e);
                     }
                 }
             }
@@ -446,7 +445,7 @@ public final class LlmEngine implements AutoCloseable {
         try {
             System.loadLibrary("MNN_htpops");
         } catch (UnsatisfiedLinkError | RuntimeException e) {
-            Log.i(TAG, "Hexagon unavailable: " + e.getMessage());
+            DiagnosticLog.i(TAG, "Hexagon unavailable: " + e.getMessage());
             sHtpOpsLoadFailed = true;
             sHexagonArch = 0;
             return 0;
@@ -469,7 +468,7 @@ public final class LlmEngine implements AutoCloseable {
             }
             return 0;
         } catch (UnsatisfiedLinkError | RuntimeException e) {
-            Log.i(TAG, "Hexagon arch query failed: " + e.getMessage());
+            DiagnosticLog.i(TAG, "Hexagon arch query failed: " + e.getMessage());
             sHexagonArchSettledZero = true;
             sHexagonArch = 0;
             return 0;
@@ -502,7 +501,7 @@ public final class LlmEngine implements AutoCloseable {
             }
             return true;
         } catch (android.system.ErrnoException e) {
-            Log.i(TAG, "Hexagon env setup failed: " + e.getMessage());
+            DiagnosticLog.i(TAG, "Hexagon env setup failed: " + e.getMessage());
             return false;
         }
     }
@@ -558,7 +557,7 @@ public final class LlmEngine implements AutoCloseable {
         long maxCooldown = AUTO_NPU_COOLDOWN_MS[AUTO_NPU_COOLDOWN_MS.length - 1] + 5_000L;
         if (until <= 0L || now >= until || (until - now) > maxCooldown) {
             clearBackendTripAndStrikes(prefs, Config.BACKEND_HEXAGON, false);
-            Log.i(TAG, "Auto mode Hexagon NPU cooldown expired; re-enabling NPU for retry");
+            DiagnosticLog.i(TAG, "Auto mode Hexagon NPU cooldown expired; re-enabling NPU for retry");
             return 0L;
         }
         return until - now;
@@ -629,7 +628,7 @@ public final class LlmEngine implements AutoCloseable {
             editor.putInt(PREF_AUTO_NPU_EXHAUSTED_BOOT, bootId);
             editor.remove(PREF_AUTO_NPU_COOLDOWN_UNTIL);
             editor.commit();
-            Log.e(TAG, "Hexagon NPU failed across " + nextCycle
+            DiagnosticLog.e(TAG, "Hexagon NPU failed across " + nextCycle
                     + " auto-recovery cycles without prior success; pausing NPU until reboot or manual reset");
             return;
         }
@@ -639,7 +638,7 @@ public final class LlmEngine implements AutoCloseable {
         editor.putLong(PREF_AUTO_NPU_COOLDOWN_UNTIL, until);
         editor.remove(PREF_AUTO_NPU_EXHAUSTED_BOOT);
         editor.commit();
-        Log.w(TAG, "Hexagon NPU entering temporary " + (cooldownMs / 1000L)
+        DiagnosticLog.w(TAG, "Hexagon NPU entering temporary " + (cooldownMs / 1000L)
                 + "s cooldown in auto mode (cycle " + nextCycle + ", reason=" + safeReason
                 + "); will auto-retry NPU");
     }
@@ -891,7 +890,7 @@ public final class LlmEngine implements AutoCloseable {
         if (autoQualifyingHexagon) {
             int strikes = incrementGenTimeoutCount(context, backend);
             if (strikes < MAX_CONSECUTIVE_GEN_TIMEOUTS) {
-                Log.w(TAG, "Transient " + stage + " timeout (" + strikes + "/" + MAX_CONSECUTIVE_GEN_TIMEOUTS
+                DiagnosticLog.w(TAG, "Transient " + stage + " timeout (" + strikes + "/" + MAX_CONSECUTIVE_GEN_TIMEOUTS
                         + ") on hexagon in auto mode; restarting to retry Hexagon NPU");
                 return;
             }
@@ -901,14 +900,78 @@ public final class LlmEngine implements AutoCloseable {
         if ("generate".equals(stage)) {
             int strikes = incrementGenTimeoutCount(context, backend);
             if (strikes < MAX_CONSECUTIVE_GEN_TIMEOUTS) {
-                Log.w(TAG, "Transient generate timeout (" + strikes + "/" + MAX_CONSECUTIVE_GEN_TIMEOUTS
+                DiagnosticLog.w(TAG, "Transient generate timeout (" + strikes + "/" + MAX_CONSECUTIVE_GEN_TIMEOUTS
                         + ") on " + backend + "; restarting to retry before tripping circuit breaker");
                 return;
             }
-            Log.e(TAG, "Repeated generate timeouts (" + strikes + ") on " + backend
+            DiagnosticLog.e(TAG, "Repeated generate timeouts (" + strikes + ") on " + backend
                     + "; tripping circuit breaker to fall back");
         }
         tripBackend(context, backend, "timeout");
+    }
+
+    static String buildDiagnosticsSummary(Context context) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("native_wedged=").append(sNativeWedged);
+        if (sNativeWedged && sWedgedBackend != null && !sWedgedBackend.isEmpty()) {
+            sb.append(" (").append(sWedgedBackend).append(')');
+        }
+        sb.append('\n');
+        int arch = context != null ? detectHexagonArch(context) : Math.max(0, sHexagonArch);
+        boolean hasSkel = context != null && hasHexagonSkel(context, arch);
+        sb.append("hexagon_arch=")
+                .append(arch > 0 ? String.format(Locale.ROOT, "v%02x", arch) : "none")
+                .append(", skel_present=").append(hasSkel)
+                .append(", auto_verified=").append(isHexagonAutoVerified(arch))
+                .append(", htp_ops_load_failed=").append(sHtpOpsLoadFailed)
+                .append('\n');
+        if (context != null) {
+            try {
+                SharedPreferences prefs = context.getSharedPreferences(Config.PREFS_NAME, Context.MODE_PRIVATE);
+                boolean everOk = prefs.getInt(PREF_HEXAGON_EVER_OK, 0) == Config.MODULE_VERSION_CODE;
+                boolean hexTripped = isBackendTripped(context, Config.BACKEND_HEXAGON);
+                boolean vkTripped = isBackendTripped(context, Config.BACKEND_VULKAN);
+                long cooldownMs = remainingAutoNpuCooldownMs(context);
+                int cycles = prefs.getInt(PREF_AUTO_NPU_RECOVERY_CYCLES, 0);
+                sb.append("hexagon_ever_ok=").append(everOk)
+                        .append(", hexagon_tripped=").append(hexTripped);
+                if (hexTripped) {
+                    sb.append(" (reason=").append(getTrippedReason(context, Config.BACKEND_HEXAGON)).append(')');
+                }
+                sb.append(", auto_npu_cooldown=");
+                if (cooldownMs < 0L) {
+                    sb.append("exhausted_this_boot");
+                } else if (cooldownMs > 0L) {
+                    sb.append((cooldownMs + 999L) / 1000L).append('s');
+                } else {
+                    sb.append("none");
+                }
+                sb.append(", recovery_cycles=").append(cycles)
+                        .append(", gen_timeouts=").append(getGenTimeoutCount(context, Config.BACKEND_HEXAGON))
+                        .append('\n');
+                sb.append("vulkan_tripped=").append(vkTripped);
+                if (vkTripped) {
+                    sb.append(" (reason=").append(getTrippedReason(context, Config.BACKEND_VULKAN)).append(')');
+                }
+                sb.append(", gen_timeouts=").append(getGenTimeoutCount(context, Config.BACKEND_VULKAN))
+                        .append('\n');
+                StringBuilder crashes = new StringBuilder();
+                String crashVerTag = "_" + Config.MODULE_VERSION_CODE + "_";
+                for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+                    String key = entry.getKey();
+                    if (key.startsWith(PREF_PROBE_CRASH_PREFIX) && key.contains(crashVerTag)) {
+                        if (crashes.length() > 0) crashes.append(", ");
+                        crashes.append(key).append('=').append(entry.getValue());
+                    }
+                }
+                if (crashes.length() > 0) {
+                    sb.append("probe_crashes=").append(crashes).append('\n');
+                }
+            } catch (Throwable t) {
+                sb.append("backend_prefs_error=").append(t.getMessage()).append('\n');
+            }
+        }
+        return sb.toString().trim();
     }
 
     static boolean isNativeWedged() {
@@ -972,7 +1035,7 @@ public final class LlmEngine implements AutoCloseable {
                 mActiveBackend = "";
                 return "";
             } catch (Exception | LinkageError | OutOfMemoryError e) {
-                Log.w(TAG, "MNN generation failed on " + currentBackend, e);
+                DiagnosticLog.w(TAG, "MNN generation failed on " + currentBackend, e);
             }
             if (sNativeWedged) break;
             if (Config.BACKEND_HEXAGON.equals(currentBackend)
@@ -982,14 +1045,14 @@ public final class LlmEngine implements AutoCloseable {
                     && Config.BACKEND_HEXAGON.equals(mBackends[0])
                     && (mContext == null || shouldAttemptHexagon(mContext, mForceHexagon))) {
                 retriedHexagonInPlace = true;
-                Log.w(TAG, "Generation failed on hexagon; reloading Hexagon NPU to retry before falling back");
+                DiagnosticLog.w(TAG, "Generation failed on hexagon; reloading Hexagon NPU to retry before falling back");
                 close();
                 if (!sleepQuietly(HEXAGON_REGEN_RETRY_DELAY_MS)) break;
                 mNextBackend = 0;
                 continue;
             }
             if (mNextBackend >= mBackends.length) break;
-            Log.w(TAG, "Generation failed on " + currentBackend + ", retrying next backend");
+            DiagnosticLog.w(TAG, "Generation failed on " + currentBackend + ", retrying next backend");
             close();
         } while (loadNextBackend());
         if (startedOnHexagon && mPtr != 0 && !Config.BACKEND_HEXAGON.equals(mActiveBackend)) {
@@ -1032,7 +1095,7 @@ public final class LlmEngine implements AutoCloseable {
             sWedgedBackend = backend != null ? backend : "";
             sNativeWedged = true;
             future.cancel(true);
-            Log.e(TAG, "MNN native " + stage + " timed out after " + timeoutMs
+            DiagnosticLog.e(TAG, "MNN native " + stage + " timed out after " + timeoutMs
                     + "ms on backend=" + backend + "; marking native thread wedged");
             recordNativeTimeout(mContext, backend, stage);
             throw new NativeWedgedException(backend);
