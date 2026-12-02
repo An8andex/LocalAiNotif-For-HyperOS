@@ -69,6 +69,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     private boolean mReduceBusy;
     private boolean mReduceVolumeBusy;
     private int mVolumeRequestSequence;
+    private final Handler mMainHandler = new Handler(Looper.getMainLooper());
+    private Runnable mVolumeRequestTimeout;
     private boolean mAlwaysLoadBusy;
     private boolean mGlowStyleBusy;
     private int mRecapMinLength = Config.DEFAULT_RECAP_MIN_LENGTH;
@@ -99,6 +101,11 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             }
             if (mReduceLockOnlyRow != null && mReduceLockOnlyRow.row.isClickable()) {
                 mReduceLockOnlyRow.toggle.setChecked(lockOnly, true);
+            }
+            if (mReduceVolumeRow != null && !mReduceVolumeBusy
+                    && intent.hasExtra(Config.KEY_REDUCE_VOLUME_SHORTCUT)) {
+                mReduceVolumeRow.toggle.setChecked(intent.getBooleanExtra(
+                        Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT), true);
             }
         }
     };
@@ -232,6 +239,16 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         }
         mDownloadManager.removeListener(this);
         super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        ++mVolumeRequestSequence;
+        if (mVolumeRequestTimeout != null) {
+            mMainHandler.removeCallbacks(mVolumeRequestTimeout);
+            mVolumeRequestTimeout = null;
+        }
+        super.onDestroy();
     }
 
     @Override
@@ -822,6 +839,10 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     }
 
     private void refreshConfigFromProvider() {
+        refreshConfigFromProvider(false);
+    }
+
+    private void refreshConfigFromProvider(boolean animate) {
         OPTION_IO.execute(() -> {
             Bundle config = null;
             try {
@@ -834,7 +855,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 if (isFinishing() || isDestroyed()) return;
                 if (result != null) {
                     mActiveSize = size;
-                    applyConfigBundle(result, false);
+                    applyConfigBundle(result, animate);
                 } else {
                     renderModelEntry();
                 }
@@ -919,16 +940,20 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         mReduceVolumeBusy = true;
         mReduceVolumeRow.row.setClickable(false);
         int sequence = ++mVolumeRequestSequence;
-        Handler main = new Handler(Looper.getMainLooper());
+        if (mVolumeRequestTimeout != null) {
+            mMainHandler.removeCallbacks(mVolumeRequestTimeout);
+        }
         Runnable timeout = () -> {
             if (sequence != mVolumeRequestSequence || isFinishing() || isDestroyed()) return;
             ++mVolumeRequestSequence;
+            mVolumeRequestTimeout = null;
             mReduceVolumeBusy = false;
             mReduceVolumeRow.row.setClickable(true);
             Toast.makeText(this, "无法连接系统服务，请稍后重试", Toast.LENGTH_SHORT).show();
-            refreshConfigFromProvider();
+            refreshConfigFromProvider(true);
         };
-        main.postDelayed(timeout, 10_000L);
+        mVolumeRequestTimeout = timeout;
+        mMainHandler.postDelayed(timeout, 10_000L);
         Intent intent = new Intent(ReduceInterruptions.ACTION_VOLUME_SHORTCUT)
                 .setPackage("android")
                 .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
@@ -939,23 +964,28 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             @Override
             public void onReceive(Context context, Intent result) {
                 if (sequence != mVolumeRequestSequence || isFinishing() || isDestroyed()) return;
-                main.removeCallbacks(timeout);
+                mMainHandler.removeCallbacks(timeout);
+                if (mVolumeRequestTimeout == timeout) mVolumeRequestTimeout = null;
                 mReduceVolumeBusy = false;
                 mReduceVolumeRow.row.setClickable(true);
-                if (getResultCode() == ReduceInterruptions.VOLUME_RESULT_CONFIRM) {
+                int code = getResultCode();
+                if (code == ReduceInterruptions.VOLUME_RESULT_CONFIRM) {
                     HyperSettingsUi.showConfirmDialog(MainActivity.this, mPalette,
-                            "隐藏音量面板快捷入口？",
+                            "隐藏侧边音量面板快捷开关？",
                             "当前减少干扰正在定时运行。隐藏后将取消定时，模式会持续开启，直到手动关闭。",
                             "隐藏并取消定时", false, () -> requestVolumeShortcut(false, true));
-                } else if (getResultCode() == ReduceInterruptions.VOLUME_RESULT_OK) {
+                } else if (code == ReduceInterruptions.VOLUME_RESULT_OK) {
                     mReduceVolumeRow.toggle.setChecked(visible, true);
-                    refreshConfigFromProvider();
-                } else {
+                    refreshConfigFromProvider(true);
+                } else if (code == ReduceInterruptions.VOLUME_RESULT_ERROR) {
                     Toast.makeText(MainActivity.this, "无法保存音量面板设置", Toast.LENGTH_SHORT).show();
-                    refreshConfigFromProvider();
+                    refreshConfigFromProvider(true);
+                } else {
+                    Toast.makeText(MainActivity.this, "系统服务未就绪，请重启手机后重试", Toast.LENGTH_SHORT).show();
+                    refreshConfigFromProvider(true);
                 }
             }
-        }, main, 0, null, null);
+        }, mMainHandler, 0, null, null);
     }
 
     private void saveSwitchOption(String key, boolean target, HyperSettingsUi.SwitchRowParts row) {

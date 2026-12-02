@@ -23,7 +23,9 @@ import android.util.Log;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -109,6 +111,7 @@ final class ReduceInterruptionsController {
     private volatile long reduceDeadline;
     private boolean volumeShortcutVisible = Config.DEFAULT_REDUCE_VOLUME_SHORTCUT;
     private boolean volumeShortcutPending;
+    private final Deque<int[]> pendingModeRequests = new ArrayDeque<>();
 
     // Native Zen normally expires first. This also handles an unavailable native condition.
     private final Runnable deadlineExpiryRunnable = () -> {
@@ -435,8 +438,12 @@ final class ReduceInterruptionsController {
                 try {
                     int moduleUid = context.getPackageManager().getApplicationInfo(
                             "io.github.internetbugs.localainotif", 0).uid;
-                    if (getSentFromUid() != moduleUid || volumeShortcutPending) return;
+                    if (getSentFromUid() != moduleUid) return;
                 } catch (Exception e) {
+                    return;
+                }
+                if (volumeShortcutPending) {
+                    setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
                     return;
                 }
                 boolean visible = intent.getBooleanExtra(
@@ -446,33 +453,40 @@ final class ReduceInterruptionsController {
                     setResultCode(ReduceInterruptions.VOLUME_RESULT_CONFIRM);
                     return;
                 }
-                long originalDeadline = !visible && reduceActive ? reduceDeadline : 0L;
-                if (!visible && reduceActive && reduceDeadline > 0) {
-                    if (!setZenViaSoundMode(true)
-                            || !setSystemZenMode(ZEN_MODE_IMPORTANT_INTERRUPTIONS, null, "localai_reduce_untimed")) {
-                        restoreReduceDeadline(originalDeadline);
-                        return;
-                    }
-                    scheduleReduceDeadline(0L);
-                    broadcastState(safeGetZenMode());
-                }
                 PendingResult pending = goAsync();
                 volumeShortcutPending = true;
                 syncExecutor.execute(() -> {
                     Bundle input = new Bundle();
                     input.putBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT, visible);
                     Bundle reply = ModuleMain.callProvider(context, Config.METHOD_SET_REDUCE_VOLUME_SHORTCUT, input);
-                    handler.post(() -> {
-                        volumeShortcutPending = false;
-                        if (reply != null && "0".equals(reply.getString("status"))) {
+                    boolean posted = handler.post(() -> {
+                        try {
+                            if (reply == null || !"0".equals(reply.getString("status"))) {
+                                pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
+                                return;
+                            }
+                            if (!visible && reduceActive && reduceDeadline > 0) {
+                                if (!clearReduceCountdown()) {
+                                    Log.w(TAG, "Failed to cancel Reduce Interruptions countdown before hiding volume shortcut");
+                                    revertVolumeShortcutAsync(volumeShortcutVisible);
+                                    pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
+                                    return;
+                                }
+                                scheduleReduceDeadline(0L);
+                            }
                             volumeShortcutVisible = visible;
                             broadcastState(safeGetZenMode());
                             pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_OK);
-                        } else if (originalDeadline > 0) {
-                            restoreReduceDeadline(originalDeadline);
+                        } finally {
+                            volumeShortcutPending = false;
+                            pending.finish();
+                            drainPendingModeRequests();
                         }
-                        pending.finish();
                     });
+                    if (!posted) {
+                        pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
+                        pending.finish();
+                    }
                 });
             }
         }, new IntentFilter(ReduceInterruptions.ACTION_VOLUME_SHORTCUT),
@@ -512,33 +526,52 @@ final class ReduceInterruptionsController {
 
     private void applyRequestedMode(int mode, int duration) {
         if (volumeShortcutPending) {
-            handler.postDelayed(() -> applyRequestedMode(mode, duration), 100L);
+            pendingModeRequests.addLast(new int[]{mode, duration});
             return;
         }
         applyMode(mode, true, duration);
     }
 
-    private void restoreReduceDeadline(long deadline) {
-        if (!reduceActive || deadline <= 0) return;
-        long remaining = deadline - System.currentTimeMillis();
-        if (remaining <= 0) {
-            applyMode(ReduceInterruptions.MODE_OFF, true, KEEP_DURATION);
-            return;
+    private void drainPendingModeRequests() {
+        while (!volumeShortcutPending && !pendingModeRequests.isEmpty()) {
+            int[] request = pendingModeRequests.removeFirst();
+            int mode = request[0];
+            int duration = request[1];
+            if (!volumeShortcutVisible && mode == ReduceInterruptions.MODE_REDUCE && duration > 0) {
+                continue;
+            }
+            applyMode(mode, true, duration);
         }
-        int minutes = (int) Math.min(Integer.MAX_VALUE, (remaining + 59_999L) / 60_000L);
-        setSystemZenMode(ZEN_MODE_IMPORTANT_INTERRUPTIONS,
-                nativeCountdownCondition(minutes), "localai_restore_reduce_timer");
-        scheduleReduceDeadline(deadline);
-        broadcastState(safeGetZenMode());
+    }
+
+    private boolean clearReduceCountdown() {
+        boolean soundModeOk = setZenViaSoundMode(true);
+        boolean zenOk = setSystemZenMode(
+                ZEN_MODE_IMPORTANT_INTERRUPTIONS, null, "localai_reduce_untimed");
+        return soundModeOk || zenOk;
+    }
+
+    private void revertVolumeShortcutAsync(boolean previousVisible) {
+        syncExecutor.execute(() -> {
+            Bundle input = new Bundle();
+            input.putBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT, previousVisible);
+            Bundle reply = ModuleMain.callProvider(context, Config.METHOD_SET_REDUCE_VOLUME_SHORTCUT, input);
+            if (reply == null || !"0".equals(reply.getString("status"))) {
+                Log.w(TAG, "Failed to revert volume shortcut setting to " + previousVisible);
+            }
+        });
     }
 
     /** Called on the worker handler whenever AsyncConfig loads or refreshes. */
     void onConfigUpdated(Bundle settings) {
         if (settings == null) return;
-        boolean nextVolumeShortcut = settings.getBoolean(
-                Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT);
-        boolean volumeChanged = volumeShortcutVisible != nextVolumeShortcut;
-        volumeShortcutVisible = nextVolumeShortcut;
+        boolean volumeChanged = false;
+        if (!volumeShortcutPending) {
+            boolean nextVolumeShortcut = settings.getBoolean(
+                    Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT);
+            volumeChanged = volumeShortcutVisible != nextVolumeShortcut;
+            volumeShortcutVisible = nextVolumeShortcut;
+        }
         boolean targetEnabled = settings.getBoolean(
                 Config.KEY_REDUCE_ENABLED, Config.DEFAULT_REDUCE_ENABLED);
         boolean targetLockOnly = settings.getBoolean(

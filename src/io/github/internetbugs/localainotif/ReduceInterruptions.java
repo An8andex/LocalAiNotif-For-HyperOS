@@ -30,6 +30,7 @@ final class ReduceInterruptions {
     static final String EXTRA_VOLUME_CONFIRMED = "volume_confirmed";
     static final int VOLUME_RESULT_OK = 1;
     static final int VOLUME_RESULT_CONFIRM = 2;
+    static final int VOLUME_RESULT_ERROR = 3;
     static final String EXTRA_ALLOWED_VERSIONS = "allowed_versions";
 
     static final String EXTRA_ACTIVE = "active";

@@ -483,6 +483,10 @@ public final class InferenceProvider extends ContentProvider {
         return out;
     }
 
+    /**
+     * Persists the volume panel shortcut toggle from system_server without bouncing
+     * ACTION_CONFIG_CHANGED back to system_server.
+     */
     private Bundle setReduceVolumeShortcut(Bundle input) {
         if (Binder.getCallingUid() != Process.SYSTEM_UID) {
             throw new SecurityException("Only system_server can change the volume shortcut");
@@ -496,7 +500,6 @@ public final class InferenceProvider extends ContentProvider {
                         input.getBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT)).commit()) {
             return error("could not save volume shortcut setting");
         }
-        context.sendBroadcast(new Intent(Config.ACTION_CONFIG_CHANGED).setPackage("android"));
         Bundle out = getConfig();
         out.putString(OUT_STATUS, STATUS_OK);
         return out;
