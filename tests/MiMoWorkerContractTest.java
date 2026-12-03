@@ -129,13 +129,50 @@ public final class MiMoWorkerContractTest {
         active.answer.append("must not escape");
         active.vendorInFlight = true;
         active.brokerTerminalSettled = true;
-        MiMoWorker.discardOutput(active);
+        MiMoWorker.discardOutput(active, 100);
         require("lost lease discards output and pauses while vendor is active",
-                active.draining && active.answer.length() == 0 && !MiMoWorker.canRetire(active)
+                active.draining && active.answer.length() == 0 && !MiMoWorker.canRetire(active, 100)
                         && !MiMoWorker.shouldApplyOutput(active, active, 999L));
+        require("missing vendor terminal cannot hold the worker past drain grace",
+                !MiMoWorker.canRetire(active, active.abandonAtUptimeMs - 1)
+                        && MiMoWorker.canRetire(active, active.abandonAtUptimeMs));
+        active.brokerTerminalSettled = false;
+        require("an unreachable broker cannot hold an abandoned SDK request",
+                MiMoWorker.canRetire(active, active.abandonAtUptimeMs));
+        require("the next request accepts its own result and rejects the late callback",
+                MiMoWorker.shouldApplyOutput(stale, stale, 999L)
+                        && !MiMoWorker.shouldApplyOutput(stale, active, 999L));
+        active.brokerTerminalSettled = true;
         active.vendorInFlight = false;
-        require("state retires only after broker and vendor are terminal",
-                MiMoWorker.canRetire(active));
+        require("settled requests retire immediately", MiMoWorker.canRetire(active, 100));
+
+        MiMoBroker.WorkerSession session = new MiMoBroker.WorkerSession();
+        require("MNN rejects claims before the broker opens a queue transaction",
+                !session.report(session.revision, MiMoProtocol.READY, 100));
+        session.configure(true, false);
+        String firstRevision = session.revision;
+        require("worker contact alone cannot make the model available",
+                session.report(firstRevision, null, 100)
+                        && MiMoProtocol.CHECKING.equals(session.statusAt(100)));
+        require("failed inference is visible while the service is reachable",
+                session.report(firstRevision, MiMoProtocol.FAILED, 101)
+                        && MiMoProtocol.FAILED.equals(session.statusAt(101)));
+        require("verified inference enables the model until worker contact expires",
+                session.report(firstRevision, MiMoProtocol.READY, 102)
+                        && MiMoProtocol.READY.equals(session.statusAt(103))
+                        && MiMoProtocol.DISCONNECTED.equals(session.statusAt(20_000)));
+        session.configure(false, false);
+        require("switching to MNN rejects even the last verified worker",
+                !session.report(firstRevision, MiMoProtocol.READY, 200)
+                        && MiMoProtocol.DISCONNECTED.equals(session.statusAt(200)));
+        session.configure(true, false);
+        require("re-enabling MiMo requires fresh verification",
+                !session.report(firstRevision, MiMoProtocol.READY, 201)
+                        && session.report(session.revision, MiMoProtocol.CHECKING, 202));
+        String beforeReset = session.revision;
+        session.configure(true, true);
+        require("manual reset invalidates in-flight health reports",
+                !session.report(beforeReset, MiMoProtocol.READY, 203));
 
         System.out.println("OK assertions=" + assertions);
     }

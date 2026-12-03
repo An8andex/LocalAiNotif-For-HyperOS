@@ -1369,9 +1369,9 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     private void renderModelEntry() {
         if (mModelRow == null) return;
         if (Config.isMimoBackend(mInferenceEngine)) {
-            boolean ready = mLastConfig != null
-                    && Config.isMimoBackend(mLastConfig.getString(Config.KEY_INFERENCE_ENGINE))
-                    && mLastConfig.getBoolean(Config.KEY_MODEL_READY, false);
+            String status = mLastConfig == null ? MiMoProtocol.DISCONNECTED
+                    : mLastConfig.getString(MiMoProtocol.KEY_MODEL_STATUS, MiMoProtocol.DISCONNECTED);
+            boolean ready = MiMoProtocol.READY.equals(status);
             mModelRow.row.setOnClickListener(null);
             mModelRow.row.setClickable(false);
             mModelRow.row.setFocusable(false);
@@ -1381,11 +1381,9 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             mModelRow.statusDot.setColor(ready ? mPalette.statusReady : mPalette.statusWarn);
             mModelRow.value.setVisibility(View.VISIBLE);
             mModelRow.value.setTextColor(ready ? mPalette.textSecondary : mPalette.accent);
-            mModelRow.value.setText(ready ? "可用" : "待连接");
+            mModelRow.value.setText(MiMoProtocol.modelLabel(status));
             mModelRow.summary.setVisibility(View.VISIBLE);
-            mModelRow.summary.setText(ready
-                    ? "使用 HyperOS 内置小米 MiMo，无需下载模型。"
-                    : "请确认设备支持系统 MiMo，并在 LSPosed 中启用小米 AI 服务作用域。");
+            mModelRow.summary.setText(MiMoProtocol.modelDescription(status));
             return;
         }
 

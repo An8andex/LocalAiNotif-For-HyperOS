@@ -59,7 +59,7 @@ public final class MiMoBroker {
     private final Store store;
     private final ConcurrentHashMap<String, WaitSlot> waiters = new ConcurrentHashMap<>();
     private final Semaphore synchronousWaiters = new Semaphore(MAX_SYNCHRONOUS_WAITERS, true);
-    private volatile long lastWorkerContactElapsedMs;
+    private final WorkerSession session = new WorkerSession();
 
     public MiMoBroker(Context value) {
         if (value == null) throw new IllegalArgumentException("context == null");
@@ -75,12 +75,12 @@ public final class MiMoBroker {
         return MiMoProtocol.isWorkerMethod(method);
     }
 
-    /** True while the authenticated AIService worker has contacted the broker recently. */
-    boolean isWorkerReady() {
-        long last = lastWorkerContactElapsedMs;
-        if (last <= 0L) return false;
-        long now = SystemClock.elapsedRealtime();
-        return now >= last && now - last <= WORKER_READY_WINDOW_MS;
+    synchronized void configure(boolean useMiMo, boolean reset) {
+        session.configure(useMiMo, reset);
+    }
+
+    synchronized String modelStatus() {
+        return session.statusAt(SystemClock.elapsedRealtime());
     }
 
     /**
@@ -89,7 +89,18 @@ public final class MiMoBroker {
      */
     public Bundle handleWorkerCall(String method, String arg, Bundle extras) {
         enforceAiServiceCaller();
-        if (MiMoProtocol.METHOD_CLAIM.equals(method)) return claimTrusted(arg, extras);
+        synchronized (this) {
+            boolean current = session.report(string(extras, MiMoProtocol.KEY_REVISION),
+                    string(extras, MiMoProtocol.KEY_MODEL_STATUS), SystemClock.elapsedRealtime());
+            if (MiMoProtocol.METHOD_STATUS.equals(method)
+                    || (!current && MiMoProtocol.METHOD_CLAIM.equals(method))) {
+                Bundle out = ok();
+                out.putBoolean(MiMoProtocol.KEY_ENABLED, session.enabled);
+                out.putString(MiMoProtocol.KEY_REVISION, session.revision);
+                return out;
+            }
+            if (MiMoProtocol.METHOD_CLAIM.equals(method)) return claimTrusted(arg, extras);
+        }
         if (MiMoProtocol.METHOD_RENEW.equals(method)) return renewTrusted(extras);
         if (MiMoProtocol.METHOD_COMPLETE.equals(method)) return finishTrusted(true, arg, extras);
         if (MiMoProtocol.METHOD_FAIL.equals(method)) return finishTrusted(false, arg, extras);
@@ -99,8 +110,7 @@ public final class MiMoBroker {
 
     /** Convenience entry points for a direct switch in InferenceProvider.call. */
     public Bundle claim(String arg, Bundle extras) {
-        enforceAiServiceCaller();
-        return claimTrusted(arg, extras);
+        return handleWorkerCall(MiMoProtocol.METHOD_CLAIM, arg, extras);
     }
 
     public Bundle renew(Bundle extras) {
@@ -456,7 +466,6 @@ public final class MiMoBroker {
         if (callingUid < 0 || callingUid != resolveAiServiceUid()) {
             throw new SecurityException("Caller is not Xiaomi AIService");
         }
-        lastWorkerContactElapsedMs = SystemClock.elapsedRealtime();
     }
 
     private int resolveAiServiceUid() {
@@ -713,6 +722,34 @@ public final class MiMoBroker {
             this.createdAt = createdAt;
             this.updatedAt = updatedAt;
             this.deadlineAt = deadlineAt;
+        }
+    }
+
+    /** Accessed under the broker lock. A backend change invalidates reports already in transit. */
+    static final class WorkerSession {
+        boolean enabled;
+        String revision = UUID.randomUUID().toString();
+        private String modelStatus = MiMoProtocol.CHECKING;
+        private long lastContact = -1L;
+
+        void configure(boolean useMiMo, boolean reset) {
+            if (enabled == useMiMo && !reset) return;
+            enabled = useMiMo;
+            revision = UUID.randomUUID().toString();
+            lastContact = -1L;
+        }
+
+        boolean report(String workerRevision, String reported, long now) {
+            if (!enabled || !revision.equals(workerRevision)) return false;
+            modelStatus = MiMoProtocol.READY.equals(reported) || MiMoProtocol.FAILED.equals(reported)
+                    ? reported : MiMoProtocol.CHECKING;
+            lastContact = now;
+            return true;
+        }
+
+        String statusAt(long now) {
+            return lastContact >= 0L && now >= lastContact && now - lastContact <= WORKER_READY_WINDOW_MS
+                    ? modelStatus : MiMoProtocol.DISCONNECTED;
         }
     }
 

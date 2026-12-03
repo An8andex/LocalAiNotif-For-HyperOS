@@ -645,6 +645,15 @@ public final class AboutActivity extends Activity {
         mModelStatusRow.value.setVisibility(View.VISIBLE);
         mModelStatusRow.summary.setVisibility(View.VISIBLE);
 
+        if (mLastConfig != null && Config.isMimoBackend(mLastConfig.getString(Config.KEY_INFERENCE_ENGINE))) {
+            String status = mLastConfig.getString(MiMoProtocol.KEY_MODEL_STATUS, MiMoProtocol.DISCONNECTED);
+            mModelStatusRow.statusDot.setColor(ready ? mPalette.statusReady : mPalette.statusWarn);
+            mModelStatusRow.value.setTextColor(ready ? mPalette.textSecondary : mPalette.statusWarn);
+            mModelStatusRow.value.setText(MiMoProtocol.modelLabel(status));
+            mModelStatusRow.summary.setText(MiMoProtocol.modelDescription(status));
+            return;
+        }
+
         if (ready) {
             String displayName = matched != null ? matched.displayName : dir.getName();
             String activeBackend = mLastConfig != null

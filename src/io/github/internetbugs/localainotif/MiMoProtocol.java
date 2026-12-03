@@ -9,12 +9,21 @@ public final class MiMoProtocol {
     public static final String AI_SERVICE_PACKAGE = "com.xiaomi.aiservice";
     public static final String AUTHORITY = Config.AUTHORITY;
     public static final String URI = "content://" + AUTHORITY;
+    static final String CONTROL_URI = URI + "/_mimo_visibility";
 
     public static final String METHOD_CLAIM = "claim";
     public static final String METHOD_RENEW = "renew";
     public static final String METHOD_COMPLETE = "complete";
     public static final String METHOD_FAIL = "fail";
     public static final String METHOD_RELEASE = "release";
+    static final String METHOD_STATUS = "mimoWorkerStatus";
+    static final String KEY_ENABLED = "mimoEnabled";
+    static final String KEY_REVISION = "mimoRevision";
+    static final String KEY_MODEL_STATUS = "mimoModelStatus";
+    static final String DISCONNECTED = "disconnected";
+    static final String CHECKING = "checking";
+    static final String READY = "ready";
+    static final String FAILED = "failed";
 
     public static final String STATE_PENDING = "pending";
     public static final String STATE_RUNNING = "running";
@@ -57,7 +66,21 @@ public final class MiMoProtocol {
     public static boolean isWorkerMethod(String method) {
         return METHOD_CLAIM.equals(method) || METHOD_RENEW.equals(method)
                 || METHOD_COMPLETE.equals(method) || METHOD_FAIL.equals(method)
-                || METHOD_RELEASE.equals(method);
+                || METHOD_RELEASE.equals(method) || METHOD_STATUS.equals(method);
+    }
+
+    static String modelLabel(String status) {
+        if (READY.equals(status)) return "可用";
+        if (FAILED.equals(status)) return "验证失败";
+        if (CHECKING.equals(status)) return "验证中";
+        return "待连接";
+    }
+
+    static String modelDescription(String status) {
+        if (READY.equals(status)) return "系统 MiMo 已通过端侧推理验证。";
+        if (FAILED.equals(status)) return "端侧推理失败，将自动重试。请确认设备已安装兼容的系统模型。";
+        if (CHECKING.equals(status)) return "小米 AI 服务已连接，正在验证端侧推理。";
+        return "请确认已在 LSPosed 中启用小米 AI 服务作用域，并重启设备。";
     }
 
     public static boolean isTerminalState(String state) {

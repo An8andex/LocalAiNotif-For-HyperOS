@@ -203,7 +203,7 @@ public final class InferenceProvider extends ContentProvider {
         if (context != null) {
             try {
                 context.grantUriPermission(MiMoProtocol.AI_SERVICE_PACKAGE,
-                        Uri.parse(MiMoProtocol.URI + "/_mimo_visibility"),
+                        Uri.parse(MiMoProtocol.CONTROL_URI),
                         Intent.FLAG_GRANT_READ_URI_PERMISSION);
             } catch (RuntimeException visibilityError) {
                 Log.w(TAG, "Could not grant AIService provider visibility", visibilityError);
@@ -221,6 +221,7 @@ public final class InferenceProvider extends ContentProvider {
                     Config.KEY_ALWAYS_LOAD_MODEL, Config.DEFAULT_ALWAYS_LOAD_MODEL);
             String backend = Config.sanitizeInferenceEngine(prefs.getString(
                     Config.KEY_INFERENCE_ENGINE, Config.DEFAULT_INFERENCE_ENGINE));
+            if (mMiMoBroker != null) mMiMoBroker.configure(Config.isMimoBackend(backend), false);
             if (Config.INFERENCE_BACKEND_MIMO.equals(backend)) {
                 wakeMiMoWorker();
             } else if (mAlwaysLoadModel) {
@@ -249,9 +250,9 @@ public final class InferenceProvider extends ContentProvider {
     public Bundle call(String method, String arg, Bundle extras) {
         MiMoBroker broker = mMiMoBroker;
         if (broker != null && broker.handles(method)) {
-            boolean wasReady = broker.isWorkerReady();
+            String previous = broker.modelStatus();
             Bundle result = broker.handleWorkerCall(method, arg, extras);
-            if (!wasReady && broker.isWorkerReady()) notifyMiMoWorkerReady();
+            if (!previous.equals(broker.modelStatus())) notifyMiMoStatusChanged();
             return result;
         }
         int caller = Binder.getCallingUid();
@@ -374,8 +375,13 @@ public final class InferenceProvider extends ContentProvider {
                 Config.KEY_SHOW_IN_SYSTEM_SETTINGS, Config.DEFAULT_SHOW_IN_SYSTEM_SETTINGS));
         out.putString(Config.KEY_GLOW_STYLE, Config.sanitizeGlowStyle(
                 prefs.getString(Config.KEY_GLOW_STYLE, Config.DEFAULT_GLOW_STYLE)));
-        boolean mimoReady = mimoBackend && mMiMoBroker != null && mMiMoBroker.isWorkerReady();
-        if (mimoBackend && mMiMoBroker != null && !mimoReady) wakeMiMoWorker();
+        String mimoStatus = mimoBackend && mMiMoBroker != null
+                ? mMiMoBroker.modelStatus() : MiMoProtocol.DISCONNECTED;
+        boolean mimoReady = MiMoProtocol.READY.equals(mimoStatus);
+        out.putString(MiMoProtocol.KEY_MODEL_STATUS, mimoStatus);
+        if (mimoBackend && mMiMoBroker != null && MiMoProtocol.DISCONNECTED.equals(mimoStatus)) {
+            wakeMiMoWorker();
+        }
         out.putBoolean(Config.KEY_MODEL_READY, mimoBackend
                 ? mimoReady : ModelCatalog.isModelDirValid(new File(modelPath)));
         out.putBoolean(Config.KEY_SYSTEM_HOOK_ACTIVE, mLastSystemServerContactMs > 0L);
@@ -559,6 +565,7 @@ public final class InferenceProvider extends ContentProvider {
         if (!editor.commit()) {
             return error("could not save settings");
         }
+        if (backendChanged) signalMiMoWorker(false);
         if (newGlowStyle != null) {
             context.sendBroadcast(new Intent(Config.ACTION_GLOW_STYLE_CHANGED)
                     .setPackage("com.android.systemui")
@@ -1816,7 +1823,12 @@ public final class InferenceProvider extends ContentProvider {
         }
     }
 
-    private void notifyMiMoWorkerReady() {
+    private void signalMiMoWorker(boolean reset) {
+        if (mMiMoBroker != null) mMiMoBroker.configure(!isMnnBackend(), reset);
+        getContext().getContentResolver().notifyChange(Uri.parse(MiMoProtocol.CONTROL_URI), null, 0);
+    }
+
+    private void notifyMiMoStatusChanged() {
         notifyEngineStateChanged();
         Context context = getContext();
         if (context == null) return;
@@ -1844,6 +1856,7 @@ public final class InferenceProvider extends ContentProvider {
             throw new SecurityException("Only the module or shell can reset engine");
         }
         if (!isMnnBackend()) {
+            signalMiMoWorker(true);
             wakeMiMoWorker();
             Bundle out = new Bundle();
             out.putString(OUT_STATUS, STATUS_OK);

@@ -2,6 +2,7 @@ package io.github.internetbugs.localainotif;
 
 import android.app.Application;
 import android.content.Context;
+import android.database.ContentObserver;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -36,6 +37,9 @@ final class MiMoWorker {
     private static final long ACTIVE_RENEW_MS = 8_000L;
     private static final long RENEW_RETRY_MS = 5_000L;
     private static final long FINISH_RETRY_MS = 1_000L;
+    private static final long DRAIN_GRACE_MS = 3_000L;
+    private static final long PROBE_TIMEOUT_MS = 90_000L;
+    private static final long PROBE_RETRY_MS = 60_000L;
     private static final long ERROR_LOG_INTERVAL_MS = 60_000L;
     private static final int PHASE_NONE = 0;
     private static final int PHASE_INIT = 1;
@@ -71,6 +75,13 @@ final class MiMoWorker {
     private Object settings;
     private long idlePollDelayMs = IDLE_POLL_INITIAL_MS;
     private long nextErrorLogElapsedMs;
+    private final Runnable pollTask = this::poll;
+    private final Runnable controlTask = this::refreshMode;
+    private boolean observing;
+    private boolean enabled;
+    private String revision;
+    private String modelStatus = MiMoProtocol.CHECKING;
+    private long nextProbeElapsedMs;
 
     private MiMoWorker(ClassLoader classLoader) {
         appLoader = classLoader;
@@ -103,7 +114,41 @@ final class MiMoWorker {
         Context app = found.getApplicationContext();
         context = app != null ? app : found;
         Log.i(TAG, "AIService MiMo worker started");
-        schedulePoll(0L);
+        refreshMode();
+    }
+
+    private void refreshMode() {
+        handler.removeCallbacks(controlTask);
+        try {
+            if (!observing) {
+                context.getContentResolver().registerContentObserver(
+                        Uri.parse(MiMoProtocol.CONTROL_URI), false, new ContentObserver(handler) {
+                            @Override public void onChange(boolean selfChange) { refreshMode(); }
+                        });
+                observing = true;
+            }
+            Bundle reply = brokerCall(MiMoProtocol.METHOD_STATUS, null, new Bundle());
+            if (reply == null || !reply.getBoolean(MiMoProtocol.KEY_OK)) {
+                throw new IllegalStateException("worker status unavailable");
+            }
+            applyControl(reply);
+        } catch (RuntimeException e) {
+            logErrorRateLimited("Could not read MiMo mode", e);
+            handler.postDelayed(controlTask, IDLE_POLL_MAX_MS);
+        }
+    }
+
+    private boolean applyControl(Bundle reply) {
+        String next = reply.getString(MiMoProtocol.KEY_REVISION);
+        if (next == null || next.equals(revision)) return false;
+        handler.removeCallbacks(pollTask);
+        enabled = reply.getBoolean(MiMoProtocol.KEY_ENABLED);
+        if (current != null) enterDrain(current, "推理引擎已切换或重置");
+        revision = next;
+        modelStatus = MiMoProtocol.CHECKING;
+        nextProbeElapsedMs = 0L;
+        if (current == null) schedulePoll(0L);
+        return true;
     }
 
     private Context currentApplication() {
@@ -120,7 +165,8 @@ final class MiMoWorker {
     }
 
     private void schedulePoll(long delayMs) {
-        handler.postDelayed(this::poll, delayMs);
+        handler.removeCallbacks(pollTask);
+        if (enabled) handler.postDelayed(pollTask, delayMs);
     }
 
     private void scheduleIdlePoll() {
@@ -134,8 +180,27 @@ final class MiMoWorker {
     }
 
     private void poll() {
-        if (context == null || current != null) return;
+        if (!enabled || current != null) return;
         try {
+            if (!MiMoProtocol.READY.equals(modelStatus)) {
+                boolean probeDue = SystemClock.elapsedRealtime() >= nextProbeElapsedMs;
+                if (probeDue) modelStatus = MiMoProtocol.CHECKING;
+                Bundle status = brokerCall(MiMoProtocol.METHOD_STATUS, null, new Bundle());
+                if (status == null || !status.getBoolean(MiMoProtocol.KEY_OK)) {
+                    scheduleIdlePoll();
+                    return;
+                }
+                if (applyControl(status)) return;
+                if (!probeDue) {
+                    scheduleIdlePoll();
+                    return;
+                }
+                // Use the same init, postChat and terminal callback path as real requests.
+                start(new RequestState("model-check", null, "请只回答：好",
+                        new GenerationOptions(0.0d, 16, false, ""),
+                        System.currentTimeMillis() + PROBE_TIMEOUT_MS));
+                return;
+            }
             Bundle request = new Bundle();
             request.putString(MiMoProtocol.KEY_WORKER, WORKER);
             request.putLong(MiMoProtocol.KEY_LEASE_MS, LEASE_MS);
@@ -144,6 +209,7 @@ final class MiMoWorker {
                 scheduleIdlePoll();
                 return;
             }
+            if (applyControl(claim)) return;
             if (!claim.getBoolean(MiMoProtocol.KEY_FOUND, false)) {
                 scheduleIdlePoll();
                 return;
@@ -160,15 +226,8 @@ final class MiMoWorker {
             }
             RequestState state = new RequestState(id, token, prompt,
                     parseGenerationOptions(requestJson), deadlineAt);
-            current = state;
             Log.i(TAG, "Claimed MiMo request " + state.id);
-            if (deadlineExpired(state, System.currentTimeMillis())) {
-                enterDrain(state, "请求截止时间已过");
-                return;
-            }
-            beginInit(state);
-            scheduleRenew(state, ACTIVE_RENEW_MS);
-            scheduleDeadline(state);
+            start(state);
         } catch (Throwable t) {
             logErrorRateLimited("Broker poll or LLMKit submission failed", t);
             RequestState state = current;
@@ -178,6 +237,17 @@ final class MiMoWorker {
                 scheduleIdlePoll();
             }
         }
+    }
+
+    private void start(RequestState state) throws Exception {
+        current = state;
+        if (deadlineExpired(state, System.currentTimeMillis())) {
+            enterDrain(state, "请求截止时间已过");
+            return;
+        }
+        scheduleDeadline(state);
+        scheduleRenew(state, ACTIVE_RENEW_MS);
+        beginInit(state);
     }
 
     private void beginInit(RequestState state) throws Exception {
@@ -323,7 +393,7 @@ final class MiMoWorker {
         state.chatStarted = true;
         if (warm) Log.i(TAG, "Reusing initialized offline model for " + state.id);
         handler.post(() -> {
-            if (!owns(state)) return;
+            if (!owns(state) || state.draining) return;
             if (deadlineExpired(state, System.currentTimeMillis())) {
                 enterDrain(state, "请求超过截止时间");
                 return;
@@ -450,6 +520,18 @@ final class MiMoWorker {
         state.finishRequested = true;
         state.finishSuccess = success && !state.draining;
         state.finishValue = value == null ? "" : value;
+        if (state.finishSuccess) {
+            modelStatus = MiMoProtocol.READY;
+        } else {
+            modelStatus = MiMoProtocol.FAILED;
+            // Recheck after a real request fails immediately. Back off if the probe itself fails.
+            nextProbeElapsedMs = state.isProbe() ? SystemClock.elapsedRealtime() + PROBE_RETRY_MS : 0L;
+        }
+        if (state.isProbe()) {
+            state.brokerTerminalSettled = true;
+            maybeRetire(state);
+            return;
+        }
         attemptFinish(state);
     }
 
@@ -473,7 +555,7 @@ final class MiMoWorker {
                 if (found) {
                     Log.i(TAG, "Committed terminal broker state for " + state.id);
                 } else {
-                    discardOutput(state);
+                    startDrain(state);
                     Log.w(TAG, "Terminal callback lost broker lease for " + state.id);
                 }
             } else {
@@ -512,6 +594,13 @@ final class MiMoWorker {
         }
         long nextDelay = ACTIVE_RENEW_MS;
         try {
+            if (state.isProbe()) {
+                Bundle status = brokerCall(MiMoProtocol.METHOD_STATUS, null, new Bundle());
+                if (status != null && status.getBoolean(MiMoProtocol.KEY_OK)
+                        && applyControl(status)) return;
+                scheduleRenew(state, ACTIVE_RENEW_MS);
+                return;
+            }
             Bundle extras = lease(state);
             extras.putLong(MiMoProtocol.KEY_LEASE_MS, LEASE_MS);
             Bundle out = brokerCall(MiMoProtocol.METHOD_RENEW, null, extras);
@@ -549,7 +638,7 @@ final class MiMoWorker {
 
     private void enterDrain(RequestState state, String reason) {
         if (!owns(state)) return;
-        discardOutput(state);
+        startDrain(state);
         if (!state.finishRequested) {
             requestFinish(state, false, reason);
         } else if (!state.brokerTerminalSettled) {
@@ -562,15 +651,21 @@ final class MiMoWorker {
 
     private void markLeaseLost(RequestState state) {
         if (!owns(state)) return;
-        discardOutput(state);
+        startDrain(state);
         state.brokerTerminalSettled = true;
         Log.w(TAG, "Broker lease was lost for " + state.id + "; waiting for vendor terminal");
         maybeRetire(state);
     }
 
-    static void discardOutput(RequestState state) {
-        if (state == null) return;
+    private void startDrain(RequestState state) {
+        if (state.draining) return;
+        discardOutput(state, SystemClock.uptimeMillis());
+        handler.postDelayed(() -> maybeRetire(state), DRAIN_GRACE_MS);
+    }
+
+    static void discardOutput(RequestState state, long uptimeMs) {
         state.draining = true;
+        state.abandonAtUptimeMs = uptimeMs + DRAIN_GRACE_MS;
         state.answer.setLength(0);
     }
 
@@ -584,25 +679,28 @@ final class MiMoWorker {
                 && !callbackState.draining && !deadlineExpired(callbackState, nowMs);
     }
 
-    static boolean canRetire(RequestState state) {
-        return state != null && state.brokerTerminalSettled && !state.vendorInFlight;
+    static boolean canRetire(RequestState state, long uptimeMs) {
+        return (state.brokerTerminalSettled && !state.vendorInFlight)
+                || (state.draining && uptimeMs >= state.abandonAtUptimeMs);
     }
 
     private void maybeRetire(RequestState state) {
-        if (owns(state) && canRetire(state)) clearState(state);
-    }
-
-    private boolean owns(RequestState state) {
-        return state != null && current == state && !state.closed;
-    }
-
-    private void clearState(RequestState state) {
-        if (current != state || !canRetire(state)) return;
+        if (!owns(state) || !canRetire(state, SystemClock.uptimeMillis())) return;
+        if (state.vendorInFlight) {
+            // The old SDK instance may still deliver callbacks bound to the abandoned request.
+            kit = null;
+            aiHost = null;
+            settings = null;
+        }
         state.closed = true;
         state.answer.setLength(0);
         current = null;
         resetIdleBackoff();
         schedulePoll(250L);
+    }
+
+    private boolean owns(RequestState state) {
+        return state != null && current == state && !state.closed;
     }
 
     private void release(String id, String token) {
@@ -624,6 +722,8 @@ final class MiMoWorker {
     }
 
     private Bundle brokerCall(String method, String arg, Bundle extras) {
+        extras.putString(MiMoProtocol.KEY_MODEL_STATUS, modelStatus);
+        extras.putString(MiMoProtocol.KEY_REVISION, revision);
         return context.getContentResolver().call(brokerUri, method, arg, extras);
     }
 
@@ -1092,7 +1192,10 @@ final class MiMoWorker {
         boolean finishRetryScheduled;
         boolean brokerTerminalSettled;
         boolean draining;
+        long abandonAtUptimeMs;
         boolean closed;
+
+        boolean isProbe() { return token == null; }
 
         RequestState(String id, String token, String prompt, GenerationOptions options,
                 long deadlineAt) {
