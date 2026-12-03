@@ -23,6 +23,10 @@ function(localai_configure_v75_worker_pool)
     configure_file("${patched}.tmp" "${patched}" COPYONLY)
     list(REMOVE_ITEM sources "${upstream}")
     set_property(TARGET htp_ops_skel PROPERTY SOURCES "${sources};${patched}")
+
+    # Override MNN's -mhvx-ieee-fp. The direct IEEE operations return zeros on SM8650.
+    target_compile_options(htp_ops_skel PRIVATE -mno-hvx-ieee-fp
+        "-include${CMAKE_CURRENT_FUNCTION_LIST_DIR}/HvxV75Compat.h")
 endfunction()
 
 cmake_language(DEFER CALL localai_configure_v75_worker_pool)
