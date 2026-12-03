@@ -15,6 +15,10 @@ public final class Config {
     static final String RECOMMENDED_MODEL_DIR = "qwen3.5-2b-mnn";
     public static final String DEFAULT_MODEL_PATH =
             "/data/user/0/io.github.internetbugs.localainotif/files/models/" + RECOMMENDED_MODEL_DIR;
+    public static final String KEY_INFERENCE_ENGINE = "inference_engine";
+    public static final String INFERENCE_BACKEND_MIMO = "mimo";
+    public static final String INFERENCE_BACKEND_MNN = "mnn";
+    public static final String DEFAULT_INFERENCE_ENGINE = INFERENCE_BACKEND_MNN;
     public static final String KEY_CLASSIFY_ENABLED = "classify_enabled";
     public static final boolean DEFAULT_CLASSIFY_ENABLED = true;
     public static final String KEY_PRIORITY_ENABLED = "priority_enabled";
@@ -129,6 +133,14 @@ public final class Config {
             if (option == value) return option;
         }
         return DEFAULT_RECAP_MIN_LENGTH;
+    }
+
+    static String sanitizeInferenceEngine(String raw) {
+        return isMimoBackend(raw) ? INFERENCE_BACKEND_MIMO : DEFAULT_INFERENCE_ENGINE;
+    }
+
+    static boolean isMimoBackend(String raw) {
+        return INFERENCE_BACKEND_MIMO.equals(raw);
     }
 
     static String sanitizeInferenceBackend(String raw) {

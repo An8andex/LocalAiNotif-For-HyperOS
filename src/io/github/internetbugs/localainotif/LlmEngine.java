@@ -32,7 +32,7 @@ import java.util.concurrent.TimeoutException;
  * first, and repeated timeouts enter a bounded timed cooldown instead of a permanent ban so
  * InferenceProvider can automatically upgrade back to Hexagon NPU.
  */
-public final class LlmEngine implements AutoCloseable {
+public final class LlmEngine implements AutoCloseable, TextGenerator {
     private static final String TAG = "LocalAiNotif";
 
     /**
@@ -1001,7 +1001,8 @@ public final class LlmEngine implements AutoCloseable {
      * object closes or {@code expectedJsonItems} item objects have finished and a trailing comma
      * starts an extra hallucinated item.
      */
-    synchronized String generateJsonItems(String systemPrompt, String userPrompt, int maxNewTokens,
+    @Override
+    public synchronized String generateJsonItems(String systemPrompt, String userPrompt, int maxNewTokens,
             int expectedJsonItems) {
         if (mPtr == 0 || sNativeWedged) return "";
         byte[] system = utf8(systemPrompt);

@@ -24,6 +24,10 @@
 
 > 模块深度对接 HyperOS 4 原生通知框架（`HyperNotificationManagerService`、`MiuiSystemUI`、音量面板插件、小米超级岛、`MIUINotificationCenter` 与系统设置）。若在未测试系统版本中遇到不匹配的 Hook 符号，对应特性会自动安全降级，不会导致系统崩溃，但部分视觉或交互能力可能不可用。
 
+### 使用系统端侧 MiMo
+
+支持端侧 MiMo 的设备可以在模块设置中切换推理引擎。请在 LSPosed 中启用小米 AI 服务（`com.xiaomi.aiservice`）作用域，重启设备使 Hook 生效，再选择 MiMo。通知摘要、长通知概括和通知分类随后交给系统自带的离线 LLMKit，无需下载模块的 Qwen 模型。设备需已安装兼容的小米 AI 服务及其端侧模型。默认使用 MNN，原有的硬件加速设置继续生效。
+
 ### 第三方模块兼容（HyperMusicCover）
 
 **与 [HyperMusicCover](https://github.com/zyl6932/HyperMusicCover) 联用**（按 `v0.9.60` 适配）：两个模块同时在 LSPosed 的系统界面（`com.android.systemui`）作用域生效后，开启「减少干扰」时会联动收起锁屏超级岛内的普通通知。系统允许在锁屏展示的重要通知、来电与导航照常保留，在锁屏空白处上滑即可临时展开已静默的普通通知（自动避让媒体控制卡片区域）。

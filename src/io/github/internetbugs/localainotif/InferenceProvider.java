@@ -5,6 +5,7 @@ import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -12,6 +13,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
+import android.os.IBinder;
 import android.os.Process;
 import android.os.SystemClock;
 import android.service.quicksettings.TileService;
@@ -132,6 +134,10 @@ public final class InferenceProvider extends ContentProvider {
     private static final java.util.regex.Pattern REPEAT_LOOP_PATTERN =
             java.util.regex.Pattern.compile("(.)\\1{5,}|(.{2,8})\\2{3,}");
     private static final String NO_THINK = "\n/no_think";
+    private static final long MIMO_GENERATION_TIMEOUT_MS = 90_000L;
+    private static final double MIMO_CLASSIFY_TEMPERATURE = 0.1d;
+    private static final double MIMO_RECAP_TEMPERATURE = 0.2d;
+    private static final double MIMO_SUMMARY_TEMPERATURE = 0.3d;
     static final long IDLE_UNLOAD_DELAY_MS = 180_000L;
     private static final long[] NPU_BG_RETRY_DELAYS_MS = {5_000L, 15_000L, 45_000L, 120_000L};
     private static final long NPU_ON_DEMAND_RETRY_INTERVAL_MS = 15_000L;
@@ -169,6 +175,15 @@ public final class InferenceProvider extends ContentProvider {
     private int mNpuUpgradeAttempt;
     private long mLastNpuAttemptElapsedMs;
     private volatile boolean mAlwaysLoadModel = Config.DEFAULT_ALWAYS_LOAD_MODEL;
+    private MiMoBroker mMiMoBroker;
+    private final Object mMiMoWakeLock = new Object();
+    private boolean mMiMoWakeBound;
+    private final ServiceConnection mMiMoWakeConnection = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder service) {}
+        @Override public void onServiceDisconnected(ComponentName name) {
+            // The binding remains registered and may reconnect; the scheduled release still unbinds it.
+        }
+    };
     private volatile long mLastSystemServerContactMs;
     private volatile int mSystemHookVersionCode;
     private volatile String mSystemHookFramework = "";
@@ -186,12 +201,29 @@ public final class InferenceProvider extends ContentProvider {
         DiagnosticLog.initProcess("inference");
         Context context = getContext();
         if (context != null) {
+            try {
+                context.grantUriPermission(MiMoProtocol.AI_SERVICE_PACKAGE,
+                        Uri.parse(MiMoProtocol.URI + "/_mimo_visibility"),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (RuntimeException visibilityError) {
+                Log.w(TAG, "Could not grant AIService provider visibility", visibilityError);
+            }
+            try {
+                mMiMoBroker = new MiMoBroker(context);
+            } catch (Throwable brokerError) {
+                mMiMoBroker = null;
+                Log.e(TAG, "MiMo broker unavailable; explicit MNN mode remains usable", brokerError);
+            }
             DiagnosticLog.enableFileSink(context, "inference.log");
             SharedPreferences prefs = context.getSharedPreferences(
                     Config.PREFS_NAME, Context.MODE_PRIVATE);
             mAlwaysLoadModel = prefs.getBoolean(
                     Config.KEY_ALWAYS_LOAD_MODEL, Config.DEFAULT_ALWAYS_LOAD_MODEL);
-            if (mAlwaysLoadModel) {
+            String backend = Config.sanitizeInferenceEngine(prefs.getString(
+                    Config.KEY_INFERENCE_ENGINE, Config.DEFAULT_INFERENCE_ENGINE));
+            if (Config.INFERENCE_BACKEND_MIMO.equals(backend)) {
+                wakeMiMoWorker();
+            } else if (mAlwaysLoadModel) {
                 schedulePreloadAsync();
             }
         }
@@ -200,7 +232,8 @@ public final class InferenceProvider extends ContentProvider {
 
     static void triggerPreloadIfEnabled() {
         InferenceProvider instance = sInstance;
-        if (instance != null && instance.isAlwaysLoadEnabled()) {
+        if (instance != null && instance.isAlwaysLoadEnabled()
+                && Config.INFERENCE_BACKEND_MNN.equals(instance.readInferenceEngine())) {
             instance.schedulePreloadAsync();
         }
     }
@@ -214,6 +247,13 @@ public final class InferenceProvider extends ContentProvider {
 
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
+        MiMoBroker broker = mMiMoBroker;
+        if (broker != null && broker.handles(method)) {
+            boolean wasReady = broker.isWorkerReady();
+            Bundle result = broker.handleWorkerCall(method, arg, extras);
+            if (!wasReady && broker.isWorkerReady()) notifyMiMoWorkerReady();
+            return result;
+        }
         int caller = Binder.getCallingUid();
         if (caller == Process.SYSTEM_UID) {
             mLastSystemServerContactMs = SystemClock.elapsedRealtime();
@@ -277,7 +317,12 @@ public final class InferenceProvider extends ContentProvider {
         Context context = getContext();
         SharedPreferences prefs = context.getSharedPreferences(
                 Config.PREFS_NAME, Context.MODE_PRIVATE);
-        String modelPath = readConfiguredModelPath();
+        String backend = Config.sanitizeInferenceEngine(prefs.getString(
+                Config.KEY_INFERENCE_ENGINE, Config.DEFAULT_INFERENCE_ENGINE));
+        boolean mimoBackend = Config.INFERENCE_BACKEND_MIMO.equals(backend);
+        // The notification controller uses the value as a cache identity. In MiMo mode it is
+        // intentionally not a filesystem path; no MNN directories are opened or probed.
+        String modelPath = mimoBackend ? Config.INFERENCE_BACKEND_MIMO : readConfiguredModelPath();
         boolean alwaysLoad = prefs.getBoolean(
                 Config.KEY_ALWAYS_LOAD_MODEL, Config.DEFAULT_ALWAYS_LOAD_MODEL);
         mAlwaysLoadModel = alwaysLoad;
@@ -310,6 +355,7 @@ public final class InferenceProvider extends ContentProvider {
         out.putBoolean(Config.KEY_REDUCE_FILTER_ICONS, prefs.getBoolean(
                 Config.KEY_REDUCE_FILTER_ICONS, Config.DEFAULT_REDUCE_FILTER_ICONS));
         out.putBoolean(Config.KEY_REDUCE_NORMAL_SOUNDS, prefs.getBoolean(Config.KEY_REDUCE_NORMAL_SOUNDS, false));
+        out.putString(Config.KEY_INFERENCE_ENGINE, backend);
         out.putBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT, prefs.getBoolean(
                 Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT));
         out.putString(Config.KEY_MODEL_PATH, modelPath);
@@ -321,14 +367,17 @@ public final class InferenceProvider extends ContentProvider {
         String preferredBackend = Config.sanitizeInferenceBackend(
                 prefs.getString(Config.KEY_INFERENCE_BACKEND, Config.DEFAULT_INFERENCE_BACKEND));
         out.putString(Config.KEY_INFERENCE_BACKEND, preferredBackend);
-        int hexArch = LlmEngine.detectHexagonArch(context);
+        int hexArch = mimoBackend ? 0 : LlmEngine.detectHexagonArch(context);
         out.putInt(Config.KEY_HEXAGON_ARCH, hexArch);
-        out.putBoolean(Config.KEY_HEXAGON_SUPPORTED, LlmEngine.hasHexagonSkel(context, hexArch));
+        out.putBoolean(Config.KEY_HEXAGON_SUPPORTED, !mimoBackend && LlmEngine.hasHexagonSkel(context, hexArch));
         out.putBoolean(Config.KEY_SHOW_IN_SYSTEM_SETTINGS, prefs.getBoolean(
                 Config.KEY_SHOW_IN_SYSTEM_SETTINGS, Config.DEFAULT_SHOW_IN_SYSTEM_SETTINGS));
         out.putString(Config.KEY_GLOW_STYLE, Config.sanitizeGlowStyle(
                 prefs.getString(Config.KEY_GLOW_STYLE, Config.DEFAULT_GLOW_STYLE)));
-        out.putBoolean(Config.KEY_MODEL_READY, ModelCatalog.isModelDirValid(new File(modelPath)));
+        boolean mimoReady = mimoBackend && mMiMoBroker != null && mMiMoBroker.isWorkerReady();
+        if (mimoBackend && mMiMoBroker != null && !mimoReady) wakeMiMoWorker();
+        out.putBoolean(Config.KEY_MODEL_READY, mimoBackend
+                ? mimoReady : ModelCatalog.isModelDirValid(new File(modelPath)));
         out.putBoolean(Config.KEY_SYSTEM_HOOK_ACTIVE, mLastSystemServerContactMs > 0L);
         out.putInt(Config.KEY_SYSTEM_HOOK_VERSION_CODE, mSystemHookVersionCode);
         out.putString(Config.KEY_SYSTEM_HOOK_FRAMEWORK, mSystemHookFramework);
@@ -340,12 +389,13 @@ public final class InferenceProvider extends ContentProvider {
             if (loaded) {
                 autoTargetsHexagon = mEngine.autoTargetsHexagon();
             }
-            out.putBoolean(Config.KEY_ENGINE_LOADED, loaded);
-            out.putBoolean(Config.KEY_ENGINE_LOADING, mEngineLoading);
+            out.putBoolean(Config.KEY_ENGINE_LOADED,
+                    mimoBackend ? mimoReady : mEngine != null && mEngine.isOpen());
+            out.putBoolean(Config.KEY_ENGINE_LOADING, !mimoBackend && mEngineLoading);
         }
         out.putString(Config.KEY_ACTIVE_BACKEND, activeBackend);
         out.putString(Config.KEY_BACKEND_FALLBACK_REASON,
-                LlmEngine.resolveFallbackReason(context, preferredBackend, activeBackend, autoTargetsHexagon));
+                mimoBackend ? "" : LlmEngine.resolveFallbackReason(context, preferredBackend, activeBackend, autoTargetsHexagon));
         return out;
     }
 
@@ -361,8 +411,21 @@ public final class InferenceProvider extends ContentProvider {
         boolean notifySystem = false;
         boolean alwaysLoadChanged = false;
         boolean newAlwaysLoad = mAlwaysLoadModel;
+        String currentBackend = Config.sanitizeInferenceEngine(prefs.getString(
+                Config.KEY_INFERENCE_ENGINE, Config.DEFAULT_INFERENCE_ENGINE));
+        String newBackend = currentBackend;
+        boolean backendChanged = false;
+
+        if (input.containsKey(Config.KEY_INFERENCE_ENGINE)) {
+            newBackend = Config.sanitizeInferenceEngine(
+                    input.getString(Config.KEY_INFERENCE_ENGINE));
+            editor.putString(Config.KEY_INFERENCE_ENGINE, newBackend);
+            changed = true;
+            notifySystem = true;
+            backendChanged = !newBackend.equals(currentBackend);
+        }
         boolean backendReloadNeeded = false;
-        String newBackend = null;
+        String hardwareBackend = null;
 
         if (input.containsKey(Config.KEY_PROMOTION_FILTER)) {
             editor.putBoolean(Config.KEY_PROMOTION_FILTER, input.getBoolean(Config.KEY_PROMOTION_FILTER));
@@ -462,20 +525,20 @@ public final class InferenceProvider extends ContentProvider {
             alwaysLoadChanged = true;
         }
         if (input.containsKey(Config.KEY_INFERENCE_BACKEND)) {
-            newBackend = Config.sanitizeInferenceBackend(input.getString(Config.KEY_INFERENCE_BACKEND));
+            hardwareBackend = Config.sanitizeInferenceBackend(input.getString(Config.KEY_INFERENCE_BACKEND));
             String prevBackend = Config.sanitizeInferenceBackend(
                     prefs.getString(Config.KEY_INFERENCE_BACKEND, Config.DEFAULT_INFERENCE_BACKEND));
-            editor.putString(Config.KEY_INFERENCE_BACKEND, newBackend);
+            editor.putString(Config.KEY_INFERENCE_BACKEND, hardwareBackend);
             changed = true;
             notifySystem = true;
             boolean autoDegraded;
             synchronized (mStateLock) {
-                autoDegraded = Config.BACKEND_AUTO.equals(newBackend)
+                autoDegraded = Config.BACKEND_AUTO.equals(hardwareBackend)
                         && mEngine != null && mEngine.isOpen()
                         && mEngine.needsAutoNpuUpgrade(context);
             }
-            backendReloadNeeded = !newBackend.equals(prevBackend)
-                    || LlmEngine.isBackendTrippedForPreference(context, newBackend)
+            backendReloadNeeded = !hardwareBackend.equals(prevBackend)
+                    || LlmEngine.isBackendTrippedForPreference(context, hardwareBackend)
                     || autoDegraded;
         }
         if (input.containsKey(Config.KEY_SHOW_IN_SYSTEM_SETTINGS)) {
@@ -501,10 +564,10 @@ public final class InferenceProvider extends ContentProvider {
                     .setPackage("com.android.systemui")
                     .putExtra(Config.KEY_GLOW_STYLE, newGlowStyle));
         }
-        if (newBackend != null) {
-            LlmEngine.onBackendPreferenceChanged(context, newBackend);
+        if (hardwareBackend != null) {
+            LlmEngine.onBackendPreferenceChanged(context, hardwareBackend);
         }
-        if (backendReloadNeeded) {
+        if (backendReloadNeeded && Config.INFERENCE_BACKEND_MNN.equals(newBackend)) {
             resetEngineSync();
             if (LlmEngine.isNativeWedged()) {
                 scheduleWedgedProcessRestart("backend_changed", 80L);
@@ -514,7 +577,9 @@ public final class InferenceProvider extends ContentProvider {
         }
         if (alwaysLoadChanged) {
             mAlwaysLoadModel = newAlwaysLoad;
-            if (newAlwaysLoad) {
+        }
+        if (Config.INFERENCE_BACKEND_MNN.equals(newBackend)) {
+            if (newAlwaysLoad && (alwaysLoadChanged || backendChanged)) {
                 synchronized (mStateLock) {
                     cancelIdleUnloadLocked();
                     mPendingUnload = false;
@@ -527,9 +592,12 @@ public final class InferenceProvider extends ContentProvider {
                 } else {
                     schedulePreloadAsync();
                 }
-            } else {
+            } else if (alwaysLoadChanged && !newAlwaysLoad) {
                 requestImmediateUnloadAsync();
             }
+        } else if (backendChanged) {
+            // MiMo runs in Xiaomi AIService and must never keep or silently fall back to MNN.
+            requestImmediateUnloadAsync();
         }
         if (notifySystem) {
             context.sendBroadcast(new Intent(Config.ACTION_CONFIG_CHANGED).setPackage("android"));
@@ -789,7 +857,7 @@ public final class InferenceProvider extends ContentProvider {
                 .append(", volume_shortcut=").append(cfg.getBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT))
                 .append('\n');
         sb.append("always_load_model=").append(cfg.getBoolean(Config.KEY_ALWAYS_LOAD_MODEL))
-                .append(", inference_backend=").append(cfg.getString(Config.KEY_INFERENCE_BACKEND, ""))
+                .append(", inference_backend=").append(cfg.getString(Config.KEY_INFERENCE_ENGINE, ""))
                 .append(", fallback_reason=").append(cfg.getString(Config.KEY_BACKEND_FALLBACK_REASON, ""))
                 .append('\n');
         sb.append("glow_style=").append(cfg.getString(Config.KEY_GLOW_STYLE, ""))
@@ -799,7 +867,7 @@ public final class InferenceProvider extends ContentProvider {
                 .append('\n');
 
         sb.append("\n[Backend Circuit Breaker]\n");
-        sb.append(LlmEngine.buildDiagnosticsSummary(context)).append('\n');
+        sb.append(isMnnBackend() ? LlmEngine.buildDiagnosticsSummary(context) : "MiMo active").append('\n');
 
         String modelPath = cfg.getString(Config.KEY_MODEL_PATH, Config.DEFAULT_MODEL_PATH);
         File modelDir = new File(modelPath);
@@ -896,7 +964,7 @@ public final class InferenceProvider extends ContentProvider {
         resetEngineSync();
         if (LlmEngine.isNativeWedged()) {
             scheduleWedgedProcessRestart("set_model_path", 80L);
-        } else if (isAlwaysLoadEnabled()) {
+        } else if (isMnnBackend() && isAlwaysLoadEnabled()) {
             schedulePreloadAsync();
         }
         context.sendBroadcast(new Intent(Config.ACTION_CONFIG_CHANGED).setPackage("android"));
@@ -960,7 +1028,7 @@ public final class InferenceProvider extends ContentProvider {
     }
 
     private Bundle restartingIfWedged(String stage) {
-        if (!LlmEngine.isNativeWedged()) return null;
+        if (!isMnnBackend() || !LlmEngine.isNativeWedged()) return null;
         synchronized (mStateLock) {
             cancelNpuUpgradeLocked();
             mEngine = null;
@@ -972,6 +1040,82 @@ public final class InferenceProvider extends ContentProvider {
         Bundle out = new Bundle();
         out.putString(OUT_STATUS, Config.STATUS_RESTARTING);
         return out;
+    }
+
+    private String readInferenceEngine() {
+        Context context = getContext();
+        if (context == null) return Config.DEFAULT_INFERENCE_ENGINE;
+        SharedPreferences prefs = context.getSharedPreferences(
+                Config.PREFS_NAME, Context.MODE_PRIVATE);
+        return Config.sanitizeInferenceEngine(prefs.getString(
+                Config.KEY_INFERENCE_ENGINE, Config.DEFAULT_INFERENCE_ENGINE));
+    }
+
+    private boolean isMnnBackend() {
+        return Config.INFERENCE_BACKEND_MNN.equals(readInferenceEngine());
+    }
+
+    private static String requestBase(Bundle input) {
+        String supplied = input == null ? null : input.getString(MiMoProtocol.KEY_CLIENT_REQUEST_ID);
+        if (MiMoProtocol.validClientId(supplied)) return supplied;
+        return UUID.randomUUID().toString();
+    }
+
+    private void wakeMiMoWorker() {
+        Context context = getContext();
+        if (context == null) return;
+        synchronized (mMiMoWakeLock) {
+            if (mMiMoWakeBound) return;
+            Intent intent = new Intent().setClassName(MiMoProtocol.AI_SERVICE_PACKAGE,
+                    "com.xiaomi.aiservice.llmmanager.LLMManagerService");
+            try {
+                mMiMoWakeBound = context.bindService(
+                        intent, mMiMoWakeConnection, Context.BIND_AUTO_CREATE);
+                if (mMiMoWakeBound) {
+                    mIdleScheduler.schedule(this::releaseMiMoWakeBinding,
+                            15L, TimeUnit.SECONDS);
+                }
+            } catch (Throwable t) {
+                mMiMoWakeBound = false;
+                Log.w(TAG, "Could not wake Xiaomi AIService", t);
+            }
+        }
+    }
+
+    private void releaseMiMoWakeBinding() {
+        Context context = getContext();
+        synchronized (mMiMoWakeLock) {
+            if (!mMiMoWakeBound || context == null) return;
+            try {
+                context.unbindService(mMiMoWakeConnection);
+            } catch (Throwable ignored) {
+            } finally {
+                mMiMoWakeBound = false;
+            }
+        }
+    }
+
+    private TextGenerator generatorFor(String backend, String requestId, double temperature,
+            GenerationBudget budget) {
+        if (Config.INFERENCE_BACKEND_MIMO.equals(backend)) {
+            MiMoBroker broker = mMiMoBroker;
+            if (broker == null) return null;
+            return (systemPrompt, userPrompt, maxTokens) -> {
+                long remainingMs = budget.remainingMs();
+                if (remainingMs < MiMoProtocol.MIN_WAIT_MS) return "";
+                wakeMiMoWorker();
+                Bundle result = broker.enqueueAndAwait(systemPrompt, userPrompt,
+                        temperature, maxTokens, false, remainingMs, requestId);
+                if (result != null && result.getBoolean(MiMoProtocol.KEY_OK, false)) {
+                    return result.getString(MiMoProtocol.KEY_RESULT, "");
+                }
+                String state = result == null ? "no-response"
+                        : result.getString(MiMoProtocol.KEY_STATE, "unknown");
+                Log.e(TAG, "MiMo generation failed request=" + requestId + " state=" + state);
+                return "";
+            };
+        }
+        return ensureEngineForInference();
     }
 
     private Bundle summarizeRecap(Bundle input) {
@@ -989,23 +1133,37 @@ public final class InferenceProvider extends ContentProvider {
         String title = LlmEngine.clip(safe(input.getString(NotificationRecap.TITLE)), 120);
         String source = "<notif>\n标题：" + untag(title) + "\n正文：" + untag(body) + "\n</notif>";
 
+        String backend = readInferenceEngine();
+        String base = requestBase(input);
+        GenerationBudget budget = new GenerationBudget();
         beginInference();
         try {
             Bundle restarting = restartingIfWedged("recap_entry");
             if (restarting != null) return restarting;
-            LlmEngine engine = ensureEngineForInference();
+            TextGenerator firstGenerator = generatorFor(
+                    backend, base + "-recap-1", MIMO_RECAP_TEMPERATURE, budget);
             restarting = restartingIfWedged("recap_load");
             if (restarting != null) return restarting;
-            if (engine == null) return error("model unavailable");
-            String recap = finalizeRecap(engine.generate(RECAP_SYSTEM_PROMPT,
+            if (firstGenerator == null) return error("model unavailable");
+            String recap = finalizeRecap(firstGenerator.generate(RECAP_SYSTEM_PROMPT,
                     source + "\n只写一至两句，总长不超过28个汉字或12个英文词。"
                             + "删掉客套话，使用最短的措辞。" + NO_THINK, 128), title, body);
             restarting = restartingIfWedged("recap_gen");
             if (restarting != null) return restarting;
             if (recap.isEmpty() || displayUnits(recap) > RECAP_MAX_BODY_UNITS) {
-                String shorter = finalizeRecap(engine.generate(RECAP_SYSTEM_PROMPT,
-                        source + "\n一句话写出最新安排和必须采取的行动。"
-                                + "中文最多26字，英文最多10词。" + NO_THINK, 96), title, body);
+                TextGenerator retryGenerator = generatorFor(
+                        backend, base + "-recap-2", MIMO_RECAP_TEMPERATURE, budget);
+                restarting = restartingIfWedged("recap_retry_load");
+                if (restarting != null) return restarting;
+                boolean useMiMo = Config.INFERENCE_BACKEND_MIMO.equals(backend);
+                String retryInstruction = useMiMo
+                        ? "一句话写出最新安排、必须采取的行动或最重要的两项事实。"
+                                + "不得逐项罗列全部内容，中文严格最多24字，英文最多10词。"
+                        : "一句话写出最新安排和必须采取的行动。中文最多26字，英文最多10词。";
+                String shorter = retryGenerator == null ? "" : finalizeRecap(
+                        retryGenerator.generate(RECAP_SYSTEM_PROMPT,
+                                source + "\n" + retryInstruction + NO_THINK, useMiMo ? 80 : 96),
+                        title, body);
                 restarting = restartingIfWedged("recap_retry");
                 if (restarting != null) return restarting;
                 if (!shorter.isEmpty() && displayUnits(shorter) <= RECAP_MAX_BODY_UNITS) {
@@ -1057,12 +1215,12 @@ public final class InferenceProvider extends ContentProvider {
         if (messages == null || messages.isEmpty()) return error("no messages");
         if (titles == null || titles.size() != messages.size()) return error("titles mismatch");
 
+        String backend = readInferenceEngine();
+        String base = requestBase(input);
+        GenerationBudget budget = new GenerationBudget();
         beginInference();
         try {
             Bundle restarting = restartingIfWedged("summarize_entry");
-            if (restarting != null) return restarting;
-            LlmEngine engine = ensureEngineForInference();
-            restarting = restartingIfWedged("summarize_load");
             if (restarting != null) return restarting;
             String app = appLabel(input);
 
@@ -1072,18 +1230,21 @@ public final class InferenceProvider extends ContentProvider {
                 ArrayList<String> outputs = new ArrayList<>(messages.size());
                 ArrayList<String> errors = new ArrayList<>(messages.size());
                 for (int i = 0; i < messages.size(); i++) {
-                    String mnn = null;
-                    if (engine != null) {
+                    String generated = null;
+                    TextGenerator generator = generatorFor(backend,
+                            base + "-summary-" + i, MIMO_SUMMARY_TEMPERATURE, budget);
+                    if (generator != null) {
                         try {
-                            mnn = mnnSingle(engine, app, titles.get(i), messages.get(i));
+                            generated = generateSingle(
+                                    generator, app, titles.get(i), messages.get(i));
                         } catch (Throwable t) {
-                            DiagnosticLog.e(TAG, "mnnSingle: " + t);
+                            DiagnosticLog.e(TAG, "Single summary generation failed");
                         }
-                        restarting = restartingIfWedged("summarize_single");
-                        if (restarting != null) return restarting;
                     }
-                    outputs.add(mnn != null ? mnn : "");
-                    errors.add(mnn != null ? STATUS_OK : STATUS_ERROR);
+                    restarting = restartingIfWedged("summarize_single");
+                    if (restarting != null) return restarting;
+                    outputs.add(generated != null ? generated : "");
+                    errors.add(generated != null ? STATUS_OK : STATUS_ERROR);
                 }
                 out.putStringArrayList(OUT_TEXTS, outputs);
                 out.putStringArrayList(OUT_ERRORS, errors);
@@ -1091,18 +1252,21 @@ public final class InferenceProvider extends ContentProvider {
             if (withGroup) {
                 int total = Math.max(messages.size(), input.getInt(IN_TOTAL_COUNT, 0));
                 int distinctTitles = input.getInt(IN_DISTINCT_TITLES, -1);
-                String mnnGroup = null;
-                if (engine != null) {
+                String generatedGroup = null;
+                TextGenerator generator = generatorFor(
+                        backend, base + "-group", MIMO_SUMMARY_TEMPERATURE, budget);
+                if (generator != null) {
                     try {
-                        mnnGroup = mnnGroup(engine, app, total, distinctTitles, messages, titles);
+                        generatedGroup = generateGroup(
+                                generator, app, total, distinctTitles, messages, titles);
                     } catch (Throwable t) {
-                        DiagnosticLog.e(TAG, "mnnGroup: " + t);
+                        DiagnosticLog.e(TAG, "Group summary generation failed");
                     }
-                    restarting = restartingIfWedged("summarize_group");
-                    if (restarting != null) return restarting;
                 }
+                restarting = restartingIfWedged("summarize_group");
+                if (restarting != null) return restarting;
                 // Authentic-only contract: never fabricate extractive truncation disguised as an AI summary.
-                out.putString(OUT_GROUP, mnnGroup != null ? mnnGroup : "");
+                out.putString(OUT_GROUP, generatedGroup != null ? generatedGroup : "");
             }
             return out;
         } finally {
@@ -1122,16 +1286,18 @@ public final class InferenceProvider extends ContentProvider {
         if (packages == null || packages.size() != messages.size()) return error("packages mismatch");
 
         int n = messages.size();
+        String backend = readInferenceEngine();
+        String base = requestBase(input);
+        GenerationBudget budget = new GenerationBudget();
         String[][] predictions;
         beginInference();
         try {
             Bundle restarting = restartingIfWedged("classify_entry");
             if (restarting != null) return restarting;
-            LlmEngine engine = ensureEngineForInference();
-            restarting = restartingIfWedged("classify_load");
-            if (restarting != null) return restarting;
-            predictions = engine == null ? null
-                    : Classifier.llm(engine, titles, messages, packages, channels);
+            TextGenerator generator = generatorFor(
+                    backend, base + "-classify", MIMO_CLASSIFY_TEMPERATURE, budget);
+            predictions = generator == null ? null
+                    : Classifier.llm(generator, titles, messages, packages, channels);
             restarting = restartingIfWedged("classify_gen");
             if (restarting != null) return restarting;
         } finally {
@@ -1147,8 +1313,8 @@ public final class InferenceProvider extends ContentProvider {
             vips.add(classified ? prediction[1] : "false");
             errors.add(classified ? STATUS_OK : STATUS_ERROR);
             if (classified) {
-                DiagnosticLog.i(TAG, "classify " + i + ": class=" + prediction[0] + " vip=" + prediction[1]
-                        + " title=" + clipLog(titles.get(i)));
+                DiagnosticLog.i(TAG, "classify " + i + ": class=" + prediction[0]
+                        + " vip=" + prediction[1]);
             }
         }
         Bundle out = new Bundle();
@@ -1157,12 +1323,6 @@ public final class InferenceProvider extends ContentProvider {
         out.putStringArrayList(PriorityNotification.VIP_LIST, vips);
         out.putStringArrayList(OUT_ERRORS, errors);
         return out;
-    }
-
-    private static String clipLog(String s) {
-        if (s == null) return "null";
-        String t = s.replace('\n', ' ');
-        return t.length() <= 16 ? t : LlmEngine.clip(t, 16) + "…";
     }
 
     private void beginInference() {
@@ -1174,6 +1334,7 @@ public final class InferenceProvider extends ContentProvider {
     }
 
     private void endInference() {
+        boolean mnnBackend = isMnnBackend();
         LlmEngine toClose = null;
         boolean notifyBackendDemoted = false;
         synchronized (mStateLock) {
@@ -1186,14 +1347,14 @@ public final class InferenceProvider extends ContentProvider {
                 notifyBackendDemoted = true;
             }
             if (mActiveInferences == 0) {
-                if (mPendingUnload) {
+                if (mPendingUnload || (!mnnBackend && mEngine != null)) {
                     mPendingUnload = false;
                     cancelIdleUnloadLocked();
                     cancelNpuUpgradeLocked();
                     toClose = detachEngineLocked();
                 } else if (!isAlwaysLoadEnabled() && mEngine != null) {
                     scheduleIdleUnloadLocked(mEngineGeneration);
-                } else if (isAlwaysLoadEnabled()) {
+                } else if (isAlwaysLoadEnabled() && mnnBackend) {
                     cancelIdleUnloadLocked();
                     scheduleAutoNpuUpgradeIfDueLocked();
                 }
@@ -1227,6 +1388,7 @@ public final class InferenceProvider extends ContentProvider {
 
     /** Loads the MNN engine on demand for an active inference request. */
     private LlmEngine ensureEngineForInference() {
+        if (!isMnnBackend()) return null;
         if (LlmEngine.isNativeWedged()) return null;
         String modelDir = readConfiguredModelPath();
         String backendPref = readConfiguredBackend();
@@ -1312,7 +1474,7 @@ public final class InferenceProvider extends ContentProvider {
         long delay = LOAD_FAILURE_RETRY_DELAYS_MS[idx];
         mConsecutiveLoadFailures++;
         mLoadRetryAt = SystemClock.elapsedRealtime() + delay;
-        if (isAlwaysLoadEnabled()) {
+        if (isAlwaysLoadEnabled() && isMnnBackend()) {
             long retryAt = mLoadRetryAt;
             mIdleScheduler.schedule(() -> {
                 synchronized (mStateLock) {
@@ -1324,11 +1486,12 @@ public final class InferenceProvider extends ContentProvider {
     }
 
     private void schedulePreloadAsync() {
+        if (!isMnnBackend()) return;
         mLifecycleExecutor.execute(this::preloadEngineIfEnabled);
     }
 
     private void preloadEngineIfEnabled() {
-        if (!isAlwaysLoadEnabled() || LlmEngine.isNativeWedged()) return;
+        if (!isAlwaysLoadEnabled() || !isMnnBackend() || LlmEngine.isNativeWedged()) return;
         synchronized (mLoadLock) {
             if (LlmEngine.isNativeWedged()) return;
             LlmEngine staleEngine = null;
@@ -1337,7 +1500,7 @@ public final class InferenceProvider extends ContentProvider {
             File config;
             long loadGen;
             synchronized (mStateLock) {
-                if (!isAlwaysLoadEnabled()) return;
+                if (!isAlwaysLoadEnabled() || !isMnnBackend()) return;
                 cancelIdleUnloadLocked();
                 mPendingUnload = false;
                 modelDir = readConfiguredModelPath();
@@ -1388,6 +1551,7 @@ public final class InferenceProvider extends ContentProvider {
                 mEngineLoading = false;
                 boolean keep = (mEngineGeneration == loadGen)
                         && !mPendingUnload
+                        && isMnnBackend()
                         && (isAlwaysLoadEnabled() || mActiveInferences > 0);
                 if (created == null) {
                     if (mEngineGeneration == loadGen) {
@@ -1602,7 +1766,7 @@ public final class InferenceProvider extends ContentProvider {
         LlmEngine toClose;
         synchronized (mStateLock) {
             mIdleUnloadTask = null;
-            if (isAlwaysLoadEnabled()
+            if ((isAlwaysLoadEnabled() && isMnnBackend())
                     || mActiveInferences > 0
                     || mEngine == null
                     || mEngineGeneration != expectedGen) {
@@ -1652,6 +1816,16 @@ public final class InferenceProvider extends ContentProvider {
         }
     }
 
+    private void notifyMiMoWorkerReady() {
+        notifyEngineStateChanged();
+        Context context = getContext();
+        if (context == null) return;
+        try {
+            context.sendBroadcast(new Intent(Config.ACTION_CONFIG_CHANGED).setPackage("android"));
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void notifyEngineStateChanged() {
         Context context = getContext();
         if (context == null) return;
@@ -1668,6 +1842,12 @@ public final class InferenceProvider extends ContentProvider {
                 && caller != Process.SHELL_UID
                 && caller != Process.ROOT_UID) {
             throw new SecurityException("Only the module or shell can reset engine");
+        }
+        if (!isMnnBackend()) {
+            wakeMiMoWorker();
+            Bundle out = new Bundle();
+            out.putString(OUT_STATUS, STATUS_OK);
+            return out;
         }
         boolean preload = extras != null && extras.getBoolean(Config.KEY_RESET_PRELOAD, false);
         if (extras != null && extras.getBoolean(Config.KEY_CLEAR_TRIPPED_BACKENDS, false)) {
@@ -1709,7 +1889,7 @@ public final class InferenceProvider extends ContentProvider {
         notifyEngineStateChanged();
     }
 
-    private String mnnSingle(LlmEngine engine, String app, String title, String text) {
+    private String generateSingle(TextGenerator generator, String app, String title, String text) {
         String user = "<notif>"
                 + "\n应用:" + app
                 + "\n标题:" + untag(safe(title))
@@ -1717,7 +1897,7 @@ public final class InferenceProvider extends ContentProvider {
                 + "\n</notif>"
                 + "\n概括以上通知的要点,不超过22个字," + SUMMARY_RULES + ",直接输出概括文本。"
                 + NO_THINK;
-        String out = clean(engine.generate(SYSTEM_PROMPT, user, 64), 25);
+        String out = clean(generator.generate(SYSTEM_PROMPT, user, 64), 25);
         return out.isEmpty() ? null : "✨" + out;
     }
 
@@ -1727,10 +1907,10 @@ public final class InferenceProvider extends ContentProvider {
      * chars each). Returns {@code null} whenever output fails authenticity or quality guardrails so
      * SystemUI cleanly keeps native collapsed text.
      */
-    private String mnnGroup(LlmEngine engine, String app, int total, int distinctTitles,
+    private String generateGroup(TextGenerator generator, String app, int total, int distinctTitles,
             List<String> messages, List<String> titles) {
         String userPrompt = buildGroupUserPrompt(app, total, messages, titles);
-        String raw = engine.generate(SYSTEM_PROMPT, userPrompt, 128);
+        String raw = generator.generate(SYSTEM_PROMPT, userPrompt, 128);
         return finalizeGroupSummary(raw, app, total, distinctTitles, messages, titles);
     }
 
@@ -2297,6 +2477,20 @@ public final class InferenceProvider extends ContentProvider {
         int dot = packageName.lastIndexOf('.');
         String name = dot >= 0 ? packageName.substring(dot + 1) : packageName;
         return name.isEmpty() ? "应用" : name;
+    }
+
+    private static final class GenerationBudget {
+        private final long deadlineElapsedMs = safeDeadlineElapsed();
+
+        long remainingMs() {
+            return Math.max(0L, deadlineElapsedMs - SystemClock.elapsedRealtime());
+        }
+
+        private static long safeDeadlineElapsed() {
+            long now = SystemClock.elapsedRealtime();
+            return now > Long.MAX_VALUE - MIMO_GENERATION_TIMEOUT_MS
+                    ? Long.MAX_VALUE : now + MIMO_GENERATION_TIMEOUT_MS;
+        }
     }
 
     private static Bundle error(String reason) {

@@ -9,6 +9,7 @@ import android.util.Log;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
@@ -56,6 +57,8 @@ public final class ModuleMain extends XposedModule {
             SettingsEntryHook.install(this, param.getDefaultClassLoader());
         } else if ("io.github.internetbugs.localainotif".equals(pkg)) {
             hookSelfStatus(param.getDefaultClassLoader());
+        } else if (MiMoProtocol.AI_SERVICE_PACKAGE.equals(pkg)) {
+            MiMoWorker.install(param.getDefaultClassLoader());
         }
     }
 
@@ -220,7 +223,7 @@ public final class ModuleMain extends XposedModule {
     private static final long[] PROVIDER_RETRY_DELAYS_MS = {150L, 450L, 1000L};
     private static final int MAX_PROVIDER_RESTARTS = 2;
     private static final long PROVIDER_RESTART_WAIT_MS = 700L;
-    private static final long PROVIDER_INFERENCE_TIMEOUT_MS = 90_000L;
+    private static final long PROVIDER_INFERENCE_TIMEOUT_MS = 100_000L;
     private static final long PROVIDER_CONTROL_TIMEOUT_MS = 15_000L;
     private static final AtomicInteger sIpcThreadSeq = new AtomicInteger();
     private static final ThreadPoolExecutor PROVIDER_IPC_EXECUTOR = new ThreadPoolExecutor(
@@ -271,6 +274,12 @@ public final class ModuleMain extends XposedModule {
     static Bundle callProvider(Context ctx, String method, Bundle input) {
         if (ctx == null) return null;
         Uri uri = Uri.parse("content://" + Config.AUTHORITY);
+        // Keep one logical inference request across Binder retries.
+        if (isInferenceMethod(method) && (input == null
+                || !MiMoProtocol.validClientId(input.getString(MiMoProtocol.KEY_CLIENT_REQUEST_ID)))) {
+            input = input == null ? new Bundle() : new Bundle(input);
+            input.putString(MiMoProtocol.KEY_CLIENT_REQUEST_ID, UUID.randomUUID().toString());
+        }
         int restarts = 0;
         for (int attempt = 0; attempt <= PROVIDER_RETRY_DELAYS_MS.length; attempt++) {
             try {
