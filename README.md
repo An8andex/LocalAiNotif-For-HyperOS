@@ -156,7 +156,7 @@ NPU 采样版加载模型（含首次探测）的中位耗时为 **1.65 秒**。
 | Hexagon DSP 架构 | 对应常见高通骁龙 SoC（供参考） | 说明 |
 |---|---|---|
 | **`v73`** | 骁龙 8 Gen 2（`SM8550`）、骁龙 8s Gen 3（`SM8635`）、骁龙 7+ Gen 3（`SM7675`）、骁龙 8s Gen 4（`SM8735`） | **目前可能无法使用 NPU**：虽已内置算子库，但上游 MNN `< v79` 解码路径存在兼容问题且未通过实机验证，默认 `自动` 模式跳过并改走 Vulkan GPU / CPU；仅建议尝鲜时手动选 `Hexagon NPU` 测试（带超时自动熔断回退） |
-| **`v75`** | 骁龙 8 Gen 3（`SM8650`） | **目前可能无法使用 NPU**：虽已内置算子库，但实机发现上游 MNN `< v79` 解码路径存在 FastRPC 挂死问题，默认 `自动` 模式自动跳过并改走 Vulkan GPU / CPU；手动选择时受超时熔断保护并自动回退 |
+| **`v75`** | 骁龙 8 Gen 3（`SM8650`） | **实验性支持**：此前实机遇到 FastRPC 解码挂死。内置算子库将 DSP 工作线程限制为最多 4 个，修复效果待实机复测。`自动` 模式使用 Vulkan GPU / CPU，手动选择 Hexagon 时启用超时熔断与回退 |
 | **`v79`** | 骁龙 8 至尊版（`SM8750`） | 自动模式优先尝试 Hexagon。小米 15 已验证 0.8B 混合推理。单独跟踪一条 2B 摘要，24 层 Transformer 均在 Hexagon 上执行，13 次贪心采样均执行了 DSP 指令 `TOPKV2_K1_FP16`。 |
 | **`v81`** | 第五代骁龙 8 至尊版（`SM8850`）、第五代骁龙 8（`SM8845`） | 已编译并核对 ELF，默认 `自动` 启用（首次加载执行短文本探活与超时熔断保护） |
 | **`v83` / `v85`** | 新一代 / 后续高通骁龙旗舰平台（Hexagon SDK 6.7 目标，面向搭载 `v83 / v85` cDSP 的 `SM8950` 等后续机型） | 已预编译并核对 ELF，实际覆盖取决于芯片与 ROM（带探活与超时熔断保护） |
@@ -166,6 +166,8 @@ NPU 采样版加载模型（含首次探测）的中位耗时为 **1.65 秒**。
 NPU 不可用或被跳过时，引擎自动尝试 Vulkan，最后回退到 CPU。在默认 `自动` 模式下，对于符合要求的 Hexagon NPU（`v79` 及以上且内置匹配算子库），引擎优先保障使用 NPU：初始化、探活或推理出现偶发失败时会先行原地重试 NPU，临时回退至 Vulkan / CPU 或触发短期冷却后也会在后台与后续请求中自动重试并切回 Hexagon NPU。硬件加速后端在首次加载时执行短文本真实推理探活（2B 主体 NPU 路径最多生成两个 token，覆盖预填充和逐词解码），日常推理同样受独立看门狗超时与进程级熔断保护。你可以在首页「本地模型 › 推理后端」随时切换 `自动`、`Hexagon NPU`、`Vulkan GPU` 或 `CPU`，也可在「关于」页诊断信息中查看当前实际生效的推理后端与 DSP 架构。
 
 APK 已内置 `libs/hexagon/` 中的一份 Android FastRPC 接口库与各架构的 DSP 算子库。Linux 重编时，设置 `MNN_DIR` 为发版流程锁定的 MNN 源码、`HEXAGON_SDK_ROOT` 为 SDK 根目录。SDK 6.4.0.2 可执行 `bash tools/hexagon/build-ops.sh v73 v75 v79 v81`；v83 和 v85 使用 SDK 6.7.0.0 及其 `HEXAGON_TOOLS_ROOT=…/tools/HEXAGON_Tools/21.0.04`，执行 `bash tools/hexagon/build-ops.sh v83 v85`。设置 `ANDROID_NDK_HOME`（r28c）可同时重编 Android 接口库。`python3 tools/hexagon/verify.py <APK>` 可验证包内全部 DSP 架构。
+
+`v75` 构建会应用 `tools/hexagon/worker-pool-v75.patch`，为 FastRPC 调用线程与 HMX 队列预留 DSP 硬件线程。实机联调时可在 DSP 日志中搜索 `LocalAiNotif v75 DSP workers`，核对探测值 `detected` 和实际启用数 `active`。
 
 ### 第三步：按需调整功能与入口
 - **AI 摘要 / 重要通知**：默认开启并对全部应用生效，可在首页一键开关或进入「摘要触发设置」调整触发参数。
