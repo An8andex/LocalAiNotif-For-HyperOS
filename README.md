@@ -26,7 +26,7 @@
 
 ### 使用系统端侧 MiMo
 
-支持端侧 MiMo 的设备可以在模块设置中切换推理引擎。请在 LSPosed 中启用小米 AI 服务（`com.xiaomi.aiservice`）作用域，重启设备使 Hook 生效，再选择 MiMo。通知摘要、长通知概括和通知分类随后交给系统自带的离线 LLMKit，无需下载模块的 Qwen 模型。设备需已安装兼容的小米 AI 服务及其端侧模型。默认使用 MNN，原有的硬件加速设置继续生效。
+搭载玄戒芯片的设备可以在模块设置中选择小米 MiMo。请在 LSPosed 中启用小米 AI 服务（`com.xiaomi.aiservice`）作用域，重启设备使 Hook 生效，再选择 MiMo。通知摘要、长通知概括和通知分类随后交给系统自带的离线 LLMKit，无需下载模块的 Qwen 模型。设备需已安装兼容的小米 AI 服务及其端侧模型。默认使用 MNN，原有的硬件加速设置继续生效。
 
 ### 第三方模块兼容（HyperMusicCover）
 

@@ -503,16 +503,23 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         content.addView(HyperSettingsUi.createSmallTitle(
                 this, mPalette, "本地模型", 20));
         LinearLayout modelCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
+        boolean mimoSupported = Config.supportsMimoBackend();
         mBackendRow = HyperSettingsUi.createNavRow(
                 this,
                 mPalette,
                 "推理后端",
-                "每次请求都使用所选的本地模型。",
+                mimoSupported ? "每次请求都使用所选的本地模型。" : "小米 MiMo 仅支持玄戒芯片设备。",
                 inferenceEngineLabel(mInferenceEngine),
                 false,
                 true,
                 false);
-        mBackendRow.row.setOnClickListener(v -> showInferenceEngineDialog());
+        if (mimoSupported) {
+            mBackendRow.row.setOnClickListener(v -> showInferenceEngineDialog());
+        } else {
+            mBackendRow.row.setClickable(false);
+            mBackendRow.row.setFocusable(false);
+            mBackendRow.chevron.setVisibility(View.GONE);
+        }
         modelCard.addView(mBackendRow.row);
         modelCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 

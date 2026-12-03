@@ -1,5 +1,9 @@
 package io.github.internetbugs.localainotif;
 
+import android.os.Build;
+
+import java.util.Locale;
+
 public final class Config {
     public static final String AUTHORITY = "io.github.internetbugs.localainotif.provider";
     public static final String LOG_PROVIDER_AUTHORITY = "io.github.internetbugs.localainotif.logprovider";
@@ -136,7 +140,33 @@ public final class Config {
     }
 
     static String sanitizeInferenceEngine(String raw) {
-        return isMimoBackend(raw) ? INFERENCE_BACKEND_MIMO : DEFAULT_INFERENCE_ENGINE;
+        return isMimoBackend(raw) && supportsMimoBackend()
+                ? INFERENCE_BACKEND_MIMO : DEFAULT_INFERENCE_ENGINE;
+    }
+
+    static boolean supportsMimoBackend() {
+        return isXringDevice(Build.MANUFACTURER, Build.DEVICE,
+                Build.SOC_MODEL, Build.HARDWARE, Build.BOARD);
+    }
+
+    static boolean isXringDevice(String manufacturer, String device, String... platformIds) {
+        if (!"Xiaomi".equalsIgnoreCase(manufacturer)) return false;
+        for (String platformId : platformIds) {
+            if (platformId == null) continue;
+            String id = platformId.trim().toLowerCase(Locale.ROOT);
+            if (id.equals("o1_asic") || id.equals("o3")
+                    || id.equals("xring") || id.startsWith("xring ")
+                    || id.startsWith("xring_") || id.startsWith("xring-")
+                    || id.startsWith("xiaomi xring ") || id.startsWith("玄戒")) {
+                return true;
+            }
+        }
+        // Known XRING devices can report generic platform IDs on some builds.
+        if (device == null) return false;
+        return switch (device) {
+            case "dijun", "jinghu", "violin", "lhasa", "yingtian" -> true;
+            default -> false;
+        };
     }
 
     static boolean isMimoBackend(String raw) {

@@ -15,10 +15,27 @@ public final class MiMoWorkerContractTest {
     }
 
     public static void main(String[] args) throws Exception {
-        require("MiMo is opt-in and unavailable preferences retain MNN",
-                "mimo".equals(Config.sanitizeInferenceEngine("mimo"))
+        require("MiMo honors XRING SoC and board identifiers",
+                Config.isXringDevice("Xiaomi", "unknown", "Xiaomi XRING O1")
+                        && Config.isXringDevice("Xiaomi", "unknown", "O1_asic")
+                        && Config.isXringDevice("Xiaomi", "unknown", "O3")
+                        && Config.isXringDevice("Xiaomi", "unknown", "玄戒 O3"));
+        require("known Xiaomi XRING devices work with generic hardware identifiers",
+                Config.isXringDevice("Xiaomi", "dijun", "unknown")
+                        && Config.isXringDevice("Xiaomi", "jinghu", "unknown")
+                        && Config.isXringDevice("Xiaomi", "violin", "unknown")
+                        && Config.isXringDevice("Xiaomi", "lhasa", "unknown")
+                        && Config.isXringDevice("Xiaomi", "yingtian", "unknown"));
+        require("Snapdragon, Dimensity and unknown devices are ineligible for MiMo",
+                !Config.isXringDevice("Xiaomi", "dada", "SM8750", "qcom", "sun")
+                        && !Config.isXringDevice("Xiaomi", "rothko", "MT6989", "mt6989")
+                        && !Config.isXringDevice("Other", "dijun", "unknown")
+                        && !Config.isXringDevice("Xiaomi", null, "unknown"));
+        require("MiMo preferences fall back to MNN on unsupported hardware",
+                "mnn".equals(Config.sanitizeInferenceEngine("mimo"))
                         && "mnn".equals(Config.sanitizeInferenceEngine(null))
-                        && "mnn".equals(Config.sanitizeInferenceEngine("unknown")));
+                        && "mnn".equals(Config.sanitizeInferenceEngine("unknown"))
+                        && "mnn".equals(Config.sanitizeInferenceEngine("mnn")));
         require("model selection preserves the upstream accelerator preference",
                 "inference_backend".equals(Config.KEY_INFERENCE_BACKEND)
                         && !Config.KEY_INFERENCE_BACKEND.equals(Config.KEY_INFERENCE_ENGINE)
