@@ -160,6 +160,7 @@ final class SystemUiPrioritySection {
 
         hookPromotion(module, loader);
         hookMergedCardLayout(module, loader);
+        hookNativeChildrenUpdate(module, loader);
         module.hook(drawChild).intercept(chain -> {
             PrioritySectionFrame frame = activeFrames.get(chain.getThisObject());
             if (frame == null || !frame.isFooter(chain.getArg(1))) return chain.proceed();
@@ -699,6 +700,22 @@ final class SystemUiPrioritySection {
         if (shadeRevealAnimator != null) {
             shadeRevealAnimator.updateMembership(
                     stackRoot, existing != null ? existing.header() : null, rows, ordinaryRows);
+        }
+    }
+
+    private void hookNativeChildrenUpdate(ModuleMain module, ClassLoader loader) {
+        try {
+            Class<?> injector = loader.loadClass(NOTIFICATION + "stack.NotificationStackScrollLayoutInjector");
+            Field layout = requireField(injector, "layout");
+            Method update = requireMethod(injector, "access$performChildrenUpdate", injector);
+            module.hook(update).intercept(chain -> {
+                Object result = chain.proceed();
+                PrioritySectionFrame frame = activeFrames.get(layout.get(chain.getArg(0)));
+                if (frame != null) frame.afterNativeChildrenUpdate();
+                return result;
+            });
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            DiagnosticLog.xposed(module, Log.WARN, TAG, "Could not hook native notification layout update", e);
         }
     }
 

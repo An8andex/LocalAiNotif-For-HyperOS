@@ -19,6 +19,7 @@ import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.view.animation.AnimationUtils;
 import android.view.animation.PathInterpolator;
 import android.widget.TextView;
 
@@ -149,6 +150,7 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
     // Optional row / background reflection handles (resolved lazily, fail-open)
     private boolean rowMetaLookupDone;
     private Method getRadiusTopMethod;
+    private Method getSwipeTranslationMethod;
     private Method getRadiusBottomMethod;
     private Method isPinnedMethod;
     private Method isGroupExpandedMethod;
@@ -237,6 +239,7 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
     private ViewGroup stack;
     private boolean stackOrigClipChildren = true;
     private ViewTreeObserver observer;
+    private long lastPreDrawFrameTimeMs = Long.MIN_VALUE;
     private List<View> rows = List.of();
 
     private int alpha;
@@ -516,6 +519,7 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
         ViewGroup previous = stack;
         if (observer != null && observer.isAlive()) observer.removeOnPreDrawListener(this);
         observer = null;
+        lastPreDrawFrameTimeMs = Long.MIN_VALUE;
         stack = null;
         if (previous != null) previous.setClipChildren(stackOrigClipChildren);
         releaseSlots();
@@ -769,6 +773,20 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
 
     @Override
     public boolean onPreDraw() {
+        lastPreDrawFrameTimeMs = AnimationUtils.currentAnimationTimeMillis();
+        syncFrame();
+        return true;
+    }
+
+    void afterNativeChildrenUpdate() {
+        // HyperOS can apply its child states in another pre-draw listener.
+        // If it ran after ours, refresh before the stack records its display list.
+        if (lastPreDrawFrameTimeMs == AnimationUtils.currentAnimationTimeMillis()) {
+            syncFrame();
+        }
+    }
+
+    private void syncFrame() {
         int previousAlpha = alpha;
         float previousFooterOffsetX = footerOffsetX;
         float previousFooterOffsetY = footerOffsetY;
@@ -836,7 +854,6 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
         } else {
             alpha = nextAlpha;
         }
-        return true;
     }
 
     private void clearFrameVisuals() {
@@ -873,10 +890,9 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
             View row = rows.get(i);
             if (row == null || isPinnedRow(row)) continue;
             float rowAlpha = getDrawnAlpha(row);
-            if (rowAlpha < 0.06f) continue;
+            // Native rows are already drawable at the beginning of their fade-in.
+            if (rowAlpha <= 0f) continue;
             if (!getVisibleBounds(row, scratchRect, true)) continue;
-            if (scratchRect.width() < row.getWidth() * 0.65f) continue;
-            if (scratchRect.height() < 12f * density) continue;
 
             ensureRowMetaLookup(row);
             if (visibleCount == visibleSlots.size()) visibleSlots.add(acquireSlot());
@@ -893,7 +909,10 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
             slot.scaleX = invokeFloatGetter(sGetViewSuperScaleXMethod, row, row.getScaleX());
             slot.scaleY = invokeFloatGetter(sGetViewSuperScaleYMethod, row, row.getScaleY());
             resolveCardRadii(row, slot);
-            slot.swiping = Math.abs(slot.translationX) > swipeThreshPx;
+            // The rendered X also includes HyperOS panel entry motion. Read the same
+            // swipe translation that NotificationSwipeHelper uses.
+            float swipeTranslation = invokeFloatGetter(getSwipeTranslationMethod, row, row.getTranslationX());
+            slot.swiping = Math.abs(swipeTranslation) > swipeThreshPx;
             slot.expandedGroup = isExpandedGroupRow(row);
 
             if (!slot.bounds.equals(scratchRect) || prevTopR != slot.topRadius
@@ -962,7 +981,7 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
             restoreAllManagedBackgrounds();
             footerDrawnVisible = false;
             mergedVisible = false;
-            return Math.round(255f * maxRowAlpha);
+            return Math.max(1, Math.round(255f * maxRowAlpha));
         }
 
         // Compute unified merged card bounding box: [firstDocked.top .. lastDocked.bottom + footerH]
@@ -1041,7 +1060,7 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
         // Compute internal hairline dividers between docked rows (and expanded group children)
         buildInternalDividers(cardLeft, cardRight);
 
-        return Math.round(255f * Math.max(mergedAlpha, maxRowAlpha));
+        return Math.max(1, Math.round(255f * Math.max(mergedAlpha, maxRowAlpha)));
     }
 
     private void rebuildMergedGeometry() {
@@ -1796,6 +1815,7 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
         rowMetaLookupDone = true;
         Class<?> cls = row.getClass();
         getRadiusTopMethod = ModuleMain.findMethod(cls, "getCurrentBackgroundRadiusTop");
+        getSwipeTranslationMethod = ModuleMain.findMethod(cls, "getTranslation");
         getRadiusBottomMethod = ModuleMain.findMethod(cls, "getCurrentBackgroundRadiusBottom");
         isPinnedMethod = ModuleMain.findMethod(cls, "isPinned");
         isGroupExpandedMethod = ModuleMain.findMethod(cls, "isGroupExpanded");
@@ -1978,17 +1998,18 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
         return (float) getSuperAlpha.invoke(view) * (float) getSuperTransitionAlpha.invoke(view);
     }
 
-    private boolean getVisibleBounds(View child, RectF result, boolean useCardInset)
+    private boolean getVisibleBounds(View child, RectF result, boolean notificationRow)
             throws ReflectiveOperationException {
         if (child == null || child.getParent() != stack || child.getVisibility() != View.VISIBLE
                 || child.getAlpha() <= 0f || child.getWidth() <= 0) return false;
         int height = (int) getClipHeight.invoke(child);
-        if (height <= 0) return false;
+        // Check the native clip before the shade's entry scale shrinks the mapped bounds.
+        if (height <= 0 || (notificationRow && height < 12f * density)) return false;
         int top = Math.max(0, Math.max((int) getClipTopAmount.invoke(child),
                 (int) getTopOverlap.invoke(child)));
         float left = 0f;
         float right = child.getWidth();
-        if (useCardInset && backgroundNormalField != null) {
+        if (notificationRow && backgroundNormalField != null) {
             try {
                 Object bgObj = backgroundNormalField.get(child);
                 if (bgObj instanceof View bg && bg.getParent() == child
