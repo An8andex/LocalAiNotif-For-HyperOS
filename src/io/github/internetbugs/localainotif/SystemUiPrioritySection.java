@@ -3,10 +3,12 @@ package io.github.internetbugs.localainotif;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.RenderNode;
 import android.graphics.Typeface;
 import android.service.notification.StatusBarNotification;
@@ -163,12 +165,13 @@ final class SystemUiPrioritySection {
         hookNativeChildrenUpdate(module, loader);
         module.hook(drawChild).intercept(chain -> {
             PrioritySectionFrame frame = activeFrames.get(chain.getThisObject());
-            if (frame == null || !frame.isFooter(chain.getArg(1))) return chain.proceed();
+            if (frame == null) return chain.proceed();
+            if (!frame.isFooter(chain.getArg(1))) return chain.proceed();
             if (!frame.isFooterVisible()) return false;
             Canvas canvas = (Canvas) chain.getArg(0);
             int saved = canvas.save();
             try {
-                canvas.translate(frame.footerOffsetX(), frame.footerOffsetY());
+                frame.positionFooter(canvas);
                 return chain.proceed();
             } finally {
                 canvas.restoreToCount(saved);
@@ -854,7 +857,8 @@ final class SystemUiPrioritySection {
         // 3. Airtight host backdrop locking & suppressed background blocking across all HyperOS animators
         try {
             Class<?> expViewClass = loader.loadClass(NOTIFICATION + "row.ExpandableView");
-            Method updateClipping = requireMethod(expViewClass, "updateClipping");
+            Class<?> rowClass = loader.loadClass(NOTIFICATION + "row.ExpandableNotificationRow");
+            Method updateClipping = requireMethod(rowClass, "updateClipping");
             module.hook(updateClipping).intercept(chain -> {
                 Object result = chain.proceed();
                 if (chain.getThisObject() instanceof View v) {
@@ -872,15 +876,27 @@ final class SystemUiPrioritySection {
                 return result;
             });
 
-            // Hard draw-time suppression: suppressed NotificationBackgroundViews NEVER enter RenderNode tree
+            // Suppress duplicate backdrops and clip the host content separately from its backdrop.
             Class<?> expOutlineClass = loader.loadClass(NOTIFICATION + "row.ExpandableOutlineView");
             Method rowDrawChild = requireMethod(expOutlineClass, "drawChild",
                     Canvas.class, View.class, long.class);
             module.hook(rowDrawChild).intercept(chain -> {
-                if (PrioritySectionFrame.isSuppressedBackground(chain.getArg(1))) {
-                    return false;
+                Object child = chain.getArg(1);
+                if (PrioritySectionFrame.isSuppressedBackground(child)) return false;
+                if (!(chain.getThisObject() instanceof View row)) return chain.proceed();
+                int contentBottom = PrioritySectionFrame.hostContentBottomFor(row, child);
+                PrioritySectionFrame frame = activeFrames.get(row.getParent());
+                Path occlusion = frame == null ? null : frame.stackedContentOcclusion(row, child);
+                if (contentBottom <= 0 && occlusion == null) return chain.proceed();
+                Canvas canvas = (Canvas) chain.getArg(0);
+                int saved = canvas.save();
+                try {
+                    if (contentBottom > 0) canvas.clipRect(0, 0, row.getWidth(), contentBottom);
+                    if (occlusion != null) canvas.clipOutPath(occlusion);
+                    return chain.proceed();
+                } finally {
+                    canvas.restoreToCount(saved);
                 }
-                return chain.proceed();
             });
 
             Class<?> nbvBaseClass = loader.loadClass(
@@ -1002,7 +1018,6 @@ final class SystemUiPrioritySection {
                 DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to hook stackingOutlineProvider for priority merge", t);
             }
 
-            Class<?> rowClass = loader.loadClass(NOTIFICATION + "row.ExpandableNotificationRow");
             Field bgField = requireField(rowClass, "mBackgroundNormal");
             Method updateGroupBg = requireMethod(rowClass, "updateBackgroundForGroupState");
             module.hook(updateGroupBg).intercept(chain -> {
@@ -1259,11 +1274,18 @@ final class SystemUiPrioritySection {
                         float origY = (float) chain.getArg(1);
                         float origH = (float) chain.getArg(2);
                         float footerReserve = frame.footerHeightReserveForDockedTail(view, origH, bigNotifH);
+                        float stackingBottom = Float.NaN;
+                        if (frame.isPriorityRow(view)) {
+                            stackingBottom = readStackingBottom(interactor, stackingBoundaryField,
+                                    stackingHeight1Field, stackingHeight2Field,
+                                    ambientLazyField, lazyGetMethod, ambientStackYField);
+                            if (ambientLazyField != null && lazyGetMethod != null && ambientStackYField != null) {
+                                frame.recordStackingBottom(stackingBottom);
+                            }
+                        }
                         if (footerReserve > 0f) {
                             float minReadableH = frame.minReadableHeightForTail(view, origH);
-                            float availableH = readAvailableHeightAboveStackingBottom(
-                                    interactor, origY, stackingBoundaryField, stackingHeight1Field,
-                                    stackingHeight2Field, ambientLazyField, lazyGetMethod, ambientStackYField);
+                            float availableH = stackingBottom - origY;
                             float safeReserve;
                             if (!Float.isNaN(availableH)) {
                                 safeReserve = PrioritySectionFrame.computeSafeFooterReserveFromAvailable(
@@ -1286,12 +1308,14 @@ final class SystemUiPrioritySection {
                                 safeReserve = PrioritySectionFrame.computeSafeFooterReserve(
                                         footerReserve, probeEmpty, probeClip);
                             }
-                            frame.recordTailFooterReserve(view, safeReserve);
-                            if (safeReserve > 0.5f) {
+                            // A partial reservation clips the body and still cannot fit the label.
+                            float appliedReserve = safeReserve >= footerReserve ? footerReserve : 0f;
+                            frame.recordTailFooterReserve(view, appliedReserve);
+                            if (appliedReserve > 0f) {
                                 return chain.proceed(new Object[]{
                                         view,
                                         origY,
-                                        origH + safeReserve,
+                                        origH + appliedReserve,
                                         chain.getArg(3),
                                         chain.getArg(4)
                                 });
@@ -1336,8 +1360,8 @@ final class SystemUiPrioritySection {
         }
     }
 
-    private static float readAvailableHeightAboveStackingBottom(
-            Object interactor, float origY,
+    private static float readStackingBottom(
+            Object interactor,
             Field boundaryField, Field height1Field, Field height2Field,
             Field ambientLazyField, Method lazyGetMethod, Field stackYField) {
         if (interactor == null || boundaryField == null || height1Field == null || height2Field == null) {
@@ -1356,7 +1380,7 @@ final class SystemUiPrioritySection {
                     stackY = stackYField.getFloat(ambient);
                 }
             }
-            return stackingBottom - (origY - stackY);
+            return stackingBottom + stackY;
         } catch (Throwable ignored) {
             return Float.NaN;
         }
@@ -1403,6 +1427,7 @@ final class SystemUiPrioritySection {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         header.setClickable(false);
         header.setFocusable(false);
+        header.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         setHeaderVisible.invoke(header, true, false);
         PrioritySectionFrame frame = new PrioritySectionFrame(header, contents, footerView, getClipHeight,
                 getClipTopAmount, getTopOverlap, getSuperAlpha, getSuperTransitionAlpha, getIsExpanded);
@@ -1628,9 +1653,10 @@ final class SystemUiPrioritySection {
      */
     static final class ReduceLockPillView extends View implements android.view.ViewTreeObserver.OnPreDrawListener {
         private final View header;
-        private final int[] location = new int[2];
+        private final Matrix placementMatrix = new Matrix();
+        private final RectF placement = new RectF();
         private View mediaHeader;
-        private ReduceLockPillView coverLabel;
+        private ReduceLockPillView floatingLabel;
         private final Path logoPath = new Path();
         private final Paint logoPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1672,14 +1698,25 @@ final class SystemUiPrioritySection {
 
         @Override protected void onDetachedFromWindow() {
             if (header != null) getViewTreeObserver().removeOnPreDrawListener(this);
-            removeCoverLabel();
+            removeFloatingLabel();
             mediaHeader = null;
             super.onDetachedFromWindow();
         }
 
         @Override public boolean onPreDraw() {
-            if (HyperMusicCoverDate.isModuleLoaded() && SystemUiReduceInterruptions.lockPillShowing()
-                    && header.getParent() instanceof ViewGroup stack && stack.getParent() instanceof ViewGroup host) {
+            if (!SystemUiReduceInterruptions.lockPillShowing() || getWidth() == 0
+                    || !(header.getParent() instanceof ViewGroup stack)
+                    || !(stack.getParent() instanceof ViewGroup host)) {
+                removeFloatingLabel();
+                return true;
+            }
+            mapToHost(this, host, 0f, 0f, getWidth(), getHeight());
+            float x = placement.left;
+            float y = placement.top;
+            float originalY = y;
+            float labelAlpha = header.getAlpha() * stack.getAlpha();
+            boolean aboveMedia = false;
+            if (HyperMusicCoverDate.isModuleLoaded()) {
                 if (mediaHeader == null || mediaHeader.getParent() != stack) {
                     mediaHeader = null;
                     for (int i = 0; i < stack.getChildCount(); i++) {
@@ -1691,34 +1728,61 @@ final class SystemUiPrioritySection {
                     }
                 }
                 if (mediaHeader != null && mediaHeader.isShown() && mediaHeader.getAlpha() > 0f
-                        && mediaHeader.getHeight() > 0 && stack.getAlpha() > 0f && getWidth() > 0) {
-                    // HyperMusicCover can clip the whole section header. Draw the same label in
-                    // the stack's parent so its visible and touch bounds both sit above the card.
-                    if (coverLabel == null || coverLabel.getParent() != host) {
-                        removeCoverLabel();
-                        coverLabel = new ReduceLockPillView(getContext(), null);
-                        coverLabel.setOnClickListener(v -> SystemUiReduceInterruptions.requestLockReveal());
-                        host.addView(coverLabel, getWidth(), getHeight());
-                    }
-                    mediaHeader.getLocationOnScreen(location);
-                    int x = location[0] + (mediaHeader.getWidth() - getWidth()) / 2;
-                    int y = location[1] - dp(getContext(), 12) - getHeight();
-                    host.getLocationOnScreen(location);
-                    coverLabel.setX(x - location[0]);
-                    coverLabel.setY(y - location[1]);
-                    coverLabel.setAlpha(mediaHeader.getAlpha() * stack.getAlpha());
-                    coverLabel.setClickable(isClickable());
-                    setVisibility(INVISIBLE);
-                    return true;
+                        && mediaHeader.getHeight() > 0 && stack.getAlpha() > 0f) {
+                    mapToHost(mediaHeader, host, 0f, 0f, mediaHeader.getWidth(), 0f);
+                    x = placement.centerX() - getWidth() / 2f;
+                    y = placement.top - dp(getContext(), 12) - getHeight();
+                    labelAlpha = mediaHeader.getAlpha() * stack.getAlpha();
+                    aboveMedia = true;
                 }
             }
-            removeCoverLabel();
+
+            SystemUiPrioritySection section = sInstance;
+            PrioritySectionFrame frame = section == null ? null : section.activeFrames.get(stack);
+            float cardTop = frame == null ? Float.POSITIVE_INFINITY : frame.firstVisiblePriorityTop();
+            if (Float.isFinite(cardTop) && header.isShown()) {
+                // Full-screen AOD scales the stack and offsets it for burn-in protection.
+                mapToHost(stack, host, 0f, cardTop, stack.getWidth(), cardTop);
+                float maxY = placement.top - dp(getContext(), 4) - getHeight() + padBottom;
+                y = Math.min(y, maxY);
+            }
+            if (aboveMedia || y < originalY - 0.5f) {
+                // The notification stack clips content above the injected header.
+                showFloatingLabel(host, x, y, labelAlpha);
+            } else {
+                removeFloatingLabel();
+            }
             return true;
         }
 
-        private void removeCoverLabel() {
-            if (coverLabel != null && coverLabel.getParent() instanceof ViewGroup parent) parent.removeView(coverLabel);
-            coverLabel = null;
+        private void mapToHost(View source, ViewGroup host, float left, float top, float right, float bottom) {
+            placementMatrix.reset();
+            source.transformMatrixToGlobal(placementMatrix);
+            host.transformMatrixToLocal(placementMatrix);
+            placement.set(left, top, right, bottom);
+            placementMatrix.mapRect(placement);
+            placement.offset(host.getScrollX(), host.getScrollY());
+        }
+
+        private void showFloatingLabel(ViewGroup host, float x, float y, float alpha) {
+            if (floatingLabel == null || floatingLabel.getParent() != host) {
+                removeFloatingLabel();
+                floatingLabel = new ReduceLockPillView(getContext(), null);
+                floatingLabel.setOnClickListener(v -> performClick());
+                host.addView(floatingLabel, getWidth(), getHeight());
+            }
+            floatingLabel.setX(x);
+            floatingLabel.setY(y);
+            floatingLabel.setAlpha(alpha);
+            floatingLabel.setClickable(isClickable());
+            if (getVisibility() != INVISIBLE) setVisibility(INVISIBLE);
+        }
+
+        private void removeFloatingLabel() {
+            if (floatingLabel != null && floatingLabel.getParent() instanceof ViewGroup parent) {
+                parent.removeView(floatingLabel);
+            }
+            floatingLabel = null;
             if (getVisibility() != VISIBLE) setVisibility(VISIBLE);
         }
 
