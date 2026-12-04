@@ -3,6 +3,7 @@ package io.github.internetbugs.localainotif;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.animation.ValueAnimator;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
@@ -83,6 +84,7 @@ final class CardGlowRim {
             }
             dark = darkSurface;
             rim.refresh();
+            rim.setAnimating(visible && ValueAnimator.areAnimatorsEnabled());
         }
 
         void clear() {
@@ -95,6 +97,7 @@ final class CardGlowRim {
                 previous.refresh();
                 return;
             }
+            previous.setAnimating(false);
             View card = previous.card.get();
             if (card != null && ACTIVE.get(card) == previous) {
                 ACTIVE.remove(card);
@@ -118,10 +121,18 @@ final class CardGlowRim {
     private final Matrix cardToGlobal = new Matrix();
     private final Matrix globalToCard = new Matrix();
     private final Matrix rowToCard = new Matrix();
+    private final Matrix sweepMatrix = new Matrix();
+    private float sweepPhase;
+    private float sweepCenterX;
+    private float sweepCenterY;
+    private ValueAnimator sweepAnimator;
+    private boolean animating;
     private Binding group;
     private Binding recap;
     private Face preparedFace;
     private Face paintedFace;
+    /** One full turn of the gradient; slow enough to read as a living sheen, not a spinner. */
+    private static final long SWEEP_PERIOD_MS = 7_200L;
 
     private CardGlowRim(View row, View card) {
         this.row = new WeakReference<>(row);
@@ -155,16 +166,52 @@ final class CardGlowRim {
             setPath(halo, CardGlowGeometry.inside(face.bounds, face.topRadius, face.bottomRadius, glowWidth));
             setPath(edge, CardGlowGeometry.inside(face.bounds, face.topRadius, face.bottomRadius, edgeWidth));
             var bounds = face.bounds;
-            paint.setShader(new SweepGradient((bounds.left() + bounds.right()) / 2f,
-                    (bounds.top() + bounds.bottom()) / 2f, face.dark ? DARK_COLORS : LIGHT_COLORS, null));
+            sweepCenterX = (bounds.left() + bounds.right()) / 2f;
+            sweepCenterY = (bounds.top() + bounds.bottom()) / 2f;
+            paint.setShader(new SweepGradient(sweepCenterX, sweepCenterY,
+                    face.dark ? DARK_COLORS : LIGHT_COLORS, null));
         }
         if (edge.isEmpty()) return;
+        if (paint.getShader() != null) {
+            sweepMatrix.reset();
+            if (animating && sweepPhase != 0f) {
+                sweepMatrix.setRotate(sweepPhase * 360f, sweepCenterX, sweepCenterY);
+            }
+            paint.getShader().setLocalMatrix(sweepMatrix);
+        }
+        // The sheen breathes while it turns, so the rim reads as light rather than a static border.
+        float breath = animating ? 0.82f + 0.18f * (float) Math.sin(sweepPhase * Math.PI * 2f) : 1f;
         paint.setStrokeWidth(glowWidth);
-        paint.setAlpha(face.dark ? 60 : 48);
+        paint.setAlpha(Math.round((face.dark ? 60 : 48) * breath));
         canvas.drawPath(halo, paint);
         paint.setStrokeWidth(edgeWidth);
-        paint.setAlpha(face.dark ? 225 : 205);
+        paint.setAlpha(Math.round((face.dark ? 225 : 205) * (0.88f + 0.12f * breath)));
         canvas.drawPath(edge, paint);
+    }
+
+    /** Drives the gradient rotation. Only runs while the rim is actually visible. */
+    private void setAnimating(boolean on) {
+        if (on == animating) return;
+        animating = on;
+        if (on) {
+            if (sweepAnimator == null) {
+                sweepAnimator = ValueAnimator.ofFloat(0f, 1f);
+                sweepAnimator.setDuration(SWEEP_PERIOD_MS);
+                sweepAnimator.setRepeatCount(ValueAnimator.INFINITE);
+                sweepAnimator.setInterpolator(new android.view.animation.LinearInterpolator());
+                sweepAnimator.addUpdateListener(animation -> {
+                    sweepPhase = (float) animation.getAnimatedValue();
+                    View view = card.get();
+                    if (view != null) view.invalidate();
+                });
+            }
+            if (!sweepAnimator.isStarted()) sweepAnimator.start();
+        } else {
+            if (sweepAnimator != null) sweepAnimator.cancel();
+            sweepPhase = 0f;
+            View view = card.get();
+            if (view != null) view.invalidate();
+        }
     }
 
     private void setPath(Path path, CardGlowGeometry.Stroke stroke) {
