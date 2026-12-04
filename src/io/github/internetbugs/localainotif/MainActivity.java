@@ -800,7 +800,9 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     private void renderReduceSubtitle() {
         if (mReduceRow == null) return;
         boolean modelReady = mLastConfig != null && mLastConfig.getBoolean(Config.KEY_MODEL_READY);
-        if (!modelReady) {
+        if (Config.isRemoteBackend(mInferenceEngine)) {
+            mReduceRow.summary.setText("使用系统勿扰规则。第三方 API 模式不进行通知分类。");
+        } else if (!modelReady) {
             mReduceRow.summary.setText(Config.isMimoBackend(mInferenceEngine)
                     ? "使用系统勿扰规则。系统 MiMo 就绪后可智能放行重要通知。"
                     : "使用系统勿扰规则。下载模型后可智能放行重要通知。");
@@ -878,7 +880,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     private void setInferenceEngineVisual(String backend) {
         mInferenceEngine = Config.sanitizeInferenceEngine(backend);
         if (mMnnBackendRow != null) {
-            int visibility = Config.isMimoBackend(mInferenceEngine) ? View.GONE : View.VISIBLE;
+            int visibility = Config.runsLocalModel(mInferenceEngine) ? View.VISIBLE : View.GONE;
             mMnnBackendRow.row.setVisibility(visibility);
             mMnnBackendDivider.setVisibility(visibility);
         }
@@ -892,8 +894,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     }
 
     private static String inferenceEngineLabel(String backend) {
-        return Config.isMimoBackend(backend)
-                ? "小米 MiMo（系统模型）" : "MNN 本地模型";
+        if (Config.isRemoteBackend(backend)) return Config.inferenceEngineLabel(backend);
+        return Config.isMimoBackend(backend) ? "小米 MiMo（系统模型）" : "MNN 本地模型";
     }
 
     private void saveInferenceEngine(String target, String previous) {
@@ -1336,11 +1338,13 @@ public final class MainActivity extends Activity implements ModelDownloadManager
 
     private void renderAlwaysLoadSubtitle(boolean alwaysLoad) {
         if (mAlwaysLoadRow == null) return;
-        boolean mimo = Config.isMimoBackend(mInferenceEngine);
-        mAlwaysLoadRow.row.setClickable(!mimo && !mAlwaysLoadBusy && !mBackendBusy);
-        mAlwaysLoadRow.row.setAlpha(mimo ? 0.62f : 1.0f);
-        if (mimo) {
-            mAlwaysLoadRow.summary.setText("系统 MiMo 由 HyperOS 管理，无需模块保持模型常驻。");
+        boolean mnn = Config.runsLocalModel(mInferenceEngine);
+        mAlwaysLoadRow.row.setClickable(mnn && !mAlwaysLoadBusy && !mBackendBusy);
+        mAlwaysLoadRow.row.setAlpha(mnn ? 1.0f : 0.62f);
+        if (!mnn) {
+            mAlwaysLoadRow.summary.setText(Config.isRemoteBackend(mInferenceEngine)
+                    ? "第三方 API 模式不加载本地模型。"
+                    : "系统 MiMo 由 HyperOS 管理，无需模块保持模型常驻。");
             return;
         }
         boolean modelReady = mLastConfig != null && mLastConfig.getBoolean(Config.KEY_MODEL_READY);
@@ -1394,6 +1398,23 @@ public final class MainActivity extends Activity implements ModelDownloadManager
 
     private void renderModelEntry() {
         if (mModelRow == null) return;
+        if (Config.isRemoteBackend(mInferenceEngine)) {
+            boolean ready = mLastConfig != null
+                    && Config.isRemoteBackend(mLastConfig.getString(Config.KEY_INFERENCE_ENGINE))
+                    && mLastConfig.getBoolean(Config.KEY_SUMMARY_READY);
+            mModelRow.row.setOnClickListener(v -> startActivity(new Intent(this, ApiSettingsActivity.class)));
+            mModelRow.row.setFocusable(true);
+            mModelRow.chevron.setVisibility(View.VISIBLE);
+            mModelRow.title.setText("API 状态");
+            mModelRow.statusDot.setVisibility(View.VISIBLE);
+            mModelRow.statusDot.setColor(ready ? mPalette.statusReady : mPalette.statusWarn);
+            mModelRow.value.setVisibility(View.VISIBLE);
+            mModelRow.value.setTextColor(ready ? mPalette.textSecondary : mPalette.accent);
+            mModelRow.value.setText(ready ? "已配置" : "待配置");
+            mModelRow.summary.setVisibility(View.VISIBLE);
+            mModelRow.summary.setText("管理服务地址、模型和密钥。");
+            return;
+        }
         if (Config.isMimoBackend(mInferenceEngine)) {
             String status = mLastConfig == null ? MiMoProtocol.DISCONNECTED
                     : mLastConfig.getString(MiMoProtocol.KEY_MODEL_STATUS, MiMoProtocol.DISCONNECTED);

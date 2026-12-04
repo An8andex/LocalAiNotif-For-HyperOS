@@ -4,7 +4,20 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-SCRATCH=${SCRATCH:-"$ROOT/.personal-test-scratch"}
+"${PYTHON:-python3}" - "$ROOT/AndroidManifest.xml" "$ROOT/src/io/github/internetbugs/localainotif/Config.java" <<'PY'
+import re, sys
+manifest, config = [open(p, encoding='utf-8').read() for p in sys.argv[1:]]
+def required(text, pattern, label):
+    if not re.search(pattern, text): raise SystemExit('missing '+label)
+required(manifest, r'android:versionCode="29"', 'versionCode=29 (use the v2.2.0-fix source checkout)')
+required(manifest, r'android:versionName="2\.2\.0-fix"', 'versionName=2.2.0-fix')
+required(manifest, r'android:allowBackup="false"', 'allowBackup=false')
+required(manifest, r'android:name="\.ApiSettingsActivity"\s+android:exported="false"', 'unexported ApiSettingsActivity')
+required(config, r'MODULE_VERSION_CODE\s*=\s*29\s*;', 'Config version code 29')
+required(config, r'MODULE_VERSION_NAME\s*=\s*"2\.2\.0-fix"\s*;', 'Config version name')
+PY
+
+SCRATCH_ROOT=${SCRATCH:-"$ROOT/.personal-test-scratch"}
 OUT_DIR=${OUT_DIR:-"$ROOT/.personal-test-output"}
 OFFICIAL_APK=${OFFICIAL_APK:-/root/.dsh/attachments/v1/files/11/1169225960fb6c96b9231c3d5a6b062f231483b520a8b22cdf65415fca410c73/LocalAiNotif-v2.2.0.apk}
 OFFICIAL_SHA256=1169225960fb6c96b9231c3d5a6b062f231483b520a8b22cdf65415fca410c73
@@ -29,25 +42,21 @@ need_file "$ZIPALIGN"; need_file "$AAPT2"; need_file "$D8"; need_file "$SIGNING_
 [ "$(uname -m)" = aarch64 ] || { [ -n "${AAPT2_COMPAT_ASSERTION:-}" ] || fail 'native ARM64 aapt2 required on non-ARM64 host; set AAPT2_COMPAT_ASSERTION to a verified XML-library assertion'; }
 [ -f "$ROOT/src/io/github/internetbugs/localainotif/ApiSettingsActivity.java" ] || fail 'ApiSettingsActivity.java is not present yet'
 
-rm -rf "$SCRATCH" "$OUT_DIR"
-mkdir -p "$SCRATCH/src" "$SCRATCH/res" "$SCRATCH/classes" "$SCRATCH/dex" "$SCRATCH/gen" "$OUT_DIR"
+
+mkdir -p -- "$SCRATCH_ROOT" "$OUT_DIR"
+SCRATCH_ROOT=$(cd -- "$SCRATCH_ROOT" && pwd -P)
+SCRATCH=$(mktemp -d "$SCRATCH_ROOT/localainotif-v220.XXXXXXXX")
+cleanup() {
+    if [[ "$(dirname -- "${SCRATCH:?}")" == "$SCRATCH_ROOT" && "$(basename -- "$SCRATCH")" == localainotif-v220.* ]]; then
+        rm -rf -- "$SCRATCH"
+    fi
+}
+trap cleanup EXIT
+mkdir -p "$SCRATCH/src" "$SCRATCH/res" "$SCRATCH/classes" "$SCRATCH/dex" "$SCRATCH/gen"
 cp -a "$ROOT/src/." "$SCRATCH/src/"
 cp -a "$ROOT/res/." "$SCRATCH/res/"
 cp -a "$ROOT/META-INF" "$SCRATCH/META-INF"
 cp "$ROOT/AndroidManifest.xml" "$SCRATCH/AndroidManifest.xml"
-cp "$ROOT/src/io/github/internetbugs/localainotif/Config.java" "$SCRATCH/src/io/github/internetbugs/localainotif/Config.java"
-"$PYTHON" - "$SCRATCH/AndroidManifest.xml" "$SCRATCH/src/io/github/internetbugs/localainotif/Config.java" <<'PY'
-import re, sys
-manifest, config = [open(p, encoding='utf-8').read() for p in sys.argv[1:]]
-def required(text, pattern, label):
-    if not re.search(pattern, text): raise SystemExit('missing '+label)
-required(manifest, r'android:versionCode="29"', 'versionCode=29')
-required(manifest, r'android:versionName="2\.2\.0-fix"', 'versionName=2.2.0-fix')
-required(manifest, r'android:allowBackup="false"', 'allowBackup=false')
-required(manifest, r'android:name="\.ApiSettingsActivity"\s+android:exported="false"', 'unexported ApiSettingsActivity')
-required(config, r'MODULE_VERSION_CODE\s*=\s*29\s*;', 'Config version code 29')
-required(config, r'MODULE_VERSION_NAME\s*=\s*"2\.2\.0-fix"\s*;', 'Config version name')
-PY
 
 "$AAPT2" compile --dir "$SCRATCH/res" -o "$SCRATCH/res.zip"
 "$AAPT2" link -I "$ANDROID_JAR" --manifest "$SCRATCH/AndroidManifest.xml" --java "$SCRATCH/gen" -o "$SCRATCH/unsigned.apk" "$SCRATCH/res.zip"
@@ -108,7 +117,7 @@ with zipfile.ZipFile(apk) as z:
                 data_offset=i.header_offset+30+name_len+extra_len
             if data_offset % 16 != 0: raise SystemExit('zip native data alignment failure: '+i.filename)
             blob=z.read(i)
-            if blob[:4] != b'\\x7fELF': raise SystemExit('native entry is not ELF: '+i.filename)
+            if blob[:4] != b'\x7fELF': raise SystemExit('native entry is not ELF: '+i.filename)
             cls, endian=blob[4], blob[5]
             if cls != 2 or endian != 1: raise SystemExit('expected ELF64 little-endian native: '+i.filename)
             phoff=struct.unpack_from('<Q',blob,32)[0]; phentsize,phnum=struct.unpack_from('<HH',blob,54)

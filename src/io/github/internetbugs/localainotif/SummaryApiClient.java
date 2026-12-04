@@ -1,7 +1,5 @@
 package io.github.internetbugs.localainotif;
 
-import android.content.Context;
-import android.content.SharedPreferences;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 
@@ -12,12 +10,14 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URL;
 import java.security.KeyStore;
 import java.util.regex.Pattern;
 
 /** Bounded OpenAI-compatible chat-completions client. Never logs request or credential data. */
 final class SummaryApiClient {
+    static final String KEY_ENCRYPTED = "api_key_encrypted";
     private static final String KEY_ALIAS = "localainotif-summary-api-v1";
     private static final int MAX_REQUEST_BYTES = 48 * 1024;
     private static final int MAX_RESPONSE_BYTES = 32 * 1024;
@@ -40,15 +40,32 @@ final class SummaryApiClient {
 
     private SummaryApiClient() {}
 
-    static String validateUrl(String raw) throws Exception {
+    static String validateUrl(String raw) {
         String value = raw == null ? "" : raw.trim();
         if (value.length() > 2048) throw new IllegalArgumentException("API URL too long");
-        URL url = new URL(value);
-        if (!"https".equalsIgnoreCase(url.getProtocol()) || url.getHost().isEmpty()
-                || url.getUserInfo() != null || url.getQuery() != null || url.getRef() != null) {
+        URI uri;
+        try {
+            uri = new URI(value);
+        } catch (java.net.URISyntaxException invalid) {
+            throw new IllegalArgumentException("Invalid API URL");
+        }
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+                || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null
+                || uri.getPort() == 0 || uri.getPort() > 65535) {
             throw new IllegalArgumentException("API URL must be HTTPS without credentials, query, or fragment");
         }
-        return url.toExternalForm();
+        String path = uri.getRawPath();
+        String origin = "https://" + uri.getRawAuthority();
+        if (path.isEmpty() || "/".equals(path)) return origin + "/v1/chat/completions";
+        if ("/v1".equals(path) || "/v1/".equals(path)) return origin + "/v1/chat/completions";
+        return origin + path;
+    }
+
+    static boolean sameOrigin(String first, String second) {
+        URI a = URI.create(first);
+        URI b = URI.create(second);
+        return a.getHost() != null && a.getHost().equalsIgnoreCase(b.getHost())
+                && (a.getPort() < 0 ? 443 : a.getPort()) == (b.getPort() < 0 ? 443 : b.getPort());
     }
 
     static String sanitizeNotification(String text) {
@@ -57,7 +74,7 @@ final class SummaryApiClient {
         return sanitized.length() > 6000 ? LlmEngine.clip(sanitized, 6000) : sanitized;
     }
 
-    static String summarize(Context context, Settings settings, String apiKey, String systemPrompt,
+    static String summarize(Settings settings, String apiKey, String systemPrompt,
             String userPrompt) throws Exception {
         if (apiKey == null || apiKey.isEmpty()) throw new IllegalStateException("API key is not configured");
         try {
@@ -89,7 +106,7 @@ final class SummaryApiClient {
         }
         byte[] payload = body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
         if (payload.length > MAX_REQUEST_BYTES) throw new IllegalArgumentException("request too large");
-        HttpURLConnection connection = (HttpURLConnection) new URL(settings.url).openConnection();
+        HttpURLConnection connection = (HttpURLConnection) new URL(validateUrl(settings.url)).openConnection();
         try {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
@@ -170,9 +187,7 @@ final class SummaryApiClient {
         return packed;
     }
 
-    static String getApiKey(Context context) throws Exception {
-        String packed = context.getSharedPreferences(Config.PREFS_NAME, Context.MODE_PRIVATE)
-                .getString("api_key_encrypted", "");
+    static String decryptApiKey(String packed) throws Exception {
         if (packed.isEmpty()) return "";
         int split = packed.indexOf(':');
         if (split <= 0) return "";

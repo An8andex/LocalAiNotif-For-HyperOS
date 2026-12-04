@@ -357,7 +357,7 @@ public final class InferenceProvider extends ContentProvider {
      * Plaintext API fields for the same-UID settings page. The key itself is never returned;
      * only whether one is stored.
      */
-    private Bundle getApiConfig() {
+    private synchronized Bundle getApiConfig() {
         SharedPreferences prefs = getContext().getSharedPreferences(
                 Config.PREFS_NAME, Context.MODE_PRIVATE);
         Bundle out = new Bundle();
@@ -372,19 +372,20 @@ public final class InferenceProvider extends ContentProvider {
         out.putBoolean(Config.KEY_API_NO_THINK,
                 prefs.getBoolean(Config.KEY_API_NO_THINK, Config.DEFAULT_API_NO_THINK));
         out.putString(Config.KEY_INFERENCE_ENGINE, readInferenceEngine());
-        out.putBoolean(Config.KEY_API_KEY_SET, configuredKeyPresent());
+        out.putBoolean(Config.KEY_API_KEY_SET,
+                hasUsableApiKey(prefs.getString(SummaryApiClient.KEY_ENCRYPTED, "")));
         return out;
     }
 
-    private Bundle setApiConfig(Bundle input) {
+    private synchronized Bundle setApiConfig(Bundle input) {
         if (input == null || input.isEmpty()) return error("missing API settings");
         Context context = getContext();
         SharedPreferences prefs = context.getSharedPreferences(Config.PREFS_NAME, Context.MODE_PRIVATE);
         SharedPreferences.Editor editor = prefs.edit();
 
+        String oldUrl = prefs.getString(Config.KEY_API_URL, "");
         String url = input.containsKey(Config.KEY_API_URL)
-                ? input.getString(Config.KEY_API_URL, "").trim()
-                : prefs.getString(Config.KEY_API_URL, "");
+                ? input.getString(Config.KEY_API_URL, "").trim() : oldUrl;
         String model = input.containsKey(Config.KEY_API_MODEL)
                 ? input.getString(Config.KEY_API_MODEL, "").trim()
                 : prefs.getString(Config.KEY_API_MODEL, "");
@@ -401,7 +402,7 @@ public final class InferenceProvider extends ContentProvider {
                 ? input.getBoolean(Config.KEY_API_NO_THINK)
                 : prefs.getBoolean(Config.KEY_API_NO_THINK, Config.DEFAULT_API_NO_THINK);
 
-        if (!url.isEmpty()) {
+        if (input.containsKey(Config.KEY_API_URL) && !url.isEmpty()) {
             try {
                 url = SummaryApiClient.validateUrl(url);
             } catch (Exception invalid) {
@@ -434,12 +435,26 @@ public final class InferenceProvider extends ContentProvider {
                 .putBoolean(Config.KEY_API_NO_THINK, noThink)
                 .putLong(Config.KEY_SUMMARY_REVISION, prefs.getLong(
                         Config.KEY_SUMMARY_REVISION, Config.DEFAULT_SUMMARY_REVISION) + 1L);
-        if (encrypted != null) editor.putString("api_key_encrypted", encrypted);
+        if (encrypted != null) {
+            editor.putString(SummaryApiClient.KEY_ENCRYPTED, encrypted);
+        } else if (key != null || (!oldUrl.isEmpty() && input.containsKey(Config.KEY_API_URL)
+                && (url.isEmpty() || !sameApiOrigin(oldUrl, url)))) {
+            editor.remove(SummaryApiClient.KEY_ENCRYPTED);
+        }
         if (!editor.commit()) return error("could not save API settings");
+        context.sendBroadcast(new Intent(Config.ACTION_CONFIG_CHANGED).setPackage("android"));
 
         Bundle out = getApiConfig();
         out.putString(OUT_STATUS, STATUS_OK);
         return out;
+    }
+
+    private static boolean sameApiOrigin(String oldUrl, String newUrl) {
+        try {
+            return SummaryApiClient.sameOrigin(SummaryApiClient.validateUrl(oldUrl), newUrl);
+        } catch (Exception invalid) {
+            return false;
+        }
     }
 
     private Bundle startSummaryTest() {
@@ -490,7 +505,9 @@ public final class InferenceProvider extends ContentProvider {
                 Config.KEY_INFERENCE_ENGINE, Config.DEFAULT_INFERENCE_ENGINE));
         boolean mimoBackend = Config.INFERENCE_BACKEND_MIMO.equals(backend);
         boolean remoteBackend = Config.isRemoteBackend(backend);
-        boolean remoteConfigured = remoteBackend && isRemoteConfigured(prefs);
+        ApiRequest api = readApiRequest(prefs);
+        boolean apiKeySet = hasUsableApiKey(api.encryptedKey());
+        boolean remoteConfigured = remoteBackend && apiKeySet && api.hasEndpoint();
         // The notification controller uses the value as a cache identity. In MiMo mode it is
         // intentionally not a filesystem path; no MNN directories are opened or probed.
         String modelPath = mimoBackend || remoteBackend
@@ -559,20 +576,16 @@ public final class InferenceProvider extends ContentProvider {
                 : (remoteBackend ? remoteConfigured : localModelReady);
         out.putBoolean(Config.KEY_MODEL_READY, summaryReady);
         out.putBoolean(Config.KEY_SUMMARY_READY, summaryReady);
-        out.putBoolean(Config.KEY_API_URL_SET, !prefs.getString(Config.KEY_API_URL, "").isEmpty());
-        out.putBoolean(Config.KEY_API_MODEL_SET, !prefs.getString(Config.KEY_API_MODEL, "").isEmpty());
-        out.putBoolean(Config.KEY_API_PROMPT_SET, !promptFor("").isEmpty());
-        out.putBoolean(Config.KEY_API_KEY_SET, remoteBackend ? remoteConfigured : configuredKeyPresent());
-        out.putString(Config.KEY_API_URL, prefs.getString(Config.KEY_API_URL, ""));
-        out.putString(Config.KEY_API_MODEL, prefs.getString(Config.KEY_API_MODEL, ""));
-        out.putInt(Config.KEY_API_MAX_TOKENS,
-                prefs.getInt(Config.KEY_API_MAX_TOKENS, Config.DEFAULT_API_MAX_TOKENS));
-        out.putFloat(Config.KEY_API_TEMPERATURE,
-                prefs.getFloat(Config.KEY_API_TEMPERATURE, Config.DEFAULT_API_TEMPERATURE));
-        out.putBoolean(Config.KEY_API_NO_THINK,
-                prefs.getBoolean(Config.KEY_API_NO_THINK, Config.DEFAULT_API_NO_THINK));
-        out.putLong(Config.KEY_SUMMARY_REVISION, prefs.getLong(
-                Config.KEY_SUMMARY_REVISION, Config.DEFAULT_SUMMARY_REVISION));
+        out.putBoolean(Config.KEY_API_URL_SET, !api.settings().url.isEmpty());
+        out.putBoolean(Config.KEY_API_MODEL_SET, !api.settings().model.isEmpty());
+        out.putBoolean(Config.KEY_API_PROMPT_SET, !api.settings().prompt.isBlank());
+        out.putBoolean(Config.KEY_API_KEY_SET, apiKeySet);
+        out.putString(Config.KEY_API_URL, api.settings().url);
+        out.putString(Config.KEY_API_MODEL, api.settings().model);
+        out.putInt(Config.KEY_API_MAX_TOKENS, api.settings().maxTokens);
+        out.putFloat(Config.KEY_API_TEMPERATURE, api.settings().temperature);
+        out.putBoolean(Config.KEY_API_NO_THINK, api.settings().noThink);
+        out.putLong(Config.KEY_SUMMARY_REVISION, api.revision());
         out.putBoolean(Config.KEY_LOCAL_MODEL_RUNNING, localModelReady);
         out.putBoolean(Config.KEY_SYSTEM_HOOK_ACTIVE, mLastSystemServerContactMs > 0L);
         out.putInt(Config.KEY_SYSTEM_HOOK_VERSION_CODE, mSystemHookVersionCode);
@@ -1294,6 +1307,11 @@ public final class InferenceProvider extends ContentProvider {
         return custom == null || custom.trim().isEmpty() ? fallback : custom.trim();
     }
 
+    private String summaryPrompt(String backend, String fallback) {
+        // The remote generator resolves the prompt from the same snapshot as the endpoint and key.
+        return Config.isRemoteBackend(backend) ? fallback : promptFor(fallback);
+    }
+
     /** The on-device marker only means something to MNN; HTTP endpoints should not receive it. */
     private static String stripNoThink(String userPrompt) {
         if (userPrompt == null) return "";
@@ -1302,33 +1320,38 @@ public final class InferenceProvider extends ContentProvider {
                 : userPrompt.replace(NO_THINK, "");
     }
 
-    private SummaryApiClient.Settings apiSettings() {
-        SharedPreferences prefs = getContext().getSharedPreferences(
-                Config.PREFS_NAME, Context.MODE_PRIVATE);
-        return new SummaryApiClient.Settings(
+    private record ApiRequest(SummaryApiClient.Settings settings, String encryptedKey, long revision) {
+        boolean hasEndpoint() {
+            if (settings.model.isBlank()) return false;
+            try {
+                SummaryApiClient.validateUrl(settings.url);
+                return true;
+            } catch (IllegalArgumentException invalid) {
+                return false;
+            }
+        }
+    }
+
+    private synchronized ApiRequest readRemoteRequest() {
+        if (!Config.isRemoteBackend(readInferenceEngine())) return null;
+        return readApiRequest(getContext().getSharedPreferences(Config.PREFS_NAME, Context.MODE_PRIVATE));
+    }
+
+    private synchronized ApiRequest readApiRequest(SharedPreferences prefs) {
+        return new ApiRequest(new SummaryApiClient.Settings(
                 prefs.getString(Config.KEY_API_URL, ""),
                 prefs.getString(Config.KEY_API_MODEL, ""),
                 prefs.getString(Config.KEY_API_PROMPT, ""),
                 prefs.getInt(Config.KEY_API_MAX_TOKENS, Config.DEFAULT_API_MAX_TOKENS),
                 prefs.getFloat(Config.KEY_API_TEMPERATURE, Config.DEFAULT_API_TEMPERATURE),
-                prefs.getBoolean(Config.KEY_API_NO_THINK, Config.DEFAULT_API_NO_THINK));
+                prefs.getBoolean(Config.KEY_API_NO_THINK, Config.DEFAULT_API_NO_THINK)),
+                prefs.getString(SummaryApiClient.KEY_ENCRYPTED, ""),
+                prefs.getLong(Config.KEY_SUMMARY_REVISION, Config.DEFAULT_SUMMARY_REVISION));
     }
 
-    /** Whether a key exists at all, regardless of the active engine. */
-    private boolean configuredKeyPresent() {
+    private static boolean hasUsableApiKey(String encryptedKey) {
         try {
-            return !SummaryApiClient.getApiKey(getContext()).isEmpty();
-        } catch (Exception ignored) {
-            return false;
-        }
-    }
-
-    private boolean isRemoteConfigured(SharedPreferences prefs) {
-        String url = prefs.getString(Config.KEY_API_URL, "");
-        String model = prefs.getString(Config.KEY_API_MODEL, "");
-        if (url.isEmpty() || model.isEmpty()) return false;
-        try {
-            return !SummaryApiClient.getApiKey(getContext()).isEmpty();
+            return !SummaryApiClient.decryptApiKey(encryptedKey).isEmpty();
         } catch (Exception ignored) {
             return false;
         }
@@ -1338,9 +1361,11 @@ public final class InferenceProvider extends ContentProvider {
             GenerationBudget budget) {
         if (Config.isRemoteBackend(backend)) {
             return (systemPrompt, userPrompt, maxTokens) -> {
+                ApiRequest request = readRemoteRequest();
+                if (request == null || !request.hasEndpoint()) return "";
                 String key;
                 try {
-                    key = SummaryApiClient.getApiKey(getContext());
+                    key = SummaryApiClient.decryptApiKey(request.encryptedKey());
                 } catch (Exception keyFailure) {
                     DiagnosticLog.e(TAG, "Remote API key unavailable", keyFailure);
                     return "";
@@ -1351,12 +1376,12 @@ public final class InferenceProvider extends ContentProvider {
                     return "";
                 }
                 try {
-                    return SummaryApiClient.summarize(getContext(), apiSettings(), key,
-                            promptFor(systemPrompt), stripNoThink(userPrompt));
+                    String customPrompt = request.settings().prompt.trim();
+                    return SummaryApiClient.summarize(request.settings(), key,
+                            customPrompt.isEmpty() ? systemPrompt : customPrompt, stripNoThink(userPrompt));
                 } catch (Exception failure) {
                     DiagnosticLog.w(TAG, "Remote generation failed request=" + requestId
-                            + " " + failure.getClass().getSimpleName()
-                            + (failure.getMessage() == null ? "" : " (" + failure.getMessage() + ")"));
+                            + " " + failure.getClass().getSimpleName());
                     return "";
                 } finally {
                     mApiBudget.release();
@@ -1411,7 +1436,7 @@ public final class InferenceProvider extends ContentProvider {
             restarting = restartingIfWedged("recap_load");
             if (restarting != null) return restarting;
             if (firstGenerator == null) return error("model unavailable");
-            String recap = finalizeRecap(firstGenerator.generate(promptFor(RECAP_SYSTEM_PROMPT),
+            String recap = finalizeRecap(firstGenerator.generate(summaryPrompt(backend, RECAP_SYSTEM_PROMPT),
                     source + "\n只写一至两句，总长不超过28个汉字或12个英文词。"
                             + "删掉客套话，使用最短的措辞。" + NO_THINK, 128), title, body);
             restarting = restartingIfWedged("recap_gen");
@@ -1427,7 +1452,7 @@ public final class InferenceProvider extends ContentProvider {
                                 + "不得逐项罗列全部内容，中文严格最多24字，英文最多10词。"
                         : "一句话写出最新安排和必须采取的行动。中文最多26字，英文最多10词。";
                 String shorter = retryGenerator == null ? "" : finalizeRecap(
-                        retryGenerator.generate(promptFor(RECAP_SYSTEM_PROMPT),
+                        retryGenerator.generate(summaryPrompt(backend, RECAP_SYSTEM_PROMPT),
                                 source + "\n" + retryInstruction + NO_THINK, useMiMo ? 80 : 96),
                         title, body);
                 restarting = restartingIfWedged("recap_retry");
@@ -1502,7 +1527,8 @@ public final class InferenceProvider extends ContentProvider {
                     if (generator != null) {
                         try {
                             generated = generateSingle(
-                                    generator, app, titles.get(i), messages.get(i));
+                                    generator, summaryPrompt(backend, SYSTEM_PROMPT),
+                                    app, titles.get(i), messages.get(i));
                         } catch (Throwable t) {
                             DiagnosticLog.e(TAG, "Single summary generation failed");
                         }
@@ -1524,7 +1550,8 @@ public final class InferenceProvider extends ContentProvider {
                 if (generator != null) {
                     try {
                         generatedGroup = generateGroup(
-                                generator, app, total, distinctTitles, messages, titles);
+                                generator, summaryPrompt(backend, SYSTEM_PROMPT),
+                                app, total, distinctTitles, messages, titles);
                     } catch (Throwable t) {
                         DiagnosticLog.e(TAG, "Group summary generation failed");
                     }
@@ -1543,8 +1570,9 @@ public final class InferenceProvider extends ContentProvider {
     /** Pass1 批量分类。缺失或无效的模型输出通过逐项错误码表示。 */
     private Bundle classify(Bundle input) {
         if (input == null) return error("no input");
-        // Classification is an internal per-notification task; keep it off metered endpoints.
-        if (Config.isRemoteBackend(readInferenceEngine())) return error("classification stays local");
+        // Authorize and route using the same snapshot so classification always stays on-device.
+        String backend = readInferenceEngine();
+        if (Config.isRemoteBackend(backend)) return error("classification stays local");
         List<String> messages = input.getStringArrayList(IN_MESSAGES);
         List<String> titles = input.getStringArrayList(IN_TITLES);
         List<String> packages = input.getStringArrayList(IN_PACKAGES);
@@ -1554,7 +1582,6 @@ public final class InferenceProvider extends ContentProvider {
         if (packages == null || packages.size() != messages.size()) return error("packages mismatch");
 
         int n = messages.size();
-        String backend = readInferenceEngine();
         String base = requestBase(input);
         GenerationBudget budget = new GenerationBudget();
         String[][] predictions;
@@ -2163,7 +2190,7 @@ public final class InferenceProvider extends ContentProvider {
         notifyEngineStateChanged();
     }
 
-    private String generateSingle(TextGenerator generator, String app, String title, String text) {
+    private String generateSingle(TextGenerator generator, String prompt, String app, String title, String text) {
         String user = "<notif>"
                 + "\n应用:" + app
                 + "\n标题:" + untag(safe(title))
@@ -2171,7 +2198,7 @@ public final class InferenceProvider extends ContentProvider {
                 + "\n</notif>"
                 + "\n概括以上通知的要点,不超过22个字," + SUMMARY_RULES + ",直接输出概括文本。"
                 + NO_THINK;
-        String out = clean(generator.generate(promptFor(SYSTEM_PROMPT), user, 64), 25);
+        String out = clean(generator.generate(prompt, user, 64), 25);
         return out.isEmpty() ? null : "✨" + out;
     }
 
@@ -2181,10 +2208,10 @@ public final class InferenceProvider extends ContentProvider {
      * chars each). Returns {@code null} whenever output fails authenticity or quality guardrails so
      * SystemUI cleanly keeps native collapsed text.
      */
-    private String generateGroup(TextGenerator generator, String app, int total, int distinctTitles,
+    private String generateGroup(TextGenerator generator, String prompt, String app, int total, int distinctTitles,
             List<String> messages, List<String> titles) {
         String userPrompt = buildGroupUserPrompt(app, total, messages, titles);
-        String raw = generator.generate(promptFor(SYSTEM_PROMPT), userPrompt, 128);
+        String raw = generator.generate(prompt, userPrompt, 128);
         return finalizeGroupSummary(raw, app, total, distinctTitles, messages, titles);
     }
 

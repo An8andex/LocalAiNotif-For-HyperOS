@@ -14,7 +14,7 @@ This fork is based on upstream v2.3.0 and carries the personal `2.3.0-fix.1` bui
 
 The checked-in personal-test helper is `tools/personal-test/build-lite.sh`. It compiles the Java source, patches the official v2.3.0 binary manifest to versionCode 32 / versionName `2.3.0-fix.1`, preserves the official resources/native libraries/Xposed metadata, aligns, signs, and validates the APK.
 
-Set `KS_PASS` in the environment and place the corresponding personal test keystore at `$HOME/.localai-personal-test/testkey.jks`, or override `KEYSTORE`, `KS_ALIAS`, `KS_PASS`, and `KS_KEY_PASS`. The keystore and passwords are not part of this source branch. Use API 36 `android.jar`, R8 9.5.x, apksigner, zipalign, and the verified upstream v2.3.0 APK referenced by the helper.
+Set `KS_PASS` in the environment and place the corresponding personal test keystore at `$HOME/.localai-personal-test/testkey.jks`, or override `KEYSTORE`, `KS_ALIAS`, `KS_PASS`, and `KS_KEY_PASS`. The keystore and passwords are not part of this source branch. Use API 36 `android.jar`, R8/D8 (verified with 8.9.35), apksigner, zipalign, and the verified upstream v2.3.0 APK referenced by the helper. Set `OFFICIAL_APK`, `ANDROID_JAR`, `D8_JAR`, and `APKSIGNER_JAR` to your own tool and input paths.
 
 The prebuilt personal-test artifact is in `releases/LocalAiNotif-v2.3.0-fix.1.apk`.
 

@@ -75,7 +75,7 @@ public final class ApiSettingsActivity extends Activity {
         content.addView(HyperSettingsUi.createSmallTitle(this, palette, "推理引擎", 4));
         LinearLayout engineCard = HyperSettingsUi.createGroupCard(this, palette, 0);
         engineRow = HyperSettingsUi.createNavRow(this, palette, "摘要引擎",
-                "选择第三方 API 后本地模型不加载；切回本地模型即可恢复。",
+                "第三方 API 用于摘要和概括。通知分类仅在选择本地引擎时运行。",
                 "本地模型", false, true, true);
         engineRow.row.setOnClickListener(v -> showEngineDialog());
         engineCard.addView(engineRow.row);
@@ -88,7 +88,7 @@ public final class ApiSettingsActivity extends Activity {
         promptRow = nav(api, "模型提示词", "留空恢复内置提示词；对本地模型与第三方 API 都生效。", "内置");
         maxRow = nav(api, "最大输出 tokens", "64–2048，默认 256。", "256");
         tempRow = nav(api, "温度", "0–2，默认 0.3；越低越稳定。", "0.3");
-        keyRow = nav(api, "API 密钥", "只写入本机加密存储，不会回显；输入 clear 可清除。", "未设置");
+        keyRow = nav(api, "API 密钥", "密钥加密保存，输入 clear 可清除。更换服务主机或端口后需重新填写。", "未设置");
         content.addView(api);
 
         content.addView(HyperSettingsUi.createSmallTitle(this, palette, "输出行为", 18));
@@ -165,6 +165,7 @@ public final class ApiSettingsActivity extends Activity {
     // ---- fields --------------------------------------------------------------
 
     private void edit(String title) {
+        if (busy) return;
         String key = title.equals("HTTPS 地址") ? K_URL
                 : title.equals("模型名称") ? K_MODEL
                 : title.equals("模型提示词") ? K_PROMPT
@@ -235,6 +236,7 @@ public final class ApiSettingsActivity extends Activity {
     }
 
     private void saveField(String key, String value) {
+        if (busy) return;
         Bundle delta = new Bundle();
         if (key.equals(K_MAX)) {
             int parsed;
@@ -283,7 +285,6 @@ public final class ApiSettingsActivity extends Activity {
         boolean target = !noThinkRow.toggle.isChecked();
         noThinkRow.row.performHapticFeedback(4);
         noThinkRow.toggle.setChecked(target, true);
-        busy = true;
         Bundle delta = new Bundle();
         delta.putBoolean(K_NO_THINK, target);
         saveApi(delta);
@@ -292,25 +293,27 @@ public final class ApiSettingsActivity extends Activity {
     // ---- IPC -----------------------------------------------------------------
 
     private void load() {
+        busy = true;
+        noThinkRow.row.setClickable(false);
         new Thread(() -> {
             Bundle cfg = null;
             try {
                 cfg = getContentResolver().call(HyperSettingsUi.PROVIDER, Config.METHOD_GET_API_CONFIG, null, null);
-                Bundle shared = getContentResolver().call(HyperSettingsUi.PROVIDER, "get_config", null, null);
-                if (cfg != null && shared != null) {
-                    cfg.putString(K_ENGINE, shared.getString(K_ENGINE, Config.DEFAULT_INFERENCE_ENGINE));
-                }
             } catch (RuntimeException ignored) {
             }
             final Bundle result = cfg;
             runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed() || result == null) return;
-                apply(result);
+                if (isFinishing() || isDestroyed()) return;
+                busy = false;
+                noThinkRow.row.setClickable(true);
+                if (result != null && "0".equals(result.getString("status"))) apply(result);
             });
         }, "LocalAiNotif-api-load").start();
     }
 
     private void saveApi(Bundle delta) {
+        busy = true;
+        noThinkRow.row.setClickable(false);
         new Thread(() -> {
             Bundle reply = null;
             try {
@@ -321,11 +324,13 @@ public final class ApiSettingsActivity extends Activity {
             runOnUiThread(() -> {
                 busy = false;
                 if (isFinishing() || isDestroyed()) return;
+                noThinkRow.row.setClickable(true);
                 if (result != null && "0".equals(result.getString("status"))) {
                     apply(result);
                 } else {
-                    toast(result != null && result.getString("error") != null
-                            ? "保存失败：" + result.getString("error") : "保存失败，请检查输入");
+                    noThinkRow.toggle.setChecked(config.getBoolean(K_NO_THINK, Config.DEFAULT_API_NO_THINK), true);
+                    String reason = result == null ? null : result.getString("reason");
+                    toast(reason == null ? "保存失败，请检查输入" : "保存失败：" + reason);
                 }
             });
         }, "LocalAiNotif-api-save").start();
