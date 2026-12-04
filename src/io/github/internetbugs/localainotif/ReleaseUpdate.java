@@ -74,11 +74,16 @@ final class ReleaseUpdate {
             try (InputStream input = connection.getInputStream()) {
                 String json = new String(input.readAllBytes(), StandardCharsets.UTF_8);
                 JSONArray releases = new JSONArray(json);
+                // A stable install must not be pushed onto a preview build; only an install that is
+                // itself a preview is allowed to see prerelease tags.
+                boolean allowPrerelease = !installedVersion.matches("\\d+\\.\\d+\\.\\d+");
                 ReleaseUpdate newest = null;
                 for (int i = 0; i < releases.length(); i++) {
+                    JSONObject entry = releases.getJSONObject(i);
+                    if (!allowPrerelease && entry.optBoolean("prerelease")) continue;
                     ReleaseUpdate candidate;
                     try {
-                        candidate = fromRelease(releases.getJSONObject(i), installedVersion);
+                        candidate = fromRelease(entry, installedVersion);
                     } catch (JSONException unusable) {
                         continue;
                     }
