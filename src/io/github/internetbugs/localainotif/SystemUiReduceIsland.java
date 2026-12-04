@@ -448,7 +448,7 @@ final class SystemUiReduceIsland {
                 agslShader.setFloatUniform("uWidth", textWidth);
                 agslShader.setFloatUniform("uPhase", t * 0.45f);
                 agslShader.setFloatUniform("uSheenPos", sheenPos);
-                agslShader.setFloatUniform("uStyle", xiaoAi ? 1.0f : 0.0f);
+                agslShader.setFloatUniform("uStyle", GlowStyle.paletteBlend());
                 agslShader.setFloatUniform("uDark", 1.0f);
                 paint.setShader(agslShader);
                 return;

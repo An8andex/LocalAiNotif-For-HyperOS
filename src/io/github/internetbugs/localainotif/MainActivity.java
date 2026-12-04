@@ -19,6 +19,7 @@ import android.widget.LinearLayout;
 import android.widget.Toast;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Executor;
@@ -571,16 +572,37 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         // 5. Section: 其他
         content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "其他", 20));
         LinearLayout otherCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
-        mGlowStyleRow = HyperSettingsUi.createDropdownRow(
+        mGlowStyleRow = HyperSettingsUi.createNavRow(
                 this,
                 mPalette,
-                "光效风格",
-                null,
+                "融合光效",
+                "小爱流光与星云极光的统一渐变，摘要、卡片与超级岛同步",
                 GlowStyle.displayLabel(mGlowStyle),
-                true,
+                false,
+                false,
                 false);
-        mGlowStyleRow.row.setOnClickListener(v -> showGlowStyleMenu());
+        mGlowStyleRow.row.setOnClickListener(v -> {
+            if (mGlowStyleBusy) return;
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            replayGlowDemo();
+        });
         otherCard.addView(mGlowStyleRow.row);
+        otherCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+
+        HyperSettingsUi.NavRowParts apiRow = HyperSettingsUi.createNavRow(
+                this,
+                mPalette,
+                "第三方 API",
+                "接入 OpenAI 兼容接口，自定义提示词、Token 与温度。",
+                Config.isRemoteBackend(mInferenceEngine) ? "使用中" : "配置",
+                false,
+                false,
+                false);
+        apiRow.row.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            startActivity(new Intent(this, ApiSettingsActivity.class));
+        });
+        otherCard.addView(apiRow.row);
         otherCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         HyperSettingsUi.NavRowParts aboutRow = HyperSettingsUi.createNavRow(
@@ -823,23 +845,34 @@ public final class MainActivity extends Activity implements ModelDownloadManager
 
     private void showInferenceEngineDialog() {
         if (mBackendBusy) return;
-        int selected = Config.isMimoBackend(mInferenceEngine) ? 0 : 1;
-        List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
-                new HyperSettingsUi.ChoiceItem(
-                        "小米 MiMo（系统模型）",
-                        "使用 HyperOS 内置模型，无需另行下载模型"),
-                new HyperSettingsUi.ChoiceItem(
-                        "MNN 本地模型",
-                        "使用模块私有目录中下载的本地模型")
-        );
+        List<HyperSettingsUi.ChoiceItem> items = new ArrayList<>();
+        items.add(new HyperSettingsUi.ChoiceItem("MNN 本地模型",
+                "使用模块私有目录中下载的本地模型"));
+        if (Config.supportsMimoBackend()) {
+            items.add(new HyperSettingsUi.ChoiceItem("小米 MiMo（系统模型）",
+                    "使用 HyperOS 内置模型，无需另行下载模型"));
+        }
+        items.add(new HyperSettingsUi.ChoiceItem("第三方 API",
+                "OpenAI 兼容接口，本地模型停止运行"));
+        int selected = 0;
+        for (int i = 0; i < items.size(); i++) {
+            if (engineValueAt(i).equals(mInferenceEngine)) selected = i;
+        }
         HyperSettingsUi.showChoiceMenu(this, mPalette, mBackendRow.row, items, selected, index -> {
-            String target = index == 0
-                    ? Config.INFERENCE_BACKEND_MIMO : Config.INFERENCE_BACKEND_MNN;
+            String target = engineValueAt(index);
             if (target.equals(mInferenceEngine)) return;
             String previous = mInferenceEngine;
             setInferenceEngineVisual(target);
             saveInferenceEngine(target, previous);
         });
+    }
+
+    private String engineValueAt(int index) {
+        if (index == 0) return Config.INFERENCE_BACKEND_MNN;
+        if (Config.supportsMimoBackend()) {
+            return index == 1 ? Config.INFERENCE_BACKEND_MIMO : Config.INFERENCE_BACKEND_REMOTE;
+        }
+        return Config.INFERENCE_BACKEND_REMOTE;
     }
 
     private void setInferenceEngineVisual(String backend) {
@@ -1000,24 +1033,10 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         mMnnBackendRow.summary.setVisibility(View.VISIBLE);
     }
 
-    private void showGlowStyleMenu() {
-        if (mGlowStyleBusy || mGlowStyleRow == null) return;
-        int selected = Config.isXiaoAiGlow(mGlowStyle) ? 0 : 1;
-        List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
-                new HyperSettingsUi.ChoiceItem(
-                        "超级小爱流光",
-                        "暖橙、粉红与电光紫蓝霓虹光效"),
-                new HyperSettingsUi.ChoiceItem(
-                        "星云极光",
-                        "经典天青、晴空蓝与冰紫液态玻璃")
-        );
-        HyperSettingsUi.showChoiceMenu(this, mPalette, mGlowStyleRow.row, items, selected, index -> {
-            String target = index == 0 ? Config.GLOW_STYLE_XIAOAI : Config.GLOW_STYLE_NEBULA;
-            if (target.equals(mGlowStyle)) return;
-            String previous = mGlowStyle;
-            setGlowStyleVisual(target, true);
-            saveGlowStyle(target, previous);
-        });
+    /** Replays the merged-glow preview in place of the retired two-style picker. */
+    private void replayGlowDemo() {
+        setGlowStyleVisual(Config.GLOW_STYLE_FUSION, true);
+        Toast.makeText(this, "已重播融合光效预览", Toast.LENGTH_SHORT).show();
     }
 
     private void setGlowStyleVisual(String style, boolean replayDemo) {

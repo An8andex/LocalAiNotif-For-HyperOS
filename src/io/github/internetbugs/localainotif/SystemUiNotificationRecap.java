@@ -240,6 +240,7 @@ final class SystemUiNotificationRecap {
                 state.clearAll();
                 return;
             }
+            state.rim.clear();
             state.mode = Mode.THINKING;
             state.activeRecap = null;
             state.activeInFlightFp = inFlightFp;
@@ -395,6 +396,9 @@ final class SystemUiNotificationRecap {
             return;
         }
 
+        SlotState shown = visibleNow && state.contracted.isRecapShown() ? state.contracted
+                : (visibleNow && state.expanded.isRecapShown() ? state.expanded : null);
+        state.rim.update(row, shown != null, shown != null && shown.darkSurface);
         if (!visibleNow) {
             if (state.wasVisibleOnScreen) {
                 state.wasVisibleOnScreen = false;
@@ -524,6 +528,7 @@ final class SystemUiNotificationRecap {
         final WeakReference<View> rowRef;
         final SlotState contracted = new SlotState();
         final SlotState expanded = new SlotState();
+        final CardGlowRim.Binding rim = new CardGlowRim.Binding(false);
 
         Mode mode = Mode.NONE;
         String observedKey;
@@ -577,6 +582,7 @@ final class SystemUiNotificationRecap {
         }
 
         void clearAll() {
+            rim.clear();
             mode = Mode.NONE;
             activeRecap = null;
             activeInFlightFp = null;
@@ -602,6 +608,7 @@ final class SystemUiNotificationRecap {
 
         @Override
         public void onViewDetachedFromWindow(View v) {
+            rim.clear();
             ViewTreeObserver vto = v.getViewTreeObserver();
             if (vto.isAlive()) vto.removeOnPreDrawListener(this);
             wasVisibleOnScreen = false;
@@ -655,6 +662,12 @@ final class SystemUiNotificationRecap {
 
         boolean hasAppliedText() {
             return displayString != null && view() != null;
+        }
+
+        boolean isRecapShown() {
+            TextView body = view();
+            return body != null && body.isShown() && displayString != null
+                    && TextUtils.equals(displayString, body.getText());
         }
 
         NebulaSummaryVisuals.InlineBadgeSpan ensureBadgeSpan(float density) {

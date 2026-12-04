@@ -2,7 +2,7 @@
   <img src="docs/images/banner-overview.png" alt="LocalAiNotif For HyperOS — 本地端大模型驱动的 HyperOS 智能通知模块" width="100%">
 </p>
 
-# LocalAiNotif For HyperOS
+# LocalAiNotif For HyperOS · Fork Edition
 
 > 本地端大模型驱动的 HyperOS 智能通知模块（LSPosed · 100% 离线端侧推理）
 

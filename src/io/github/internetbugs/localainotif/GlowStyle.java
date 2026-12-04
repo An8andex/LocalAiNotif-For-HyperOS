@@ -21,39 +21,37 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Shared visual glow theme state, palettes, and AGSL {@link RuntimeShader} factories
- * bridging the two supported styles across SystemUI and the Settings previews:
+ * bridging the merged style across SystemUI and the Settings previews:
  * <ul>
- *   <li><b>Super XiaoAi Glow (超级小爱流光, default)</b>: Warm Tangerine-Orange ↔ Luminous
- *       Coral-Rose ↔ Super XiaoAi Lavender-Violet ↔ Electric Cobalt-Blue, calibrated against
- *       Xiaomi HyperOS 4's native Super XiaoAi Super Island glow shaders.</li>
- *   <li><b>Nebula Aurora (星云极光)</b>: Cool Sky Cyan → Azure → Ice Violet → Moon White
- *       translucent liquid-glass aesthetic.</li>
+ *   <li><b>流光极光融合 (default)</b>: Super XiaoAi peach/rose/violet energy braided with
+ *       Nebula Aurora cyan/azure/indigo liquid-glass highlights.</li>
  * </ul>
  */
 final class GlowStyle {
     private static final String TAG = "LocalAi.GlowStyle";
 
     // Super XiaoAi Dark / Lockscreen / Super Island signature anchors (aligned with HyperOS 7K0.agsl)
+    // Fusion anchors: warm XiaoAi peach/rose braided with Nebula cyan/indigo.
     static final int XIAOAI_DARK_ORANGE = 0xFFFF9238;
     static final int XIAOAI_DARK_ROSE = 0xFFFF408A;
-    static final int XIAOAI_DARK_VIOLET = 0xFFB86BFF;
-    static final int XIAOAI_DARK_BLUE = 0xFF3694FF;
+    static final int XIAOAI_DARK_VIOLET = 0xFF72DFFF;
+    static final int XIAOAI_DARK_BLUE = 0xFF8F7CFF;
 
     // Super XiaoAi Light Notification Shade anchors (deeper chroma to stay crisp on white glass)
     static final int XIAOAI_LIGHT_ORANGE = 0xFFF26D1F;
     static final int XIAOAI_LIGHT_ROSE = 0xFFE52B7A;
-    static final int XIAOAI_LIGHT_VIOLET = 0xFF8C46F2;
-    static final int XIAOAI_LIGHT_BLUE = 0xFF1E78F5;
+    static final int XIAOAI_LIGHT_VIOLET = 0xFF159DD7;
+    static final int XIAOAI_LIGHT_BLUE = 0xFF5D51D8;
 
     // Nebula Aurora Dark / Light anchors (original cool liquid-glass palette)
-    static final int NEBULA_DARK_CYAN = 0xFF5CE1FF;
+    static final int NEBULA_DARK_CYAN = 0xFF72DFFF;
     static final int NEBULA_DARK_AZURE = 0xFF3D8BFF;
-    static final int NEBULA_DARK_VIOLET = 0xFFA17DFF;
-    static final int NEBULA_DARK_MOON = 0xFFEDF6FF;
+    static final int NEBULA_DARK_VIOLET = 0xFF8F7CFF;
+    static final int NEBULA_DARK_MOON = 0xFFFFDBF2;
 
-    static final int NEBULA_LIGHT_CYAN = 0xFF1CA3EC;
+    static final int NEBULA_LIGHT_CYAN = 0xFF159DD7;
     static final int NEBULA_LIGHT_AZURE = 0xFF2B75F0;
-    static final int NEBULA_LIGHT_VIOLET = 0xFF7458F2;
+    static final int NEBULA_LIGHT_VIOLET = 0xFF5D51D8;
 
     /**
      * 11-light RGB triplets (33 floats) for Xiaomi's native {@code LightBgShader}
@@ -111,8 +109,8 @@ final class GlowStyle {
             + "    // bottom-right = warm coral-orange, bottom-left = electric periwinkle-violet\n"
             + "    float3 cOrange = mix(float3(0.95, 0.43, 0.14), float3(1.00, 0.62, 0.34), dark);\n"
             + "    float3 cRose   = mix(float3(0.90, 0.20, 0.50), float3(1.00, 0.42, 0.72), dark);\n"
-            + "    float3 cViolet = mix(float3(0.56, 0.29, 0.95), float3(0.76, 0.50, 1.00), dark);\n"
-            + "    float3 cBlue   = mix(float3(0.14, 0.48, 0.96), float3(0.36, 0.66, 1.00), dark);\n"
+            + "    float3 cViolet = mix(float3(0.07, 0.62, 0.84), float3(0.45, 0.87, 1.00), dark);\n"
+            + "    float3 cBlue   = mix(float3(0.36, 0.32, 0.85), float3(0.56, 0.49, 1.00), dark);\n"
             + "\n"
             + "    float wOrange = pow(max(1e-4, dot(d, float2( 0.78,  0.62)) * 0.52 + 0.48), 2.25);\n"
             + "    float wRose   = pow(max(1e-4, dot(d, float2( 0.72, -0.69)) * 0.52 + 0.48), 2.15);\n"
@@ -123,10 +121,10 @@ final class GlowStyle {
             + "}\n"
             + "\n"
             + "float3 sampleNebulaSpectrum(float2 d, float dark) {\n"
-            + "    float3 cCyan   = mix(float3(0.11, 0.64, 0.93), float3(0.38, 0.89, 1.00), dark);\n"
-            + "    float3 cAzure  = mix(float3(0.17, 0.46, 0.94), float3(0.28, 0.58, 1.00), dark);\n"
-            + "    float3 cViolet = mix(float3(0.45, 0.34, 0.95), float3(0.66, 0.52, 1.00), dark);\n"
-            + "    float3 cMoon   = mix(float3(0.56, 0.78, 0.98), float3(0.88, 0.95, 1.00), dark);\n"
+            + "    float3 cCyan   = mix(float3(0.07, 0.62, 0.84), float3(0.45, 0.87, 1.00), dark);\n"
+            + "    float3 cAzure  = mix(float3(0.15, 0.44, 0.88), float3(0.26, 0.58, 1.00), dark);\n"
+            + "    float3 cViolet = mix(float3(0.36, 0.32, 0.85), float3(0.56, 0.49, 1.00), dark);\n"
+            + "    float3 cMoon   = mix(float3(0.78, 0.62, 0.78), float3(1.00, 0.86, 0.92), dark);\n"
             + "\n"
             + "    float wCyan   = pow(max(1e-4, dot(d, float2( 0.76, -0.65)) * 0.52 + 0.48), 2.15);\n"
             + "    float wAzure  = pow(max(1e-4, dot(d, float2( 0.74,  0.67)) * 0.52 + 0.48), 2.15);\n"
@@ -220,8 +218,8 @@ final class GlowStyle {
             + "    // High-luminance Super XiaoAi text palette calibrated for pure-black Super Island\n"
             + "    float3 c0 = mix(float3(0.92, 0.42, 0.14), float3(1.00, 0.72, 0.46), dark); // Warm peach-orange\n"
             + "    float3 c1 = mix(float3(0.88, 0.20, 0.50), float3(1.00, 0.52, 0.76), dark); // Luminous coral-rose\n"
-            + "    float3 c2 = mix(float3(0.56, 0.30, 0.94), float3(0.80, 0.62, 1.00), dark); // Soft lavender-violet\n"
-            + "    float3 c3 = mix(float3(0.14, 0.48, 0.94), float3(0.50, 0.79, 1.00), dark); // Luminous sky-blue\n"
+            + "    float3 c2 = mix(float3(0.07, 0.62, 0.84), float3(0.45, 0.87, 1.00), dark); // Aurora cyan\n"
+            + "    float3 c3 = mix(float3(0.36, 0.32, 0.85), float3(0.56, 0.49, 1.00), dark); // Indigo violet\n"
             + "    float p = fract(t) * 4.0;\n"
             + "    if (p < 1.0) return mix(c0, c1, smoothstep(0.0, 1.0, p));\n"
             + "    if (p < 2.0) return mix(c1, c2, smoothstep(0.0, 1.0, p - 1.0));\n"
@@ -230,10 +228,10 @@ final class GlowStyle {
             + "}\n"
             + "\n"
             + "float3 nebulaGrad(float t, float dark) {\n"
-            + "    float3 c0 = mix(float3(0.06, 0.62, 0.92), float3(0.50, 0.93, 1.00), dark); // Sky cyan\n"
+            + "    float3 c0 = mix(float3(0.07, 0.62, 0.84), float3(0.45, 0.87, 1.00), dark); // Sky cyan\n"
             + "    float3 c1 = mix(float3(0.16, 0.45, 0.94), float3(0.56, 0.78, 1.00), dark); // Azure\n"
-            + "    float3 c2 = mix(float3(0.45, 0.33, 0.94), float3(0.80, 0.70, 1.00), dark); // Ice violet\n"
-            + "    float3 c3 = mix(float3(0.12, 0.56, 0.95), float3(0.92, 0.97, 1.00), dark); // Moon highlight\n"
+            + "    float3 c2 = mix(float3(0.36, 0.32, 0.85), float3(0.56, 0.49, 1.00), dark); // Indigo violet\n"
+            + "    float3 c3 = mix(float3(0.78, 0.62, 0.78), float3(1.00, 0.86, 0.92), dark); // Rose-peach highlight\n"
             + "    float p = fract(t) * 4.0;\n"
             + "    if (p < 1.0) return mix(c0, c1, smoothstep(0.0, 1.0, p));\n"
             + "    if (p < 2.0) return mix(c1, c2, smoothstep(0.0, 1.0, p - 1.0));\n"
@@ -268,12 +266,21 @@ final class GlowStyle {
         return sXiaoAi;
     }
 
+    /**
+     * Weight of the warm XiaoAi spectrum against the cool aurora spectrum inside the unified
+     * palette. Kept below 1.0 so both families stay visible and the gradient gains depth instead
+     * of collapsing back into the old single-style look.
+     */
+    static float paletteBlend() {
+        return 0.58f;
+    }
+
     static String currentKey() {
-        return sXiaoAi ? Config.GLOW_STYLE_XIAOAI : Config.GLOW_STYLE_NEBULA;
+        return Config.GLOW_STYLE_FUSION;
     }
 
     static String displayLabel(String styleKey) {
-        return Config.isXiaoAiGlow(styleKey) ? "超级小爱流光" : "星云极光";
+        return "流光极光融合";
     }
 
     static void setCurrent(String styleKey) {
@@ -391,11 +398,12 @@ final class GlowStyle {
         }
     }
 
+    /** Fused glow shadow tint; {@code xiaoAi} is kept only for API compatibility. */
     static int islandTextShadowColor(boolean xiaoAi) {
-        return xiaoAi ? 0x66FF78A8 : 0x6664C8FF;
+        return 0x668BA8FF;
     }
 
     static String islandFallbackHighlightHex(boolean xiaoAi) {
-        return xiaoAi ? "#FFAE84" : "#B4A4FF";
+        return "#FFB9A0";
     }
 }

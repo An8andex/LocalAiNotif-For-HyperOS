@@ -60,19 +60,20 @@ final class NebulaSummaryVisuals {
     static final int XIAOAI_DARK_BODY_TINT_TARGET = 0xFFEAE4FF;
     static final int XIAOAI_LIGHT_BODY_TINT_TARGET = 0xFF2C2658;
 
+    // Unified fusion sequence: warm peach/rose energy flows into cyan/indigo glass.
     private static final int[] XIAOAI_DARK_BADGE_COLORS = {
-            0xFFFFA552, 0xFFFF5C9E, 0xFFC185FF, 0xFF66B8FF
+            0xFFFFA552, 0xFFFF5C9E, 0xFF72DFFF, 0xFF8F7CFF
     };
     private static final int[] XIAOAI_LIGHT_BADGE_COLORS = {
-            0xFFEA641C, 0xFFD92B77, 0xFF7D45EC, 0xFF1E70EB
+            0xFFEA641C, 0xFFD92B77, 0xFF159DD7, 0xFF5D51D8
     };
     private static final float[] XIAOAI_BADGE_STOPS = {0f, 0.34f, 0.68f, 1f};
 
     private static final int[] XIAOAI_DARK_WAVE_COLORS = {
-            0x00FF9238, 0x4EFF8E44, 0x64FF4B94, 0x84FFF4F8, 0x5EC078FF, 0x4A4C9CFF, 0x004C9CFF
+            0x00FF9238, 0x4EFF8E44, 0x64FF4B94, 0x78FFDBF2, 0x72FF87F5, 0x5E7E72FF, 0x004C9CFF
     };
     private static final int[] XIAOAI_LIGHT_WAVE_COLORS = {
-            0x00F26D1F, 0x38F26D1F, 0x48E52B7A, 0x58B47BFF, 0x428C46F2, 0x341E78F5, 0x001E78F5
+            0x00F26D1F, 0x38F26D1F, 0x48E52B7A, 0x58B8E8F5, 0x4284D7F2, 0x345D51D8, 0x001E78F5
     };
     private static final float[] XIAOAI_WAVE_STOPS = {0f, 0.16f, 0.36f, 0.52f, 0.70f, 0.86f, 1f};
 

@@ -544,6 +544,7 @@ final class SystemUiGroupText {
         OverlayState state = ensureOverlay(container);
         state.mode = resolved.mode;
         state.activeSlots = slots;
+        if (resolved.mode != Mode.SUMMARY) state.rim.clear();
 
         if (resolved.mode == Mode.THINKING) {
             // Keep original single-line notifications completely readable underneath the scan wave.
@@ -699,6 +700,7 @@ final class SystemUiGroupText {
 
     private void clearOverlay(ViewGroup container, Object parent, OverlayState state,
             List<?> children, boolean deferHeightNotify) throws ReflectiveOperationException {
+        if (state != null) state.rim.clear();
         if (state != null && (state.mode != Mode.NONE || state.rawText != null || state.adaptiveHeight != 0)) {
             cancelExpandAnimation(state);
             state.mode = Mode.NONE;
@@ -768,8 +770,14 @@ final class SystemUiGroupText {
             } else if (state.view.getVisibility() != View.GONE && container.getWidth() > 0) {
                 measureOverlay(container, state, container.getWidth(), true, true);
                 syncRevisitVisibility(container, state);
+                state.rim.update(parent instanceof View row ? row : null,
+                        state.mode == Mode.SUMMARY && state.view.isShown()
+                                && state.view.getAlpha() > 0.02f, state.darkSurface);
+            } else {
+                state.rim.clear();
             }
         } catch (Exception e) {
+            state.rim.clear();
             DiagnosticLog.xposed(module, Log.ERROR, TAG, "Failed to update group summary on pre-draw", e);
         }
     }
@@ -1308,6 +1316,7 @@ final class SystemUiGroupText {
 
     private static final class OverlayState {
         final NebulaSummaryView view;
+        final CardGlowRim.Binding rim = new CardGlowRim.Binding(true);
         final Rect bounds = new Rect();
         final int[] horizBounds = new int[2];
         final ArrayList<StatusBarNotification> versionChildren = new ArrayList<>();
@@ -1659,6 +1668,7 @@ final class SystemUiGroupText {
         public void onVisibilityAggregated(boolean isVisible) {
             super.onVisibilityAggregated(isVisible);
             if (!isVisible) {
+                state.rim.clear();
                 cancelTransientVisuals();
             } else if (thinkingMode && thinkingDesiredVisible && ValueAnimator.areAnimatorsEnabled()
                     && !thinkingScheduled && thinkingScanAnimator == null) {
@@ -1683,6 +1693,7 @@ final class SystemUiGroupText {
         @Override
         protected void onDetachedFromWindow() {
             state.heightNotifyScheduled = false;
+            state.rim.clear();
             getViewTreeObserver().removeOnPreDrawListener(this);
             cancelExpandAnimation(state);
             cancelTransientVisuals();

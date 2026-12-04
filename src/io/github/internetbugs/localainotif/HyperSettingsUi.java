@@ -3575,7 +3575,7 @@ final class HyperSettingsUi {
                     mPillTextShader.setFloatUniform("uWidth", Math.max(labelW, 1f));
                     mPillTextShader.setFloatUniform("uPhase", cycle * 2f);
                     mPillTextShader.setFloatUniform("uSheenPos", sheenPos);
-                    mPillTextShader.setFloatUniform("uStyle", mXiaoAiGlow ? 1f : 0f);
+                    mPillTextShader.setFloatUniform("uStyle", GlowStyle.paletteBlend());
                     mPillTextShader.setFloatUniform("uDark", 1f);
                     mPillTextPaint.setShader(mPillTextShader);
                 } else {

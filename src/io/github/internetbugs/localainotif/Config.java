@@ -22,6 +22,8 @@ public final class Config {
     public static final String KEY_INFERENCE_ENGINE = "inference_engine";
     public static final String INFERENCE_BACKEND_MIMO = "mimo";
     public static final String INFERENCE_BACKEND_MNN = "mnn";
+    /** Third-party OpenAI-compatible endpoint; runs no local weights. */
+    public static final String INFERENCE_BACKEND_REMOTE = "remote";
     public static final String DEFAULT_INFERENCE_ENGINE = INFERENCE_BACKEND_MNN;
     public static final String KEY_CLASSIFY_ENABLED = "classify_enabled";
     public static final boolean DEFAULT_CLASSIFY_ENABLED = true;
@@ -81,12 +83,39 @@ public final class Config {
     public static final String KEY_GLOW_STYLE = "glow_style";
     public static final String GLOW_STYLE_XIAOAI = "xiaoai";
     public static final String GLOW_STYLE_NEBULA = "nebula";
-    public static final String DEFAULT_GLOW_STYLE = GLOW_STYLE_XIAOAI;
+    /** Unified XiaoAi Glow + Nebula Aurora family; legacy keys remain readable. */
+    public static final String GLOW_STYLE_FUSION = "fusion";
+    public static final String DEFAULT_GLOW_STYLE = GLOW_STYLE_FUSION;
     public static final String ACTION_GLOW_STYLE_CHANGED = "io.github.internetbugs.localainotif.GLOW_STYLE_CHANGED";
     public static final String EXTRA_FROM_SYSTEM_SETTINGS = "localai_from_system_settings";
     public static final String LAUNCHER_ALIAS_CLASS = "io.github.internetbugs.localainotif.MainActivityLauncher";
-    static final int MODULE_VERSION_CODE = 30;
-    static final String MODULE_VERSION_NAME = "2.3.0";
+    static final int MODULE_VERSION_CODE = 32;
+    static final String MODULE_VERSION_NAME = "2.3.0-fix.1";
+    // Remote API contract (stable across the :inference IPC boundary).
+    public static final String KEY_API_URL = "api_url";
+    public static final String KEY_API_KEY = "api_key";
+    public static final String KEY_API_KEY_SET = "api_key_set";
+    public static final String KEY_API_URL_SET = "api_url_set";
+    public static final String KEY_API_MODEL_SET = "api_model_set";
+    public static final String KEY_API_PROMPT_SET = "api_prompt_set";
+    public static final String KEY_LOCAL_MODEL_RUNNING = "local_model_running";
+    public static final String KEY_API_MODEL = "api_model";
+    public static final String KEY_API_PROMPT = "api_prompt";
+    public static final String KEY_API_MAX_TOKENS = "api_max_tokens";
+    public static final String KEY_API_TEMPERATURE = "api_temperature";
+    public static final String KEY_API_NO_THINK = "api_no_think";
+    public static final String KEY_SUMMARY_READY = "summary_ready";
+    public static final String KEY_SUMMARY_REVISION = "summary_revision";
+    public static final String METHOD_GET_API_CONFIG = "get_api_config";
+    public static final String METHOD_SET_API_CONFIG = "set_api_config";
+    public static final String METHOD_START_SUMMARY_TEST = "start_summary_test";
+    public static final String METHOD_GET_SUMMARY_TEST = "get_summary_test";
+    public static final String METHOD_REPORT_SUMMARY_TEST = "report_summary_test";
+    public static final int DEFAULT_API_MAX_TOKENS = 256;
+    public static final float DEFAULT_API_TEMPERATURE = 0.3f;
+    public static final boolean DEFAULT_API_NO_THINK = true;
+    public static final long DEFAULT_SUMMARY_REVISION = 0L;
+    public static final int API_MAX_TOKENS_LIMIT = 2048;
     static final String KEY_MODEL_READY = "model_ready";
     static final String KEY_ENGINE_LOADED = "engine_loaded";
     static final String KEY_ENGINE_LOADING = "engine_loading";
@@ -126,11 +155,13 @@ public final class Config {
     public static final int DEFAULT_MIN_LENGTH = 15;
 
     static String sanitizeGlowStyle(String raw) {
-        return GLOW_STYLE_NEBULA.equals(raw) ? GLOW_STYLE_NEBULA : GLOW_STYLE_XIAOAI;
+        // Legacy xiaoai and nebula settings both converge to the unified palette.
+        return GLOW_STYLE_FUSION;
     }
 
     static boolean isXiaoAiGlow(String raw) {
-        return !GLOW_STYLE_NEBULA.equals(raw);
+        // The historical boolean API now selects the unified palette path.
+        return true;
     }
 
     static int sanitizeRecapMinLength(int value) {
@@ -141,8 +172,24 @@ public final class Config {
     }
 
     static String sanitizeInferenceEngine(String raw) {
+        if (isRemoteBackend(raw)) return INFERENCE_BACKEND_REMOTE;
         return isMimoBackend(raw) && supportsMimoBackend()
                 ? INFERENCE_BACKEND_MIMO : DEFAULT_INFERENCE_ENGINE;
+    }
+
+    static boolean isRemoteBackend(String raw) {
+        return INFERENCE_BACKEND_REMOTE.equals(raw);
+    }
+
+    /** Local MNN weights are only used by the bundled engine. */
+    static boolean runsLocalModel(String raw) {
+        return INFERENCE_BACKEND_MNN.equals(sanitizeInferenceEngine(raw));
+    }
+
+    static String inferenceEngineLabel(String raw) {
+        String engine = sanitizeInferenceEngine(raw);
+        if (isRemoteBackend(engine)) return "第三方 API";
+        return isMimoBackend(engine) ? "系统 MiMo" : "本地模型";
     }
 
     static boolean supportsMimoBackend() {
