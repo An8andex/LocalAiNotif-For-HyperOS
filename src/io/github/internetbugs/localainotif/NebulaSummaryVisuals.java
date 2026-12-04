@@ -553,6 +553,18 @@ final class NebulaSummaryVisuals {
                         canvas, 0f, 0f, w, h, waveX, bandW,
                         waveEnvelope * (darkSurface ? 1.0f : 0.94f) * alphaScale,
                         darkSurface, scanWaveShader, shaderMatrix, wavePaint);
+                // Second wave trails the first at a fixed lag, which reads as depth instead of one
+                // flat swipe. It is narrower and dimmer so it never competes with the leading edge.
+                float lag = Math.max(34f * density, contentSpan * 0.16f);
+                float trailX = rtl ? (waveX + lag) : (waveX - lag);
+                float trailEnvelope = smoothEnvelope(Math.max(0f, progress - 0.06f), 0.24f);
+                if (trailEnvelope > 0.01f) {
+                    drawTiltedNebulaWave(
+                            canvas, 0f, 0f, w, h, trailX, bandW * 0.72f,
+                            trailEnvelope * 0.55f
+                                    * (darkSurface ? 1.0f : 0.94f) * alphaScale,
+                            darkSurface, scanWaveShader, shaderMatrix, wavePaint);
+                }
             }
         }
     }

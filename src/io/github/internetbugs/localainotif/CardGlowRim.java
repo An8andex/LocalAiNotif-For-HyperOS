@@ -24,11 +24,15 @@ import java.util.WeakHashMap;
 final class CardGlowRim {
     private static final String TAG = "LocalAi.CardGlowRim";
     private static final String ROW_PACKAGE = "com.android.systemui.statusbar.notification.row.";
+    // Six fused anchors (aurora cyan -> azure -> periwinkle -> violet -> coral -> peach) cycled
+    // back to the first colour so the sweep gradient closes without a visible seam.
     private static final int[] DARK_COLORS = {
-            0xFF72DFFF, 0xFF668CFF, 0xFFAB87FF, 0xFFFF83AD, 0xFFFFBC8F, 0xFF72DFFF
+            0xFF72DFFF, 0xFF668CFF, 0xFF9A8CFF, 0xFFB983FF,
+            0xFFFF83AD, 0xFFFFBC8F, 0xFF72DFFF
     };
     private static final int[] LIGHT_COLORS = {
-            0xFF159DD7, 0xFF4672E0, 0xFF7458D9, 0xFFE05186, 0xFFF3A46C, 0xFF159DD7
+            0xFF159DD7, 0xFF4672E0, 0xFF6A5BE0, 0xFF8B52D6,
+            0xFFE05186, 0xFFF3A46C, 0xFF159DD7
     };
     // All accesses are on the SystemUI view thread. Values keep only weak references to views.
     private static final WeakHashMap<View, CardGlowRim> ACTIVE = new WeakHashMap<>();
