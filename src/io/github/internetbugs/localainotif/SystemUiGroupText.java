@@ -418,7 +418,8 @@ final class SystemUiGroupText {
             if (!name.equals("addChildNotification") && !name.equals("onNotificationUpdated")
                     && !name.equals("setHideSensitive") && !name.equals("setHideSensitiveForIntrinsicHeight")
                     && !name.equals("setSensitive")
-                    && !name.equals("setIsSummaryWithChildren")) continue;
+                    && !name.equals("setIsSummaryWithChildren")
+                    && !name.equals("onExpansionChanged")) continue;
             method.setAccessible(true);
             module.hook(method).intercept(chain -> {
                 Object result = chain.proceed();
@@ -576,10 +577,20 @@ final class SystemUiGroupText {
         boolean isFreshReveal = !revealToken.equals(revealedSummaries.get(resolved.groupKey));
         revealedSummaries.put(resolved.groupKey, revealToken);
 
+        boolean animatorsEnabled = ValueAnimator.areAnimatorsEnabled();
         boolean canAnimateWash = isFreshReveal
                 && container.isShown()
                 && hybrid0.getVisibility() == View.VISIBLE
-                && ValueAnimator.areAnimatorsEnabled();
+                && animatorsEnabled;
+        if (canAnimateWash) {
+            state.pendingWashToken = null;
+        } else if (isFreshReveal && animatorsEnabled) {
+            // Shade closed, mid-animation, or the card is not on screen yet: keep the reveal
+            // pending so the summary still lights up the first time it is actually seen.
+            state.pendingWashToken = revealToken;
+        } else if (!isFreshReveal) {
+            state.pendingWashToken = null;
+        }
 
         syncStyleAndText(container, state, hybrid0, resolved.summaryText, MAX_ADAPTIVE_LINES);
 
@@ -769,7 +780,9 @@ final class SystemUiGroupText {
                 clearOverlay(container, parent, state, children, true);
             } else if (state.view.getVisibility() != View.GONE && container.getWidth() > 0) {
                 measureOverlay(container, state, container.getWidth(), true, true);
+                maybePlayPendingWash(container, state);
                 syncRevisitVisibility(container, state);
+                logSummaryLayoutOnce(container, state);
                 state.rim.update(parent instanceof View row ? row : null,
                         state.mode == Mode.SUMMARY && state.view.isShown()
                                 && state.view.getAlpha() > 0.02f, state.darkSurface);
@@ -780,6 +793,35 @@ final class SystemUiGroupText {
             state.rim.clear();
             DiagnosticLog.xposed(module, Log.ERROR, TAG, "Failed to update group summary on pre-draw", e);
         }
+    }
+
+    /**
+     * Plays the Wave Wash reveal for a summary that finished while the shade was closed or the
+     * card was still off screen. HyperOS 4.0.8 can deliver the group summary before the first
+     * visible layout pass, which previously left the card permanently in steady mode.
+     */
+    private void maybePlayPendingWash(ViewGroup container, OverlayState state) {
+        if (state.pendingWashToken == null || state.mode != Mode.SUMMARY) return;
+        if (state.animating || state.view.isWashAnimating()) return;
+        if (!container.isShown() || !state.view.isShown() || state.view.getAlpha() < 0.25f) return;
+        if (!state.view.isAttachedToWindow()) return;
+        state.pendingWashToken = null;
+        state.view.setWashProgressListener(p -> applyHybridWashAlpha(container, p));
+        state.view.startWaveWashReveal();
+        applyHybridWashAlpha(container, state.view.getWashProgress());
+    }
+
+    /** Emits one INFO line per rendered summary so field logs show the real layout numbers. */
+    private void logSummaryLayoutOnce(ViewGroup container, OverlayState state) {
+        if (state.mode != Mode.SUMMARY) return;
+        if (state.lastLoggedTextVersion == state.textVersion) return;
+        state.lastLoggedTextVersion = state.textVersion;
+        DiagnosticLog.i(TAG, "Group summary layout: adaptiveH=" + state.adaptiveHeight
+                + " textH=" + state.measuredTextHeight + " containerH=" + container.getHeight()
+                + " containerW=" + container.getWidth() + " viewH=" + state.view.getHeight()
+                + " lines=" + state.view.getLineCount() + " maxLines=" + state.view.getMaxLines()
+                + " animators=" + ValueAnimator.areAnimatorsEnabled()
+                + " pendingWash=" + (state.pendingWashToken != null));
     }
 
     private void syncRevisitVisibility(ViewGroup container, OverlayState state) {
@@ -1343,6 +1385,10 @@ final class SystemUiGroupText {
         boolean wasVisibleOnScreen;
         long lastHiddenUptimeMs;
         long lastRevisitGlintMs;
+        // Armed when a fresh summary lands while the shade is not on screen, so the wave wash
+        // can still play the first time the card actually becomes visible.
+        String pendingWashToken;
+        long lastLoggedTextVersion = -1;
 
         OverlayState(NebulaSummaryView view) {
             this.view = view;
