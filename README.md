@@ -1,8 +1,51 @@
+# LocalAiNotif For HyperOS · Fork Edition
+
+基于上游 `v2.3.0` 独立维护的开源 LSPosed 模块。在 HyperOS 的通知中心查看分组摘要和长通知概括，并按需选择本地模型或第三方 API。[上游项目](https://github.com/InternetBugs/LocalAiNotif-For-HyperOS)
+
+## 下载与安装
+
+当前测试包为 `2.3.0-fix.1`，`versionCode` 为 `32`。[下载 APK](https://raw.githubusercontent.com/An8andex/LocalAiNotif-For-HyperOS/348e87e479a89a46ce40354ecfdd9407627e15b9/releases/LocalAiNotif-v2.3.0-fix.1.apk)
+
+- 目标环境为 HyperOS 4、Android 17、ARM64，使用支持 libxposed API 102 的 LSPosed。其他系统版本的兼容性待验证。
+- 安装后在 LSPosed 启用模块，确认推荐作用域已勾选，再重启手机。
+- 已安装同签名的 Fork 测试版可覆盖更新。官方版与 Fork 使用不同签名，从官方版切换前请备份模型文件和配置。
+
+## 功能
+
+- 分组摘要、单条长通知 AI 概括、重要通知、噪音过滤和减少干扰。
+- 默认使用本地 MNN。兼容玄戒设备可选系统 MiMo，需启用小米 AI 服务作用域。
+- 「第三方 API」支持 OpenAI 兼容 HTTPS 接口，可设置地址、密钥、模型、最大输出 Token、温度，以及向支持的模型请求关闭思考。选择 API 引擎后，本地 MNN 模型文件会保留。
+- 本地和云端摘要共用自定义提示词，留空恢复内置提示词。启用云端后，待摘要的通知内容会发送给配置的服务商。
+- 设置页可发出一条真实测试通知，用于检查摘要写回，并显示成功、失败或超时。
+- 小爱流光与星云极光共用融合配色，摘要和概括的描边绘制在通知卡片边缘。
+
+## 已知问题
+
+**通知卡片光圈仍待修复。** 在部分 HyperOS 界面中，折叠堆叠时可能出现描边重叠、底边缺失或位置偏移，展开后圆角可能不够平滑。`fix.1` 已调整绘制边界并通过几何回归测试，实机问题仍待解决。
+
+反馈时可附机型、HyperOS 版本，以及锁屏或通知中心的折叠和展开截图。[提交 Issue](https://github.com/An8andex/LocalAiNotif-For-HyperOS/issues)
+
+## 构建与验证
+
+测试包使用 Java 17 编译源码，复用经校验的官方 `v2.3.0` APK 资源、原生库及 Xposed 元数据。构建脚本需要 Android API 36、R8/D8（已验证 8.9.35）、apksigner、zipalign、Python 3 和外部测试签名材料。[构建脚本](tools/personal-test/build-lite.sh) · [构建说明](FORK_README.md)
+
+当前产物已通过全量编译、回归测试和验签。堆叠、展开与自检显示仍需在目标设备上复测。
+
+## 许可与致谢
+
+感谢上游作者及贡献者。Fork 沿用仓库中的许可证。[查看许可证](LICENSE)
+
+---
+
+## 上游 v2.3.0 原版 README
+
+以下为上游原文。其中的离线推理、兼容性和发行说明适用于上游版本。
+
 <p align="center">
   <img src="docs/images/banner-overview.png" alt="LocalAiNotif For HyperOS — 本地端大模型驱动的 HyperOS 智能通知模块" width="100%">
 </p>
 
-# LocalAiNotif For HyperOS · Fork Edition
+# LocalAiNotif For HyperOS
 
 > 本地端大模型驱动的 HyperOS 智能通知模块（LSPosed · 100% 离线端侧推理）
 
