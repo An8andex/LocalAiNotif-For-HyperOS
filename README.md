@@ -104,7 +104,7 @@
   - **在系统设置中显示入口**（默认关闭）：实时在「系统设置 › 通知与状态栏」的「小米超级岛」同卡下方融合注入入口，无需重启。
   - **隐藏桌面图标**：通过 `<activity-alias>` 实现并附带防迷路确认引导，保留系统设置与 LSPosed 管理器入口。
   - **应用内检查更新**：一键查询 GitHub 最新正式版，直接查看 Release 更新日志并通过系统 `DownloadManager` 下载对应 `LocalAiNotif-v<version>.apk` 至系统「下载」目录。
-  - **运行环境诊断**：双轨核验 LSPosed 自注入状态与 `system_server` 实时版本（自动区分「已激活」与「需软重启」），查看设备/模型/引擎状态并一键复制诊断信息。
+  - **运行环境诊断与日志导出**：双轨核验 LSPosed 自注入状态与 `system_server` 实时版本（自动区分「已激活」与「需软重启」），查看设备/模型/引擎状态，支持一键复制诊断信息或汇总导出脱敏运行日志（自动隐藏通知标题，支持直接分享或保存至下载目录）。
 
 <p align="center">
   <img src="docs/images/demo-settings-hyperos.png" alt="HyperOS 原生设置页与本地模型管理示例" width="100%">
@@ -119,12 +119,13 @@
    - `LocalAiNotif-v<version>.apk`（**Release**）：关闭应用调试，推荐日常使用。
    - `LocalAiNotif-v<version>-debug.apk`（**Debug**）：开启调试模式，适合排查问题或通过已授权的 ADB 使用 `run-as`。
    - 两个包功能、包名和正式签名完全一致，任选其一安装即可。
-2. 打开 **LSPosed 管理器**，启用 **端侧AI通知总结 For HyperOS（LocalAiNotif For HyperOS）**，确认以下 **5 个静态作用域**（见 [scope.list](META-INF/xposed/scope.list)）已勾选：
+2. 打开 **LSPosed 管理器**，启用 **端侧AI通知总结 For HyperOS（LocalAiNotif For HyperOS）**，确认以下 **6 个静态作用域**（见 [scope.list](META-INF/xposed/scope.list)）按需已勾选：
    - **系统框架** (`system`)
    - **系统界面** (`com.android.systemui`)
    - **通知管理 / 通知中心** (`com.miui.notification`)
    - **设置** (`com.android.settings`)
    - **端侧AI通知总结 For HyperOS** (`io.github.internetbugs.localainotif`，用于「关于」页读取框架信息与激活状态)
+   - **小米 AI 服务** (`com.xiaomi.aiservice`，可选；搭载玄戒芯片的设备如需在设置中启用系统端侧 MiMo 推理时勾选)
 3. **软重启或重启手机**使 Hook 生效（更新版本后若涉及系统 Hook 变更，软重启一次即可）。
 
 ### 第二步：下载或导入本地模型
@@ -264,7 +265,7 @@ BUILD_TYPE=release SIGNING_CONFIG=/path/to/signing-backup.json bash build.sh
 | `jni/` | MNN-LLM JNI 封装（`localai_llm_jni.cpp`）与 Hexagon 投影/归一化桥接（`MnnHexagon.cmake`、`HexagonProjectionFactory.cpp`） |
 | `libs/hexagon/` | 随 APK 打包的 Android FastRPC 接口库（`libMNN_htpops.so`）与 `v73 / v75 / v79 / v81 / v83 / v85` 六代 Hexagon DSP 算子库 |
 | `tools/hexagon/` | 多代 Hexagon DSP 算子库构建脚本（`build-ops.sh`）、FastRPC 架构探测（`device.c`）与包体校验工具（`verify.py`） |
-| `META-INF/xposed/` | `libxposed` API 102 模块元信息、入口类列表与 5 项静态作用域 |
+| `META-INF/xposed/` | `libxposed` API 102 模块元信息、入口类列表与 6 项静态作用域 |
 | `.github/workflows/release.yml` | 仅手动触发（`workflow_dispatch`）的云端正式发版流水线，自动构建并校验 Hexagon + Vulkan 原生库、16KB 页对齐、双签 APK 与 `SHA256SUMS.txt` |
 | `docs/design.md` · `AGENTS.md` | 架构设计、Hook 符号记录与 HyperOS UI 开发规范 |
 
