@@ -27,6 +27,9 @@ public final class Config {
     public static final String DEFAULT_INFERENCE_ENGINE = INFERENCE_BACKEND_MNN;
     public static final String KEY_CLASSIFY_ENABLED = "classify_enabled";
     public static final boolean DEFAULT_CLASSIFY_ENABLED = true;
+    /** Groups all eligible notifications of one app so a group summary can be written. */
+    public static final String KEY_MERGE_APP_SUMMARY = "merge_app_summary";
+    public static final boolean DEFAULT_MERGE_APP_SUMMARY = false;
     public static final String KEY_PRIORITY_ENABLED = "priority_enabled";
     public static final boolean DEFAULT_PRIORITY_ENABLED = true;
     public static final String KEY_PROMOTION_FILTER = "promotion_filter";
@@ -58,7 +61,8 @@ public final class Config {
     public static final boolean DEFAULT_RECAP_SCREEN_ON = true;
     public static final String KEY_RECAP_MIN_LENGTH = "recap_min_length";
     public static final int DEFAULT_RECAP_MIN_LENGTH = 80;
-    static final int[] RECAP_MIN_LENGTH_OPTIONS = {50, 80, 120, 200};
+    /** Lower steps let short chat messages (WeChat and similar) qualify for a recap. */
+    static final int[] RECAP_MIN_LENGTH_OPTIONS = {20, 30, 50, 80, 120, 200};
 
     public static final String KEY_DOWNLOAD_SOURCE = "download_source";
     public static final String DOWNLOAD_SOURCE_MODELSCOPE = "modelscope";
@@ -89,8 +93,8 @@ public final class Config {
     public static final String ACTION_GLOW_STYLE_CHANGED = "io.github.internetbugs.localainotif.GLOW_STYLE_CHANGED";
     public static final String EXTRA_FROM_SYSTEM_SETTINGS = "localai_from_system_settings";
     public static final String LAUNCHER_ALIAS_CLASS = "io.github.internetbugs.localainotif.MainActivityLauncher";
-    static final int MODULE_VERSION_CODE = 36;
-    static final String MODULE_VERSION_NAME = "2.3.0-fix.5";
+    static final int MODULE_VERSION_CODE = 37;
+    static final String MODULE_VERSION_NAME = "2.3.0-fix.6";
     // Remote API contract (stable across the :inference IPC boundary).
     public static final String KEY_API_URL = "api_url";
     public static final String KEY_API_KEY = "api_key";

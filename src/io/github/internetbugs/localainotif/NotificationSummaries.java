@@ -91,6 +91,7 @@ final class NotificationSummaries {
     private String recapInFlightKey;
     private Object recapInFlightRecord;
     private boolean promotionEnabled;
+    private boolean mergeAppSummary;
     private boolean modelReady;
     private boolean classificationReady;
     private final SummaryScheduler scheduler;
@@ -326,6 +327,8 @@ final class NotificationSummaries {
         classificationReady = canClassify;
         modelReady = ready;
         priorityEnabled = enabled;
+        mergeAppSummary = currentSettings.getBoolean(
+                Config.KEY_MERGE_APP_SUMMARY, Config.DEFAULT_MERGE_APP_SUMMARY);
         boolean filter = currentSettings.getBoolean(Config.KEY_PROMOTION_FILTER);
         if (promotionEnabled != filter) {
             promotionAttempts.clear();
@@ -569,11 +572,14 @@ final class NotificationSummaries {
                 boolean eligible = isPriorityEligible(sbn, settings);
                 if (eligible) GroupSummaryData.rememberOriginal(sbn.getNotification());
                 snapshot.add(entryFor(record, sbn, eligible));
-                if (PriorityNotification.isMarked(sbn) || PriorityNotification.isGroupSummary(sbn)) {
+                if (PriorityNotification.isMarked(sbn) || PriorityNotification.isGroupSummary(sbn)
+                        || (mergeAppSummary && PriorityNotification.isEligible(sbn.getNotification()))) {
                     priorityRecords.add(record);
                 }
             }
-            if (priorityGroups != null) priorityGroups.reconcile(priorityRecords, priorityEnabled);
+            if (priorityGroups != null) {
+                priorityGroups.reconcile(priorityRecords, priorityEnabled || mergeAppSummary, mergeAppSummary);
+            }
         }
         for (Entry entry : snapshot) entry.prepareFingerprint();
         Map<String, List<Entry>> groups = new LinkedHashMap<>();

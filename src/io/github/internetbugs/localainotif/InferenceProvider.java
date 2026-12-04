@@ -536,6 +536,8 @@ public final class InferenceProvider extends ContentProvider {
                 Config.KEY_CLASSIFY_ENABLED, Config.DEFAULT_CLASSIFY_ENABLED));
         out.putBoolean(Config.KEY_PRIORITY_ENABLED, prefs.getBoolean(
                 Config.KEY_PRIORITY_ENABLED, Config.DEFAULT_PRIORITY_ENABLED));
+        out.putBoolean(Config.KEY_MERGE_APP_SUMMARY, prefs.getBoolean(
+                Config.KEY_MERGE_APP_SUMMARY, Config.DEFAULT_MERGE_APP_SUMMARY));
         out.putBoolean(Config.KEY_PROMOTION_FILTER, prefs.getBoolean(Config.KEY_PROMOTION_FILTER, false));
         out.putBoolean(Config.KEY_REDUCE_ENABLED, prefs.getBoolean(
                 Config.KEY_REDUCE_ENABLED, Config.DEFAULT_REDUCE_ENABLED));
@@ -643,6 +645,11 @@ public final class InferenceProvider extends ContentProvider {
         }
         if (input.containsKey(Config.KEY_PRIORITY_ENABLED)) {
             editor.putBoolean(Config.KEY_PRIORITY_ENABLED, input.getBoolean(Config.KEY_PRIORITY_ENABLED));
+            changed = true;
+            notifySystem = true;
+        }
+        if (input.containsKey(Config.KEY_MERGE_APP_SUMMARY)) {
+            editor.putBoolean(Config.KEY_MERGE_APP_SUMMARY, input.getBoolean(Config.KEY_MERGE_APP_SUMMARY));
             changed = true;
             notifySystem = true;
         }
