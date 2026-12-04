@@ -2,7 +2,7 @@
 
 ## 分支介绍
 
-`fork-release-2.3.0-fix.1` 是基于上游 `v2.3.0` 维护的实验分支。**本分支新增和修改的代码大部分由 AI 编写并审计。** [上游源码与原版说明](https://github.com/InternetBugs/LocalAiNotif-For-HyperOS/tree/v2.3.0)
+本 Fork 基于上游 `v2.3.0`，在本仓库的 `main` 分支维护，最初的修复来自 `fork-release-2.3.0-fix.1`。**Fork 新增和修改的代码大部分由 AI 编写并审计。** [上游源码与原版说明](https://github.com/InternetBugs/LocalAiNotif-For-HyperOS/tree/v2.3.0)
 
 这个分支保留 HyperOS 通知中心的分组摘要和单条长通知概括。默认使用端侧 MNN，兼容的玄戒设备可选系统 MiMo。Fork 增加了 OpenAI 兼容的第三方 API、自定义提示词、真实通知自检，以及融合小爱流光与星云极光的卡片描边。本轮源码修复集中在 API 密钥、配置刷新和引擎切换。详细的上游功能、硬件支持和测试数据见文末的原版说明。 [阅读上游主线原版说明](#上游主线原版说明)
 
@@ -10,11 +10,13 @@
 
 ## 下载与安装
 
-现有安装包是 `2.3.0-fix.1`（`versionCode 32`）。该 APK 来自提交 `348e87e`，本分支后续的源码修复尚未打入该安装包。 [下载测试 APK](https://raw.githubusercontent.com/An8andex/LocalAiNotif-For-HyperOS/348e87e479a89a46ce40354ecfdd9407627e15b9/releases/LocalAiNotif-v2.3.0-fix.1.apk)
+当前 Fork 测试版为 **`2.3.0-fix.2`**（`versionCode 33`），基于上游 `v2.3.0`，包含下方列出的 API 和通知调度修复。APK 与对应的 GPL-3.0 源码在同一版本中公开。 [下载 APK 与源码](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases/tag/v2.3.0-fix.2) · [仓库内 APK](releases/LocalAiNotif-v2.3.0-fix.2.apk)
 
 1. 在目标环境 **HyperOS 4 / Android 17 / ARM64** 上，使用支持 `libxposed` API 102 的 LSPosed。其他系统版本的兼容性待验证。
 2. 安装 APK，在 LSPosed 中启用模块。勾选系统框架、系统界面、通知管理、设置和模块自身的推荐作用域。使用 MiMo 时，再勾选小米 AI 服务（`com.xiaomi.aiservice`）。 [完整作用域列表](META-INF/xposed/scope.list)
-3. 重启设备，在模块「关于」页核对激活状态。从上游官方版切换时，请先备份本地模型和配置。Android 覆盖安装要求签名兼容，Fork 测试包使用独立签名。
+3. 重启设备，在模块「关于」页核对激活状态。
+
+> `fix.2` 启用了新的 Fork 签名。若已安装 `fix.1` 或上游官方版，请先备份模型和配置，再卸载旧包并安装本版。卸载会清除应用数据，API 密钥需要重新填写。
 
 ## 选择推理引擎
 
@@ -38,7 +40,9 @@
 
 - 修复 API 密钥清除、HTTPS 地址补全、首页引擎与配置状态显示，以及「关闭思考」保存失败后的开关回滚。
 - API 设置保存后会通知系统进程刷新配置。分组摘要和长通知概括会重新判断缓存，配置刷新后到达的旧结果会被丢弃。
-- 修复切换引擎时分类选择与实际分派可能使用不同配置的竞态。旧版构建脚本遇到版本不匹配时会保留已有输出。
+- 修复切换引擎时分类选择与实际分派可能使用不同配置的竞态。
+- 修复 APK 内原生库的 16 KiB ZIP 对齐。旧版构建脚本遇到版本不匹配时会保留已有输出。
+- 完整变更见 [v2.3.0-fix.2 发布说明](releases/v2.3.0-fix.2.md)。
 - 通知卡片在部分 HyperOS 版本的折叠堆叠下可能出现光圈重叠、底边缺失或错位。测试通知可检查推理和正文回写，分组摘要、长通知概括以及 SystemUI 展示仍需分别实机验证。
 
 ## 构建与反馈

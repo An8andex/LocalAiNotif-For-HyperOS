@@ -1,6 +1,6 @@
 # LocalAiNotif For HyperOS · Fork Edition
 
-This fork is based on upstream v2.3.0 and carries the personal `2.3.0-fix.1` build.
+This fork is based on upstream `v2.3.0`. The current test build is `2.3.0-fix.2` (`versionCode 33`), maintained on the fork's `main` branch.
 
 ## Included changes
 
@@ -12,11 +12,11 @@ This fork is based on upstream v2.3.0 and carries the personal `2.3.0-fix.1` bui
 
 ## Build
 
-The checked-in personal-test helper is `tools/personal-test/build-lite.sh`. It compiles the Java source, patches the official v2.3.0 binary manifest to versionCode 32 / versionName `2.3.0-fix.1`, preserves the official resources/native libraries/Xposed metadata, aligns, signs, and validates the APK.
+The [personal test builder](tools/personal-test/build-lite.sh) compiles the fork's Java sources and patches the official v2.3.0 binary manifest to versionCode 33 and versionName `2.3.0-fix.2`. It preserves the official resources, native libraries and Xposed metadata, then checks 16 KiB ZIP alignment for the native libraries.
 
-Set `KS_PASS` in the environment and place the corresponding personal test keystore at `$HOME/.localai-personal-test/testkey.jks`, or override `KEYSTORE`, `KS_ALIAS`, `KS_PASS`, and `KS_KEY_PASS`. The keystore and passwords are not part of this source branch. Use API 36 `android.jar`, R8/D8 (verified with 8.9.35), apksigner, zipalign, and the verified upstream v2.3.0 APK referenced by the helper. Set `OFFICIAL_APK`, `ANDROID_JAR`, `D8_JAR`, and `APKSIGNER_JAR` to your own tool and input paths.
+Set `OFFICIAL_APK`, `ANDROID_JAR` (API 36), and `D8_JAR` (verified with R8/D8 8.9.35). The script also requires JDK 17+, Python 3, and `zipalign`. Run `UNSIGNED_ONLY=1 bash tools/personal-test/build-lite.sh` to produce an unsigned build. To sign, set `APKSIGNER_JAR` and `KS_PASS` and run the same script without `UNSIGNED_ONLY=1`. The default test keystore is `$HOME/.localai-personal-test/testkey.jks`. Use `KEYSTORE` and `KS_ALIAS` to select your own test signing identity, and `KS_KEY_PASS` if the key has a separate password.
 
-The prebuilt personal-test artifact is in `releases/LocalAiNotif-v2.3.0-fix.1.apk`.
+The build output defaults to `.personal-test-output/`. The [prebuilt test APK](releases/LocalAiNotif-v2.3.0-fix.2.apk) and [release notes](releases/v2.3.0-fix.2.md) are included with the corresponding source.
 
 ## Verification boundary
 
