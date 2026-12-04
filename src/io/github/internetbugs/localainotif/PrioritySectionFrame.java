@@ -71,16 +71,16 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
 
     // Canvas-fallback dual-style perimeter palettes (used only when AGSL RuntimeShader unavailable)
     private static final int[] XIAOAI_DARK_RIM = {
-            0xF0FF9E57, 0xECFF6BB8, 0xECC280FF, 0xEC5CA8FF, 0xF0FF9E57
+            0xF0FFBC8F, 0xECFF83AD, 0xECAB87FF, 0xEC72DFFF, 0xF0FFBC8F
     };
     private static final int[] XIAOAI_LIGHT_RIM = {
-            0xE2F26D1F, 0xDCE5327E, 0xE08F4AF2, 0xDC247AF5, 0xE2F26D1F
+            0xE2F2A35C, 0xDCE85C7B, 0xE0847AE8, 0xDC2C9BE0, 0xE2F2A35C
     };
     private static final int[] XIAOAI_DARK_AURA = {
-            0xFFFF9E57, 0xFFFF6BB8, 0xFFC280FF, 0xFF5CA8FF, 0xFFFF9E57
+            0xFFFFBC8F, 0xFFFF83AD, 0xFFAB87FF, 0xFF72DFFF, 0xFFFFBC8F
     };
     private static final int[] XIAOAI_LIGHT_AURA = {
-            0xFFF26D1F, 0xFFE5327E, 0xFF8F4AF2, 0xFF247AF5, 0xFFF26D1F
+            0xFFF2A35C, 0xFFE85C7B, 0xFF847AE8, 0xFF2C9BE0, 0xFFF2A35C
     };
     private static final int[] XIAOAI_COMET = {
             0x00FF9E57, 0x00FF9E57, 0xC8FF8E52, 0xFFFFF6F2, 0xD4FF58A2, 0x00C280FF, 0x00FF9E57
@@ -2417,7 +2417,7 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
         perimeterShader.setFloatUniform("uShimmer", shimmerBoost);
         perimeterShader.setFloatUniform("uAlpha", cardAlpha);
         perimeterShader.setFloatUniform("uDark", darkAppearance ? 1f : 0f);
-        perimeterShader.setFloatUniform("uStyle", xiaoAiStyle ? 1f : 0f);
+        perimeterShader.setFloatUniform("uStyle", GlowStyle.paletteBlend());
         perimeterShader.setFloatUniform("uMode", mode);
         agslPaint.setAlpha(255);
     }

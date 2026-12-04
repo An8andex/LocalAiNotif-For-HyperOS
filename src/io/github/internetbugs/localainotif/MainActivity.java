@@ -19,6 +19,7 @@ import android.widget.LinearLayout;
 import android.widget.Toast;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Executor;
@@ -571,16 +572,37 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         // 5. Section: 其他
         content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "其他", 20));
         LinearLayout otherCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
-        mGlowStyleRow = HyperSettingsUi.createDropdownRow(
+        mGlowStyleRow = HyperSettingsUi.createNavRow(
                 this,
                 mPalette,
-                "光效风格",
-                null,
+                "融合光效",
+                "小爱流光与星云极光的统一渐变，摘要、卡片与超级岛同步",
                 GlowStyle.displayLabel(mGlowStyle),
-                true,
+                false,
+                false,
                 false);
-        mGlowStyleRow.row.setOnClickListener(v -> showGlowStyleMenu());
+        mGlowStyleRow.row.setOnClickListener(v -> {
+            if (mGlowStyleBusy) return;
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            replayGlowDemo();
+        });
         otherCard.addView(mGlowStyleRow.row);
+        otherCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+
+        HyperSettingsUi.NavRowParts apiRow = HyperSettingsUi.createNavRow(
+                this,
+                mPalette,
+                "第三方 API",
+                "接入 OpenAI 兼容接口，自定义提示词、Token 与温度。",
+                Config.isRemoteBackend(mInferenceEngine) ? "使用中" : "配置",
+                false,
+                false,
+                false);
+        apiRow.row.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            startActivity(new Intent(this, ApiSettingsActivity.class));
+        });
+        otherCard.addView(apiRow.row);
         otherCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         HyperSettingsUi.NavRowParts aboutRow = HyperSettingsUi.createNavRow(
@@ -778,7 +800,9 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     private void renderReduceSubtitle() {
         if (mReduceRow == null) return;
         boolean modelReady = mLastConfig != null && mLastConfig.getBoolean(Config.KEY_MODEL_READY);
-        if (!modelReady) {
+        if (Config.isRemoteBackend(mInferenceEngine)) {
+            mReduceRow.summary.setText("使用系统勿扰规则。第三方 API 模式不进行通知分类。");
+        } else if (!modelReady) {
             mReduceRow.summary.setText(Config.isMimoBackend(mInferenceEngine)
                     ? "使用系统勿扰规则。系统 MiMo 就绪后可智能放行重要通知。"
                     : "使用系统勿扰规则。下载模型后可智能放行重要通知。");
@@ -823,18 +847,21 @@ public final class MainActivity extends Activity implements ModelDownloadManager
 
     private void showInferenceEngineDialog() {
         if (mBackendBusy) return;
-        int selected = Config.isMimoBackend(mInferenceEngine) ? 0 : 1;
-        List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
-                new HyperSettingsUi.ChoiceItem(
-                        "小米 MiMo（系统模型）",
-                        "使用 HyperOS 内置模型，无需另行下载模型"),
-                new HyperSettingsUi.ChoiceItem(
-                        "MNN 本地模型",
-                        "使用模块私有目录中下载的本地模型")
-        );
+        List<HyperSettingsUi.ChoiceItem> items = new ArrayList<>();
+        items.add(new HyperSettingsUi.ChoiceItem("MNN 本地模型",
+                "使用模块私有目录中下载的本地模型"));
+        if (Config.supportsMimoBackend()) {
+            items.add(new HyperSettingsUi.ChoiceItem("小米 MiMo（系统模型）",
+                    "使用 HyperOS 内置模型，无需另行下载模型"));
+        }
+        items.add(new HyperSettingsUi.ChoiceItem("第三方 API",
+                "OpenAI 兼容接口，本地模型停止运行"));
+        int selected = 0;
+        for (int i = 0; i < items.size(); i++) {
+            if (engineValueAt(i).equals(mInferenceEngine)) selected = i;
+        }
         HyperSettingsUi.showChoiceMenu(this, mPalette, mBackendRow.row, items, selected, index -> {
-            String target = index == 0
-                    ? Config.INFERENCE_BACKEND_MIMO : Config.INFERENCE_BACKEND_MNN;
+            String target = engineValueAt(index);
             if (target.equals(mInferenceEngine)) return;
             String previous = mInferenceEngine;
             setInferenceEngineVisual(target);
@@ -842,10 +869,18 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         });
     }
 
+    private String engineValueAt(int index) {
+        if (index == 0) return Config.INFERENCE_BACKEND_MNN;
+        if (Config.supportsMimoBackend()) {
+            return index == 1 ? Config.INFERENCE_BACKEND_MIMO : Config.INFERENCE_BACKEND_REMOTE;
+        }
+        return Config.INFERENCE_BACKEND_REMOTE;
+    }
+
     private void setInferenceEngineVisual(String backend) {
         mInferenceEngine = Config.sanitizeInferenceEngine(backend);
         if (mMnnBackendRow != null) {
-            int visibility = Config.isMimoBackend(mInferenceEngine) ? View.GONE : View.VISIBLE;
+            int visibility = Config.runsLocalModel(mInferenceEngine) ? View.VISIBLE : View.GONE;
             mMnnBackendRow.row.setVisibility(visibility);
             mMnnBackendDivider.setVisibility(visibility);
         }
@@ -859,8 +894,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     }
 
     private static String inferenceEngineLabel(String backend) {
-        return Config.isMimoBackend(backend)
-                ? "小米 MiMo（系统模型）" : "MNN 本地模型";
+        if (Config.isRemoteBackend(backend)) return Config.inferenceEngineLabel(backend);
+        return Config.isMimoBackend(backend) ? "小米 MiMo（系统模型）" : "MNN 本地模型";
     }
 
     private void saveInferenceEngine(String target, String previous) {
@@ -1000,24 +1035,10 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         mMnnBackendRow.summary.setVisibility(View.VISIBLE);
     }
 
-    private void showGlowStyleMenu() {
-        if (mGlowStyleBusy || mGlowStyleRow == null) return;
-        int selected = Config.isXiaoAiGlow(mGlowStyle) ? 0 : 1;
-        List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
-                new HyperSettingsUi.ChoiceItem(
-                        "超级小爱流光",
-                        "暖橙、粉红与电光紫蓝霓虹光效"),
-                new HyperSettingsUi.ChoiceItem(
-                        "星云极光",
-                        "经典天青、晴空蓝与冰紫液态玻璃")
-        );
-        HyperSettingsUi.showChoiceMenu(this, mPalette, mGlowStyleRow.row, items, selected, index -> {
-            String target = index == 0 ? Config.GLOW_STYLE_XIAOAI : Config.GLOW_STYLE_NEBULA;
-            if (target.equals(mGlowStyle)) return;
-            String previous = mGlowStyle;
-            setGlowStyleVisual(target, true);
-            saveGlowStyle(target, previous);
-        });
+    /** Replays the merged-glow preview in place of the retired two-style picker. */
+    private void replayGlowDemo() {
+        setGlowStyleVisual(Config.GLOW_STYLE_FUSION, true);
+        Toast.makeText(this, "已重播融合光效预览", Toast.LENGTH_SHORT).show();
     }
 
     private void setGlowStyleVisual(String style, boolean replayDemo) {
@@ -1317,11 +1338,13 @@ public final class MainActivity extends Activity implements ModelDownloadManager
 
     private void renderAlwaysLoadSubtitle(boolean alwaysLoad) {
         if (mAlwaysLoadRow == null) return;
-        boolean mimo = Config.isMimoBackend(mInferenceEngine);
-        mAlwaysLoadRow.row.setClickable(!mimo && !mAlwaysLoadBusy && !mBackendBusy);
-        mAlwaysLoadRow.row.setAlpha(mimo ? 0.62f : 1.0f);
-        if (mimo) {
-            mAlwaysLoadRow.summary.setText("系统 MiMo 由 HyperOS 管理，无需模块保持模型常驻。");
+        boolean mnn = Config.runsLocalModel(mInferenceEngine);
+        mAlwaysLoadRow.row.setClickable(mnn && !mAlwaysLoadBusy && !mBackendBusy);
+        mAlwaysLoadRow.row.setAlpha(mnn ? 1.0f : 0.62f);
+        if (!mnn) {
+            mAlwaysLoadRow.summary.setText(Config.isRemoteBackend(mInferenceEngine)
+                    ? "第三方 API 模式不加载本地模型。"
+                    : "系统 MiMo 由 HyperOS 管理，无需模块保持模型常驻。");
             return;
         }
         boolean modelReady = mLastConfig != null && mLastConfig.getBoolean(Config.KEY_MODEL_READY);
@@ -1375,6 +1398,23 @@ public final class MainActivity extends Activity implements ModelDownloadManager
 
     private void renderModelEntry() {
         if (mModelRow == null) return;
+        if (Config.isRemoteBackend(mInferenceEngine)) {
+            boolean ready = mLastConfig != null
+                    && Config.isRemoteBackend(mLastConfig.getString(Config.KEY_INFERENCE_ENGINE))
+                    && mLastConfig.getBoolean(Config.KEY_SUMMARY_READY);
+            mModelRow.row.setOnClickListener(v -> startActivity(new Intent(this, ApiSettingsActivity.class)));
+            mModelRow.row.setFocusable(true);
+            mModelRow.chevron.setVisibility(View.VISIBLE);
+            mModelRow.title.setText("API 状态");
+            mModelRow.statusDot.setVisibility(View.VISIBLE);
+            mModelRow.statusDot.setColor(ready ? mPalette.statusReady : mPalette.statusWarn);
+            mModelRow.value.setVisibility(View.VISIBLE);
+            mModelRow.value.setTextColor(ready ? mPalette.textSecondary : mPalette.accent);
+            mModelRow.value.setText(ready ? "已配置" : "待配置");
+            mModelRow.summary.setVisibility(View.VISIBLE);
+            mModelRow.summary.setText("管理服务地址、模型和密钥。");
+            return;
+        }
         if (Config.isMimoBackend(mInferenceEngine)) {
             String status = mLastConfig == null ? MiMoProtocol.DISCONNECTED
                     : mLastConfig.getString(MiMoProtocol.KEY_MODEL_STATUS, MiMoProtocol.DISCONNECTED);

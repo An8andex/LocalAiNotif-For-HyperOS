@@ -46,6 +46,7 @@ public final class ModuleMain extends XposedModule {
         if ("com.miui.notification".equals(pkg)) {
             hookMiuiNotification(param.getDefaultClassLoader());
         } else if ("com.android.systemui".equals(pkg)) {
+            CardGlowRim.install(this, param.getDefaultClassLoader());
             SystemUiGroupText.install(this, param.getDefaultClassLoader());
             SystemUiNotificationRecap.install(this, param.getDefaultClassLoader());
             SystemUiPrioritySection.install(this, param.getDefaultClassLoader());

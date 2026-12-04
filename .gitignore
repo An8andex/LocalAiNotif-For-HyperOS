@@ -35,3 +35,7 @@ Thumbs.db
 local.properties
 __pycache__/
 *.pyc
+.personal-test-build/
+.personal-test-output/
+rim-investigation/
+releases/*.idsig

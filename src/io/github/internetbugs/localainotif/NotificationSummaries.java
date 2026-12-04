@@ -63,6 +63,7 @@ final class NotificationSummaries {
     private final Map<String, String> attempted = new HashMap<>();
     private final Map<String, String> submittedItems = new HashMap<>();
     private final Set<String> inFlight = new HashSet<>();
+    private final Set<String> observedSummaryProbes = new HashSet<>(); // Handler-owned.
     private final Map<String, CachedGroup> cachedGroups = new HashMap<>();
     private final Map<String, PriorityDecision> priorityDecisions = new HashMap<>();
     private final Set<String> classificationInFlight = new HashSet<>();
@@ -73,13 +74,25 @@ final class NotificationSummaries {
     private final Map<String, Long> retriedTransientPromotions = new HashMap<>();
     private final ArrayDeque<PendingTransientRetry> pendingTransientRetries = new ArrayDeque<>();
     private final Runnable delayedTransientRetryRunner = this::drainTransientRetries;
-    private String recapModelPath;
+    private record SummaryConfig(String engine, String modelPath, long revision, boolean ready) {
+        static SummaryConfig from(Bundle settings) {
+            return new SummaryConfig(settings.getString(Config.KEY_INFERENCE_ENGINE, Config.DEFAULT_INFERENCE_ENGINE),
+                    settings.getString(Config.KEY_MODEL_PATH, Config.DEFAULT_MODEL_PATH),
+                    settings.getLong(Config.KEY_SUMMARY_REVISION, Config.DEFAULT_SUMMARY_REVISION),
+                    settings.getBoolean(Config.KEY_MODEL_READY));
+        }
+    }
+
+    private SummaryConfig summaryConfig;
+    private long summaryGeneration;
+    private SummaryConfig recapConfig;
     private long recapGeneration;
     private boolean recapInFlight;
     private String recapInFlightKey;
     private Object recapInFlightRecord;
     private boolean promotionEnabled;
     private boolean modelReady;
+    private boolean classificationReady;
     private final SummaryScheduler scheduler;
     private final PriorityGroups priorityGroups;
     private final ReduceInterruptionsController reduceController;
@@ -286,16 +299,31 @@ final class NotificationSummaries {
     }
 
     private void schedulerRefresh() {
+        collectSummaryProbes();
         if (!configReady) return;
         Bundle currentSettings = settings();
         updateModelKeepAlive(shouldKeepModelAlive(currentSettings));
         boolean enabled = currentSettings.getBoolean(Config.KEY_PRIORITY_ENABLED, Config.DEFAULT_PRIORITY_ENABLED);
-        boolean ready = currentSettings.getBoolean(Config.KEY_MODEL_READY);
-        if ((enabled && !priorityEnabled) || (ready && !modelReady)) {
+        SummaryConfig current = SummaryConfig.from(currentSettings);
+        boolean ready = current.ready();
+        boolean canClassify = ready && !Config.isRemoteBackend(current.engine());
+        if (!current.equals(summaryConfig)) {
+            summaryConfig = current;
+            summaryGeneration++;
+            cachedGroups.clear();
+            attempted.clear();
+            retriedTransientBatches.clear();
+        }
+        if ((enabled && !priorityEnabled) || (canClassify && !classificationReady)) {
             attempted.clear();
             submittedItems.clear();
             retriedTransientBatches.clear();
         }
+        if (canClassify && !classificationReady) {
+            promotionAttempts.clear();
+            retriedTransientPromotions.clear();
+        }
+        classificationReady = canClassify;
         modelReady = ready;
         priorityEnabled = enabled;
         boolean filter = currentSettings.getBoolean(Config.KEY_PROMOTION_FILTER);
@@ -308,8 +336,149 @@ final class NotificationSummaries {
         scheduler.refresh();
     }
 
+    /** Scan committed records before the scheduler's screen, threshold, and wait gates. */
+    private void collectSummaryProbes() {
+        ArrayList<ProbeRecord> fresh = new ArrayList<>();
+        Set<String> active = new HashSet<>();
+        synchronized (lock) {
+            try {
+                for (Object record : (List<?>) records.get(service)) {
+                    StatusBarNotification sbn = (StatusBarNotification) getSbn.invoke(record);
+                    if (!isSummaryProbe(sbn) || recordsByKey.get(sbn.getKey()) != record) continue;
+                    String token = sbn.getTag();
+                    if (active.add(token) && !observedSummaryProbes.contains(token)) {
+                        fresh.add(new ProbeRecord(record, sbn.getKey(), sbn.getPostTime(), sbn.getUid(), token));
+                    }
+                }
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return; // An unobservable record is reported by the provider's deadline.
+            }
+        }
+        observedSummaryProbes.retainAll(active);
+        observedSummaryProbes.addAll(active);
+        for (ProbeRecord probe : fresh) {
+            executor.execute(() -> requestSummaryProbe(probe));
+        }
+    }
+
+    private static boolean isSummaryProbe(StatusBarNotification sbn) {
+        if (sbn == null || !SummaryProbeState.PACKAGE.equals(sbn.getPackageName())) return false;
+        Notification notification = sbn.getNotification();
+        Bundle extras = notification.extras;
+        return extras != null && (notification.flags & Notification.FLAG_GROUP_SUMMARY) == 0
+                && SummaryProbeState.matchesNotification(sbn.getPackageName(), sbn.getOpPkg(),
+                        notification.getChannelId(), sbn.getId(), sbn.getTag(),
+                        extras.getString(SummaryProbeState.EXTRA_TOKEN));
+    }
+
+    private void requestSummaryProbe(ProbeRecord probe) {
+        Bundle control = new Bundle();
+        control.putString(SummaryProbeState.TOKEN, probe.token());
+        control.putInt(SummaryProbeState.POSTING_UID, probe.uid());
+        Bundle claim = ModuleMain.callProvider(context, SummaryProbeState.METHOD_CLAIM, control);
+        if (claim == null || !"0".equals(claim.getString("status"))
+                || !probe.token().equals(claim.getString(SummaryProbeState.TOKEN))) return;
+        long deadline = claim.getLong(SummaryProbeState.DEADLINE);
+        if (SystemClock.elapsedRealtime() >= deadline) return;
+
+        ProbeText original = readSummaryProbe(probe);
+        if (original == null) {
+            reportSummaryProbe(probe, SummaryProbeState.Outcome.RECORD_CHANGED);
+            return;
+        }
+        Bundle input = new Bundle();
+        input.putString(SummaryProbeState.EXTRA_TOKEN, probe.token());
+        input.putString("package", SummaryProbeState.PACKAGE);
+        input.putString("appLabel", "LocalAiNotif");
+        input.putStringArrayList("messageList", new ArrayList<>(List.of(original.body())));
+        input.putStringArrayList("titles", new ArrayList<>(List.of(original.title())));
+        if (SystemClock.elapsedRealtime() >= deadline) return;
+        Bundle reply = ModuleMain.callProvider(context, "summarize", input);
+        String summary = summaryProbeOutput(reply);
+        handler.post(() -> finishSummaryProbe(probe, original, deadline, summary));
+    }
+
+    private ProbeText readSummaryProbe(ProbeRecord probe) {
+        synchronized (lock) {
+            try {
+                return readSummaryProbeLocked(probe);
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return null;
+            }
+        }
+    }
+
+    /** Must be called under the notification lock, with no provider or PackageManager IPC. */
+    private ProbeText readSummaryProbeLocked(ProbeRecord probe) throws ReflectiveOperationException {
+        if (recordsByKey.get(probe.key()) != probe.record()) return null;
+        StatusBarNotification sbn = (StatusBarNotification) getSbn.invoke(probe.record());
+        if (!isSummaryProbe(sbn) || !probe.key().equals(sbn.getKey()) || !probe.token().equals(sbn.getTag())
+                || probe.postTime() != sbn.getPostTime() || probe.uid() != sbn.getUid()) return null;
+        Bundle extras = sbn.getNotification().extras;
+        String title = SummaryProbeState.TITLE;
+        String body = SummaryProbeState.body(probe.token());
+        if (!title.contentEquals(extras.getCharSequence(Notification.EXTRA_TITLE, ""))
+                || !body.contentEquals(extras.getCharSequence(Notification.EXTRA_TEXT, ""))
+                || !body.contentEquals(extras.getCharSequence(Notification.EXTRA_BIG_TEXT, ""))) return null;
+        return new ProbeText(sbn, title, body);
+    }
+
+    private static String summaryProbeOutput(Bundle reply) {
+        if (reply == null || !"0".equals(reply.getString("status"))) return "";
+        List<String> errors = reply.getStringArrayList(InferenceProvider.OUT_ERRORS);
+        List<String> texts = reply.getStringArrayList("outputtext_list");
+        if (!List.of("0").equals(errors) || texts == null || texts.size() != 1 || texts.get(0) == null) return "";
+        return texts.get(0).strip();
+    }
+
+    private void finishSummaryProbe(ProbeRecord probe, ProbeText original, long deadline, String summary) {
+        if (SystemClock.elapsedRealtime() >= deadline) return;
+        SummaryProbeState.Outcome outcome = summary.isBlank() ? SummaryProbeState.Outcome.INFERENCE_FAILED
+                : applySummaryProbe(probe, original, deadline, summary);
+        executor.execute(() -> reportSummaryProbe(probe, outcome));
+    }
+
+    private SummaryProbeState.Outcome applySummaryProbe(ProbeRecord probe, ProbeText original, long deadline,
+            String summary) {
+        synchronized (lock) {
+            try {
+                ProbeText current = readSummaryProbeLocked(probe);
+                if (current == null || current.sbn() != original.sbn() || SystemClock.elapsedRealtime() >= deadline) {
+                    return SummaryProbeState.Outcome.RECORD_CHANGED;
+                }
+                StatusBarNotification sbn = current.sbn();
+                Bundle extras = sbn.getNotification().extras;
+                // A standard BigText notification reads these fields in collapsed and expanded views.
+                extras.putCharSequence(Notification.EXTRA_TEXT, summary);
+                extras.putCharSequence(Notification.EXTRA_BIG_TEXT, summary);
+                try {
+                    PriorityNotification.notifyUpdated(listeners, notifyPosted, probe.record(), sbn);
+                } catch (ReflectiveOperationException | RuntimeException e) {
+                    extras.putCharSequence(Notification.EXTRA_TEXT, original.body());
+                    extras.putCharSequence(Notification.EXTRA_BIG_TEXT, original.body());
+                    return SummaryProbeState.Outcome.WRITEBACK_FAILED;
+                }
+                return SummaryProbeState.Outcome.SUCCESS;
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return SummaryProbeState.Outcome.WRITEBACK_FAILED;
+            }
+        }
+    }
+
+    private void reportSummaryProbe(ProbeRecord probe, SummaryProbeState.Outcome outcome) {
+        Bundle result = new Bundle();
+        result.putString(SummaryProbeState.TOKEN, probe.token());
+        result.putString(SummaryProbeState.OUTCOME, outcome.name());
+        ModuleMain.callProvider(context, Config.METHOD_REPORT_SUMMARY_TEST, result);
+    }
+
+    private record ProbeRecord(Object record, String key, long postTime, int uid, String token) {}
+    private record ProbeText(StatusBarNotification sbn, String title, String body) {}
+
     private static boolean shouldKeepModelAlive(Bundle settings) {
         return settings != null
+                && Config.INFERENCE_BACKEND_MNN.equals(settings.getString(
+                        Config.KEY_INFERENCE_ENGINE, Config.DEFAULT_INFERENCE_ENGINE))
                 && settings.getBoolean(Config.KEY_ALWAYS_LOAD_MODEL, Config.DEFAULT_ALWAYS_LOAD_MODEL)
                 && settings.getBoolean(Config.KEY_MODEL_READY, false);
     }
@@ -387,11 +556,14 @@ final class NotificationSummaries {
         boolean interactive = power.isInteractive();
         List<Entry> snapshot = new ArrayList<>();
         List<Object> priorityRecords = new ArrayList<>();
+        Set<String> activeKeys = new HashSet<>();
         long revision;
         synchronized (lock) {
             revision = listRevision.get();
             for (Object record : (List<?>) records.get(service)) {
                 StatusBarNotification sbn = (StatusBarNotification) getSbn.invoke(record);
+                if (isSummaryProbe(sbn)) continue;
+                activeKeys.add(sbn.getKey());
                 boolean eligible = isPriorityEligible(sbn, settings);
                 if (eligible) GroupSummaryData.rememberOriginal(sbn.getNotification());
                 snapshot.add(entryFor(record, sbn, eligible));
@@ -406,7 +578,6 @@ final class NotificationSummaries {
         Map<String, Entry> summaries = new HashMap<>();
         Map<String, List<Entry>> priorityMembers = new HashMap<>();
         Set<String> liveItems = new HashSet<>();
-        Set<String> activeKeys = new HashSet<>();
         Set<String> awaitingGroups = new HashSet<>();
         int minimum = settings.getInt(Config.KEY_MIN_LENGTH, Config.DEFAULT_MIN_LENGTH);
         boolean enabled = settings.getBoolean(Config.KEY_GROUP_SUMMARY, true);
@@ -420,7 +591,7 @@ final class NotificationSummaries {
                     StatusBarNotification sbn = entry.sbn;
                     String key = sbn.getKey();
                     if (recordsByKey.get(key) != entry.record) return List.of();
-                    if (reducePending || (promotionEnabled && modelReady)) collectPending(entry, reducePending, pending);
+                    if (reducePending || (promotionEnabled && classificationReady)) collectPending(entry, reducePending, pending);
                     if (!interactive) presented.put(key, sbn.getPostTime());
                     boolean visible = java.util.Objects.equals(presented.get(key), sbn.getPostTime());
                     if (visible && (sbn.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) == 0) {
@@ -436,7 +607,6 @@ final class NotificationSummaries {
         reconcileRecaps(snapshot, settings, revision, interactive);
         for (Entry entry : snapshot) {
             String key = entry.sbn.getKey();
-            activeKeys.add(key);
             if (!entry.visible) awaitingGroups.add(entry.groupKey);
             if ((entry.flags & Notification.FLAG_GROUP_SUMMARY) != 0) {
                 if (entry.visible) summaries.put(entry.groupKey, entry);
@@ -567,17 +737,16 @@ final class NotificationSummaries {
         boolean recapScreenOn = settings.getBoolean(Config.KEY_RECAP_SCREEN_ON, Config.DEFAULT_RECAP_SCREEN_ON);
         int recapMinLength = Config.sanitizeRecapMinLength(
                 settings.getInt(Config.KEY_RECAP_MIN_LENGTH, Config.DEFAULT_RECAP_MIN_LENGTH));
-        String modelPath = recapEnabled && modelReady
-                ? settings.getString(Config.KEY_MODEL_PATH, Config.DEFAULT_MODEL_PATH) : null;
+        SummaryConfig currentConfig = recapEnabled && modelReady ? SummaryConfig.from(settings) : null;
         boolean allowNewRecap = !interactive || recapScreenOn;
         Entry requested = null;
         String body = "";
         long generation;
         synchronized (lock) {
             if (listRevision.get() != revision) return;
-            boolean resetRecaps = !java.util.Objects.equals(modelPath, recapModelPath);
+            boolean resetRecaps = !java.util.Objects.equals(currentConfig, recapConfig);
             if (resetRecaps) {
-                recapModelPath = modelPath;
+                recapConfig = currentConfig;
                 recapGeneration++;
                 recapAttempts.clear();
                 retriedTransientRecaps.clear();
@@ -590,7 +759,7 @@ final class NotificationSummaries {
                 String key = entry.sbn.getKey();
                 if (recordsByKey.get(key) != entry.record) continue;
                 Notification notification = entry.sbn.getNotification();
-                boolean baseEligible = modelPath != null && entry.eligible && !(promotionEnabled && entry.promotion);
+                boolean baseEligible = currentConfig != null && entry.eligible && !(promotionEnabled && entry.promotion);
                 String entryBody = NotificationRecap.body(notification);
                 boolean qualifies = baseEligible && NotificationRecap.isLong(entryBody, recapMinLength);
                 if (!qualifies) recapAttempts.remove(key);
@@ -671,8 +840,7 @@ final class NotificationSummaries {
                     && generation == recapGeneration
                     && currentSettings.getBoolean(Config.KEY_NOTIFICATION_RECAP, Config.DEFAULT_NOTIFICATION_RECAP)
                     && currentSettings.getBoolean(Config.KEY_MODEL_READY)
-                    && java.util.Objects.equals(recapModelPath, currentSettings.getString(
-                            Config.KEY_MODEL_PATH, Config.DEFAULT_MODEL_PATH));
+                    && java.util.Objects.equals(recapConfig, SummaryConfig.from(currentSettings));
             int currentMinLength = Config.sanitizeRecapMinLength(
                     currentSettings.getInt(Config.KEY_RECAP_MIN_LENGTH, Config.DEFAULT_RECAP_MIN_LENGTH));
             synchronized (lock) {
@@ -794,7 +962,8 @@ final class NotificationSummaries {
                 }
                 for (Entry entry : batch.toClassify) classificationInFlight.add(entry.classificationToken);
                 boolean needsSummary = batch.summary != null && !cachedGroups.containsKey(batch.id);
-                executor.execute(() -> request(batch, needsSummary));
+                long generation = summaryGeneration;
+                executor.execute(() -> request(batch, needsSummary, generation));
             }
         } catch (Exception e) {
             DiagnosticLog.e(TAG, "Failed to dispatch summaries", e);
@@ -803,7 +972,7 @@ final class NotificationSummaries {
 
     private boolean isClassifyEnabled(Bundle settings) {
         boolean reduceActive = reduceController != null && reduceController.isActive();
-        return (priorityEnabled || reduceActive) && settings != null && settings.getBoolean(Config.KEY_MODEL_READY)
+        return (priorityEnabled || reduceActive) && settings != null && classificationReady
                 && settings.getBoolean(Config.KEY_CLASSIFY_ENABLED, DEFAULT_CLASSIFY_ENABLED);
     }
 
@@ -841,6 +1010,11 @@ final class NotificationSummaries {
                     Object record = recordsByKey.get(key);
                     if (record == null) continue;
                     StatusBarNotification sbn = (StatusBarNotification) getSbn.invoke(record);
+                    if (isSummaryProbe(sbn)) {
+                        reduceController.onClassifiedLocked(key, GroupSummaryData.itemFingerprint(sbn),
+                                false, false, record, sbn);
+                        continue;
+                    }
                     snapshot.add(entryFor(record, sbn, isPriorityEligible(sbn, settings())));
                 }
             } catch (Exception e) {
@@ -865,11 +1039,11 @@ final class NotificationSummaries {
         if ((notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
         String key = sbn.getKey();
         boolean reduce = reducePending && reduceController.isPending(key, entry.fingerprint);
-        boolean checkPromotion = promotionEnabled && modelReady
+        boolean checkPromotion = promotionEnabled && classificationReady
                 && PromotionNotification.isCandidate(notification)
                 && !java.util.Objects.equals(promotionAttempts.get(key), sbn.getPostTime());
         if (!reduce && !checkPromotion) return;
-        if (!modelReady || (entry.title.isBlank() && entry.text.isBlank())) {
+        if (!classificationReady || (entry.title.isBlank() && entry.text.isBlank())) {
             if (reduce) reduceController.onClassifiedLocked(key, entry.fingerprint, false, false, entry.record, sbn);
             return;
         }
@@ -990,7 +1164,7 @@ final class NotificationSummaries {
         refresh();
     }
 
-    private void request(Batch batch, boolean needsSummary) {
+    private void request(Batch batch, boolean needsSummary, long generation) {
         if (needsSummary) {
             markSummarizing(batch);
         }
@@ -1056,7 +1230,7 @@ final class NotificationSummaries {
             boolean finalClassifyTransient = classifyTransientFailure;
             boolean finalSummaryTransient = summaryTransientFailure;
             handler.post(() -> finish(batch, result, skippedSummary,
-                    finalClassifyTransient, finalSummaryTransient));
+                    finalClassifyTransient, finalSummaryTransient, generation));
         }
     }
 
@@ -1171,8 +1345,13 @@ final class NotificationSummaries {
     }
 
     private void finish(Batch requested, Bundle reply, boolean skippedSummary,
-            boolean classifyTransientFailure, boolean summaryTransientFailure) {
+            boolean classifyTransientFailure, boolean summaryTransientFailure, long generation) {
         inFlight.remove(requested.id);
+        if (generation != summaryGeneration) {
+            clearSummarizing(requested);
+            refresh();
+            return;
+        }
         String summary = reply != null && "0".equals(reply.getString("status"))
                 ? reply.getString("group_summary", "") : "";
         if (requested.summary != null && !summary.isBlank()) {
@@ -1188,6 +1367,7 @@ final class NotificationSummaries {
                 retriedTransientBatches.put(requested.id, requested.fingerprint);
                 boolean retryClassify = classifyTransientFailure;
                 scheduleTransientRetry(() -> {
+                    if (generation != summaryGeneration) return;
                     attempted.remove(requested.id, requested.fingerprint);
                     if (retryClassify) {
                         for (Entry entry : requested.toClassify) {
