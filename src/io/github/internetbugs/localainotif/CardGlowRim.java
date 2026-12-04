@@ -294,6 +294,9 @@ final class CardGlowRim {
         final Field backgroundInjector, backgroundExtClip, summaryHeight, outlineMode, outlineAnimating;
         final Field rowExtClip, rowClipBottom, minClipHeight;
         final Field stackingProgress, hiddenInStack, lastNotif, lastFocus;
+        /** Newer HyperOS keeps the stacking curve in a dedicated info object, not on the injector. */
+        final java.lang.reflect.Method stackingInfoMethod;
+        final Field stackingInfoProgress;
 
         Access(Class<?> row, Class<?> bg) throws NoSuchFieldException, NoSuchMethodException {
             background = ModuleMain.findField(row, "mBackgroundNormal");
@@ -331,6 +334,23 @@ final class CardGlowRim {
             hiddenInStack = ModuleMain.findField(injector, "shouldHideDueToStacking");
             lastNotif = ModuleMain.findField(injector, "isLastNotif");
             lastFocus = ModuleMain.findField(injector, "isLastFocusNotif");
+            java.lang.reflect.Method infoGetter = null;
+            Field infoProgress = null;
+            if (stackingProgress == null && injector != null) {
+                for (Method candidate : injector.getMethods()) {
+                    if (candidate.getParameterCount() != 0) continue;
+                    Class<?> type = candidate.getReturnType();
+                    if (type == null || type.isPrimitive()) continue;
+                    Field progress = ModuleMain.findField(type, "progress");
+                    if (progress != null && progress.getType() == float.class) {
+                        infoGetter = candidate;
+                        infoProgress = progress;
+                        break;
+                    }
+                }
+            }
+            stackingInfoMethod = infoGetter;
+            stackingInfoProgress = infoProgress;
         }
 
         View backgroundOf(View row) {
@@ -342,13 +362,22 @@ final class CardGlowRim {
         }
 
         boolean isRearStacked(View row) throws ReflectiveOperationException {
-            if (rowInjector == null || stackingProgress == null) return false;
+            if (rowInjector == null || (stackingProgress == null && stackingInfoMethod == null)) return false;
             Object injector = rowInjector.invoke(row);
             if (flag(hiddenInStack, injector)) return true;
             Object parent = groupParent != null ? groupParent.invoke(row) : null;
             Object leader = parent != null ? rowInjector.invoke(parent) : injector;
             boolean first = flag(lastNotif, leader) || flag(lastFocus, leader);
-            float progress = numberFloat(stackingProgress, injector, 0f);
+            float progress;
+            if (stackingProgress != null) {
+                progress = numberFloat(stackingProgress, injector, 0f);
+            } else {
+                // HyperOS 4.0.8+: read the curve from the stacking-info snapshot instead.
+                Object info = stackingInfoMethod.invoke(injector);
+                if (info == null) return false;
+                Object value = stackingInfoProgress.get(info);
+                progress = value instanceof Number n ? n.floatValue() : 0f;
+            }
             return CardGlowGeometry.isRearStacked(progress, first);
         }
     }

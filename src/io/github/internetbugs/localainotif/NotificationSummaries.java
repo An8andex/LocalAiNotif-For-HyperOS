@@ -435,7 +435,9 @@ final class NotificationSummaries {
         if (SystemClock.elapsedRealtime() >= deadline) return;
         SummaryProbeState.Outcome outcome = summary.isBlank() ? SummaryProbeState.Outcome.INFERENCE_FAILED
                 : applySummaryProbe(probe, original, deadline, summary);
-        executor.execute(() -> reportSummaryProbe(probe, outcome));
+        // Report inline: this runs on the notification handler thread, while the shared pool can be
+        // occupied by inference for tens of seconds and push the result past the probe deadline.
+        reportSummaryProbe(probe, outcome);
     }
 
     private SummaryProbeState.Outcome applySummaryProbe(ProbeRecord probe, ProbeText original, long deadline,
@@ -631,6 +633,8 @@ final class NotificationSummaries {
             synchronized (lock) {
                 if (reduceController != null && listRevision.get() == revision) reduceController.retainActiveKeys(activeKeys);
             }
+            logCollectState(snapshot.size(), groups.size(), summaries.size(), awaitingGroups.size(),
+                    modelReady, enabled, classifyEnabled);
             ArrayList<Batch> batches = new ArrayList<>();
             Set<String> liveGroups = new HashSet<>();
             for (Map.Entry<String, List<Entry>> group : groups.entrySet()) {
@@ -898,6 +902,19 @@ final class NotificationSummaries {
             if (clearText) clearGroup(summary);
             if (clearIndicator) clearSummarizing(summary);
         }
+    }
+
+    private static final java.util.Map<String, Integer> COLLECT_LOG_COUNT = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** One compact line per distinct grouping shape so field logs explain why no batch was built. */
+    private void logCollectState(int records, int groups, int summaries, int awaiting, boolean ready,
+            boolean enabled, boolean classify) {
+        String shape = records + "/" + groups + "/" + summaries + "/" + awaiting + "/" + ready + enabled + classify;
+        int seen = COLLECT_LOG_COUNT.merge(shape, 1, Integer::sum);
+        if (seen > 3) return;
+        DiagnosticLog.i(TAG, "Group collect[" + seen + "]: records=" + records + " groups=" + groups
+                + " summaryRows=" + summaries + " awaiting=" + awaiting + " ready=" + ready
+                + " enabled=" + enabled + " classify=" + classify);
     }
 
     private static String priorityBatchId(StatusBarNotification sbn) {

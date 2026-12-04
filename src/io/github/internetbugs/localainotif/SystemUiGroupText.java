@@ -73,7 +73,8 @@ import static io.github.internetbugs.localainotif.SystemUiPrioritySection.requir
  */
 final class SystemUiGroupText {
     private static final String TAG = "LocalAiNotif";
-    static final int MAX_ADAPTIVE_LINES = 4;
+    /** Collapsed group summaries grow up to this many lines before falling back to ellipsis. */
+    static final int MAX_ADAPTIVE_LINES = 9;
     private static final Pattern GROUP_PREFIX_PATTERN =
             Pattern.compile("^.+?\\s+\\d+\\s*条(?:新)?通知\\s*[:：]\\s*");
     private static final int MAX_REVEALED_CACHE = 64;
@@ -522,9 +523,14 @@ final class SystemUiGroupText {
     }
 
     private void update(Object parent) throws Exception {
-        if (parent == null) return;
+        if (parent == null) {
+            logStateOnce("update-skip", "parent=null");
+            return;
+        }
         ViewGroup container = (ViewGroup) getChildrenContainer.invoke(parent);
         List<?> children = (List<?>) getChildren.invoke(parent);
+        logStateOnce("update", "children=" + (children == null ? -1 : children.size())
+                + " container=" + (container == null ? "null" : container.getWidth() + "x" + container.getHeight()));
         if (container == null) {
             if (children != null) {
                 for (Object child : children) restoreSingleLine((View) getSingleLine.invoke(child));
@@ -533,6 +539,7 @@ final class SystemUiGroupText {
         }
 
         GroupState resolved = resolveState(container, parent, children);
+        logStateOnce("resolve", "mode=" + resolved.mode + " text=" + (resolved.summaryText != null));
         if (resolved.mode == Mode.NONE) {
             clearOverlay(container, parent, overlayFor(container), children, false);
             return;
@@ -809,6 +816,19 @@ final class SystemUiGroupText {
         state.view.setWashProgressListener(p -> applyHybridWashAlpha(container, p));
         state.view.startWaveWashReveal();
         applyHybridWashAlpha(container, state.view.getWashProgress());
+    }
+
+    private static final java.util.Map<String, Integer> STATE_LOG_SEEN = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<String, Integer> STATE_LOG_COUNT = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Logs a decision point once per distinct key (max 3 times) so exports stay readable. */
+    private static void logStateOnce(String key, String detail) {
+        int seen = STATE_LOG_COUNT.merge(key, 1, Integer::sum);
+        if (seen > 3) return;
+        String last = key + "=" + detail;
+        Integer previous = STATE_LOG_SEEN.put(key, detail.hashCode());
+        if (previous != null && previous == detail.hashCode()) return;
+        DiagnosticLog.i(TAG, "Group summary state[" + key + "#" + seen + "]: " + detail);
     }
 
     /** Emits one INFO line per rendered summary so field logs show the real layout numbers. */
