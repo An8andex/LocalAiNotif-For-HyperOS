@@ -27,7 +27,8 @@ final class ReleaseUpdate {
     private static final String REPOSITORY = "An8andex/LocalAiNotif-For-HyperOS";
     static final String REPO_URL = "https://github.com/" + REPOSITORY;
     private static final String LATEST_URL = "https://api.github.com/repos/" + REPOSITORY + "/releases?per_page=30";
-    private static final Pattern VERSION = Pattern.compile("v?(\\d+)\\.(\\d+)\\.(\\d+)");
+    private static final Pattern VERSION =
+            Pattern.compile("v?(\\d+)\\.(\\d+)\\.(\\d+)(?:[-.0-9A-Za-z]*)");
     private static final Pattern HTML_COMMENT = Pattern.compile("<!--.*?-->", Pattern.DOTALL);
     private static final Pattern INSTALL_SECTION_HEADING =
             Pattern.compile("^#{1,3}[ \\t]+选择安装包[ \\t]*$");
