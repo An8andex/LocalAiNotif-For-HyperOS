@@ -317,7 +317,7 @@ final class NotificationSummaries {
         boolean enabled = currentSettings.getBoolean(Config.KEY_PRIORITY_ENABLED, Config.DEFAULT_PRIORITY_ENABLED);
         SummaryConfig current = SummaryConfig.from(currentSettings);
         boolean ready = current.ready();
-        boolean canClassify = ready && !Config.isRemoteBackend(current.engine());
+        boolean canClassify = ready;
         if (!current.equals(summaryConfig)) {
             summaryConfig = current;
             summaryGeneration++;

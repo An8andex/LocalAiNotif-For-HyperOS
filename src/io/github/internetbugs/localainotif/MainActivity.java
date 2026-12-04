@@ -800,7 +800,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         if (mReduceRow == null) return;
         boolean modelReady = mLastConfig != null && mLastConfig.getBoolean(Config.KEY_MODEL_READY);
         if (Config.isRemoteBackend(mInferenceEngine)) {
-            mReduceRow.summary.setText("使用系统勿扰规则。第三方 API 模式不进行通知分类。");
+            mReduceRow.summary.setText("使用系统勿扰规则，由第三方 API 分类后放行重要通知。");
         } else if (!modelReady) {
             mReduceRow.summary.setText(Config.isMimoBackend(mInferenceEngine)
                     ? "使用系统勿扰规则。系统 MiMo 就绪后可智能放行重要通知。"

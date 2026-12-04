@@ -75,7 +75,7 @@ public final class ApiSettingsActivity extends Activity {
         content.addView(HyperSettingsUi.createSmallTitle(this, palette, "推理引擎", 4));
         LinearLayout engineCard = HyperSettingsUi.createGroupCard(this, palette, 0);
         engineRow = HyperSettingsUi.createNavRow(this, palette, "摘要引擎",
-                "第三方 API 用于摘要和概括。通知分类仅在选择本地引擎时运行。",
+                "第三方 API 同时承担摘要、概括与重要通知分类。通知内容会发送给所配置的服务商。",
                 "本地模型", false, true, true);
         engineRow.row.setOnClickListener(v -> showEngineDialog());
         engineCard.addView(engineRow.row);

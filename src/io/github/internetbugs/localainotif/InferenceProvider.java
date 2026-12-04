@@ -1377,7 +1377,9 @@ public final class InferenceProvider extends ContentProvider {
                 }
                 try {
                     String customPrompt = request.settings().prompt.trim();
-                    return SummaryApiClient.summarize(request.settings(), key,
+                    SummaryApiClient.Settings tuned = request.settings().withMaxTokens(
+                            Math.max(request.settings().maxTokens, maxTokens));
+                    return SummaryApiClient.summarize(tuned, key,
                             customPrompt.isEmpty() ? systemPrompt : customPrompt, stripNoThink(userPrompt));
                 } catch (Exception failure) {
                     DiagnosticLog.w(TAG, "Remote generation failed request=" + requestId
@@ -1570,9 +1572,12 @@ public final class InferenceProvider extends ContentProvider {
     /** Pass1 批量分类。缺失或无效的模型输出通过逐项错误码表示。 */
     private Bundle classify(Bundle input) {
         if (input == null) return error("no input");
-        // Authorize and route using the same snapshot so classification always stays on-device.
+        // Route with a single snapshot so the authorisation decision and the generator agree.
         String backend = readInferenceEngine();
-        if (Config.isRemoteBackend(backend)) return error("classification stays local");
+        if (Config.isRemoteBackend(backend)) {
+            ApiRequest remote = readRemoteRequest();
+            if (remote == null || !remote.hasEndpoint()) return error("api not configured");
+        }
         List<String> messages = input.getStringArrayList(IN_MESSAGES);
         List<String> titles = input.getStringArrayList(IN_TITLES);
         List<String> packages = input.getStringArrayList(IN_PACKAGES);

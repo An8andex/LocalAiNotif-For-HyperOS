@@ -36,6 +36,10 @@ final class SummaryApiClient {
             this.url = url; this.model = model; this.prompt = prompt;
             this.maxTokens = maxTokens; this.temperature = temperature; this.noThink = noThink;
         }
+
+        Settings withMaxTokens(int tokens) {
+            return new Settings(url, model, prompt, tokens, temperature, noThink);
+        }
     }
 
     private SummaryApiClient() {}
