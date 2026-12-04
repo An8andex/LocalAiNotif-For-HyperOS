@@ -67,8 +67,6 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     private ModelDownloadManager mDownloadManager;
 
     private boolean mSummaryBusy;
-    private boolean mMergeAppBusy;
-    private HyperSettingsUi.SwitchRowParts mMergeAppRow;
     private boolean mRecapBusy;
     private boolean mRecapMinLengthBusy;
     private boolean mPriorityBusy;
@@ -359,27 +357,6 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             saveSummaryEnabled(target);
         });
         summaryCard.addView(mSummaryRow.row);
-        summaryCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
-
-        boolean initialMergeApp = mLastConfig != null
-                ? mLastConfig.getBoolean(Config.KEY_MERGE_APP_SUMMARY, Config.DEFAULT_MERGE_APP_SUMMARY)
-                : Config.DEFAULT_MERGE_APP_SUMMARY;
-        mMergeAppRow = HyperSettingsUi.createSwitchRow(
-                this,
-                mPalette,
-                "同应用通知合并",
-                "微信等不做系统分组的应用，开启后同一应用的多条通知会合并出摘要。",
-                initialMergeApp,
-                false,
-                false);
-        mMergeAppRow.row.setOnClickListener(view -> {
-            if (mMergeAppBusy) return;
-            boolean target = !mMergeAppRow.toggle.isChecked();
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            mMergeAppRow.toggle.setChecked(target, true);
-            saveMergeAppSummary(target);
-        });
-        summaryCard.addView(mMergeAppRow.row);
         summaryCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mSummaryAdvancedRow = HyperSettingsUi.createNavRow(
@@ -1191,14 +1168,6 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 () -> mSummaryBusy = false, () -> setSummaryVisual(!target, true), "无法保存 AI 摘要设置");
     }
 
-    private void saveMergeAppSummary(boolean target) {
-        mMergeAppBusy = true;
-        saveBooleanToggle(Config.KEY_MERGE_APP_SUMMARY, target, mMergeAppRow,
-                () -> mMergeAppBusy = false,
-                () -> mMergeAppRow.toggle.setChecked(!target, true),
-                "无法保存同应用通知合并设置");
-    }
-
     private void savePriorityEnabled(boolean target) {
         mPriorityBusy = true;
         saveBooleanToggle(Config.KEY_PRIORITY_ENABLED, target, mPriorityRow,
@@ -1328,10 +1297,6 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         }
         if (!mSummaryBusy) {
             setSummaryVisual(summary, animate);
-        }
-        if (!mMergeAppBusy && mMergeAppRow != null) {
-            mMergeAppRow.toggle.setChecked(config.getBoolean(
-                    Config.KEY_MERGE_APP_SUMMARY, Config.DEFAULT_MERGE_APP_SUMMARY), animate);
         }
         if (!mReduceBusy) {
             setReduceVisual(reduce, animate);

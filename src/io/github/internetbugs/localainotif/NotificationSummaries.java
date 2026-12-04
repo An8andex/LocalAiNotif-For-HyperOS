@@ -91,7 +91,6 @@ final class NotificationSummaries {
     private String recapInFlightKey;
     private Object recapInFlightRecord;
     private boolean promotionEnabled;
-    private boolean mergeAppSummary;
     private boolean modelReady;
     private boolean classificationReady;
     private final SummaryScheduler scheduler;
@@ -103,6 +102,14 @@ final class NotificationSummaries {
     private volatile boolean priorityEnabled = Config.DEFAULT_PRIORITY_ENABLED;
     private boolean configReady;
     private boolean keepAliveBound;
+    /** Temporary bind that only exists to start :inference so its provider can be queried. */
+    private boolean warmBound;
+    private final ServiceConnection warmConnection = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder service) {
+            DiagnosticLog.i(TAG, "Provider warm-up connected");
+        }
+        @Override public void onServiceDisconnected(ComponentName name) { }
+    };
     private final Runnable retryKeepAlive = () -> {
         if (configReady) updateModelKeepAlive(shouldKeepModelAlive(settings()));
     };
@@ -185,7 +192,9 @@ final class NotificationSummaries {
         reduceController = reduce;
         this.config = new AsyncConfig(handler, Executors.newSingleThreadExecutor(), config,
                 this::onAsyncConfigUpdated);
+        this.config.setOnFailure(this::warmProviderProcess);
         scheduler = new SummaryScheduler(context, handler, this.config, this::prepareDispatch);
+        wakeInferenceProcess();
         android.content.IntentFilter filter = new android.content.IntentFilter();
         filter.addAction(android.content.Intent.ACTION_SCREEN_ON);
         filter.addAction(android.content.Intent.ACTION_SCREEN_OFF);
@@ -293,6 +302,7 @@ final class NotificationSummaries {
 
     private void onAsyncConfigUpdated() {
         configReady = true;
+        releaseProviderWarmUp();
         if (reduceController != null) {
             reduceController.onConfigUpdated(settings());
         }
@@ -327,8 +337,6 @@ final class NotificationSummaries {
         classificationReady = canClassify;
         modelReady = ready;
         priorityEnabled = enabled;
-        mergeAppSummary = currentSettings.getBoolean(
-                Config.KEY_MERGE_APP_SUMMARY, Config.DEFAULT_MERGE_APP_SUMMARY);
         boolean filter = currentSettings.getBoolean(Config.KEY_PROMOTION_FILTER);
         if (promotionEnabled != filter) {
             promotionAttempts.clear();
@@ -488,6 +496,72 @@ final class NotificationSummaries {
                 && settings.getBoolean(Config.KEY_MODEL_READY, false);
     }
 
+    /**
+     * Binds the module's :inference service once at start-up so the provider process exists before
+     * the first configuration query. Without this the query fails with "Unknown authority" after a
+     * reboot and the module stays inert until the user opens the app manually.
+     */
+    private void wakeInferenceProcess() {
+        if (keepAliveBound) return;
+        Intent intent = new Intent();
+        intent.setClassName("io.github.internetbugs.localainotif",
+                "io.github.internetbugs.localainotif.ModelKeepAliveService");
+        try {
+            boolean ok = context.bindService(intent, keepAliveConnection,
+                    Context.BIND_AUTO_CREATE | Context.BIND_NOT_FOREGROUND);
+            DiagnosticLog.i(TAG, "Inference process wake bind " + (ok ? "active" : "failed"));
+            if (!ok) {
+                try {
+                    context.unbindService(keepAliveConnection);
+                } catch (Throwable ignored) {
+                }
+                return;
+            }
+            keepAliveBound = true;
+            // Release the wake bind once the process is up; the keep-alive policy re-binds later
+            // only when the user actually enabled "always load".
+            handler.postDelayed(() -> {
+                if (keepAliveBound && !shouldKeepModelAlive(settings())) {
+                    updateModelKeepAlive(false);
+                }
+            }, 8000L);
+        } catch (Throwable t) {
+            DiagnosticLog.w(TAG, "Failed to wake inference process", t);
+        }
+    }
+
+    /**
+     * The inference provider runs in :inference, which does not exist right after boot, so the
+     * very first configuration query fails with "Unknown authority". Bind once to start that
+     * process, then release the binding as soon as a snapshot arrives so the normal
+     * always-load / idle-unload policy still decides whether the model stays resident.
+     */
+    private void warmProviderProcess() {
+        if (warmBound || keepAliveBound) return;
+        Intent intent = new Intent();
+        intent.setClassName("io.github.internetbugs.localainotif",
+                "io.github.internetbugs.localainotif.ModelKeepAliveService");
+        try {
+            warmBound = context.bindService(intent, warmConnection,
+                    Context.BIND_AUTO_CREATE | Context.BIND_NOT_FOREGROUND);
+            DiagnosticLog.i(TAG, "Provider warm-up bind " + (warmBound ? "active" : "failed"));
+            if (!warmBound) context.unbindService(warmConnection);
+        } catch (Throwable t) {
+            warmBound = false;
+            DiagnosticLog.w(TAG, "Failed to warm provider process", t);
+        }
+    }
+
+    private void releaseProviderWarmUp() {
+        if (!warmBound) return;
+        warmBound = false;
+        try {
+            context.unbindService(warmConnection);
+            DiagnosticLog.i(TAG, "Provider warm-up released");
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void updateModelKeepAlive(boolean enabled) {
         handler.removeCallbacks(retryKeepAlive);
         if (enabled == keepAliveBound) return;
@@ -572,14 +646,11 @@ final class NotificationSummaries {
                 boolean eligible = isPriorityEligible(sbn, settings);
                 if (eligible) GroupSummaryData.rememberOriginal(sbn.getNotification());
                 snapshot.add(entryFor(record, sbn, eligible));
-                if (PriorityNotification.isMarked(sbn) || PriorityNotification.isGroupSummary(sbn)
-                        || (mergeAppSummary && PriorityNotification.isEligible(sbn.getNotification()))) {
+                if (PriorityNotification.isMarked(sbn) || PriorityNotification.isGroupSummary(sbn)) {
                     priorityRecords.add(record);
                 }
             }
-            if (priorityGroups != null) {
-                priorityGroups.reconcile(priorityRecords, priorityEnabled || mergeAppSummary, mergeAppSummary);
-            }
+            if (priorityGroups != null) priorityGroups.reconcile(priorityRecords, priorityEnabled);
         }
         for (Entry entry : snapshot) entry.prepareFingerprint();
         Map<String, List<Entry>> groups = new LinkedHashMap<>();

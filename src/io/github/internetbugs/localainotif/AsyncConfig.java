@@ -18,8 +18,13 @@ final class AsyncConfig implements Supplier<Bundle> {
     private boolean loading;
     private boolean dirty;
     private static final long[] RETRY_DELAYS_MS = {2_000L, 5_000L, 15_000L};
+    /** After the scripted steps keep backing off, but never stop: the provider process may not
+     *  exist yet (it starts with the module app) and a reboot must not disable the module. */
+    private static final long MAX_RETRY_DELAY_MS = 60_000L;
     private int retryIndex;
     private final Runnable retry = this::refresh;
+    /** Invoked when a refresh produced no snapshot so the host can start the provider process. */
+    private Runnable onFailure = () -> {};
 
     AsyncConfig(Handler handler, Executor executor, Supplier<Bundle> query, Runnable updated) {
         this.handler = handler;
@@ -31,6 +36,10 @@ final class AsyncConfig implements Supplier<Bundle> {
     @Override
     public Bundle get() {
         return cached;
+    }
+
+    void setOnFailure(Runnable action) {
+        onFailure = action == null ? () -> {} : action;
     }
 
     /** Updates an entry in the handler-owned snapshot when system_server mirrors state locally. */
@@ -61,8 +70,16 @@ final class AsyncConfig implements Supplier<Bundle> {
                     return;
                 }
                 if (value == null) {
-                    handler.postDelayed(retry, RETRY_DELAYS_MS[retryIndex]);
-                    retryIndex = Math.min(retryIndex + 1, RETRY_DELAYS_MS.length - 1);
+                    try {
+                        onFailure.run();
+                    } catch (Throwable ignored) {
+                    }
+                    long delay = retryIndex < RETRY_DELAYS_MS.length
+                            ? RETRY_DELAYS_MS[retryIndex]
+                            : Math.min(MAX_RETRY_DELAY_MS,
+                                    RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1] << (retryIndex - RETRY_DELAYS_MS.length + 1));
+                    retryIndex = Math.min(retryIndex + 1, 12);
+                    handler.postDelayed(retry, delay);
                     return;
                 }
                 retryIndex = 0;

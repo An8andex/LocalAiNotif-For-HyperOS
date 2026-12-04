@@ -194,23 +194,13 @@ final class PriorityGroups {
     }
 
     void reconcile(List<?> records, boolean enabled) throws ReflectiveOperationException {
-        reconcile(records, enabled, false);
-    }
-
-    /**
-     * @param groupAll also group every eligible notification of an app, not just marked ones, so
-     *                 apps that never group (chat apps) can get a group summary at all.
-     */
-    void reconcile(List<?> records, boolean enabled, boolean groupAll) throws ReflectiveOperationException {
         Map<App, List<Object>> members = new LinkedHashMap<>();
         Map<App, Object> summaries = new HashMap<>();
         for (Object record : records) {
             StatusBarNotification sbn = sbn(record);
             if (PriorityNotification.isGroupSummary(sbn)) {
                 summaries.put(App.of(sbn), record);
-            } else if (enabled && (groupAll
-                    ? PriorityNotification.isEligible(sbn.getNotification())
-                    : PriorityNotification.isMarked(sbn))) {
+            } else if (enabled && PriorityNotification.isMarked(sbn)) {
                 members.computeIfAbsent(App.of(sbn), app -> new ArrayList<>()).add(record);
             }
         }
