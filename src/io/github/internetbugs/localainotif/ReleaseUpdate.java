@@ -24,9 +24,9 @@ import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
 
 final class ReleaseUpdate {
-    private static final String REPOSITORY = "InternetBugs/LocalAiNotif-For-HyperOS";
+    private static final String REPOSITORY = "An8andex/LocalAiNotif-For-HyperOS";
     static final String REPO_URL = "https://github.com/" + REPOSITORY;
-    private static final String LATEST_URL = "https://api.github.com/repos/" + REPOSITORY + "/releases/latest";
+    private static final String LATEST_URL = "https://api.github.com/repos/" + REPOSITORY + "/releases?per_page=30";
     private static final Pattern VERSION = Pattern.compile("v?(\\d+)\\.(\\d+)\\.(\\d+)");
     private static final Pattern HTML_COMMENT = Pattern.compile("<!--.*?-->", Pattern.DOTALL);
     private static final Pattern INSTALL_SECTION_HEADING =
@@ -69,10 +69,21 @@ final class ReleaseUpdate {
             connection.setConnectTimeout(10_000);
             connection.setReadTimeout(15_000);
             connection.setRequestProperty("Accept", "application/vnd.github+json");
-            connection.setRequestProperty("User-Agent", "LocalAiNotif/" + installedVersion);
+            connection.setRequestProperty("User-Agent", "HyperDigest/" + installedVersion);
             try (InputStream input = connection.getInputStream()) {
                 String json = new String(input.readAllBytes(), StandardCharsets.UTF_8);
-                return fromRelease(new JSONObject(json), installedVersion);
+                JSONArray releases = new JSONArray(json);
+                ReleaseUpdate newest = null;
+                for (int i = 0; i < releases.length(); i++) {
+                    ReleaseUpdate candidate;
+                    try {
+                        candidate = fromRelease(releases.getJSONObject(i), installedVersion);
+                    } catch (JSONException unusable) {
+                        continue;
+                    }
+                    if (candidate != null) { newest = candidate; break; }
+                }
+                return newest;
             }
         } finally {
             connection.disconnect();
@@ -81,8 +92,8 @@ final class ReleaseUpdate {
 
     static ReleaseUpdate fromRelease(JSONObject release, String installedVersion) throws JSONException {
         String tag = release.getString("tag_name");
-        if (release.getBoolean("draft") || release.getBoolean("prerelease")) {
-            throw new JSONException("Expected a published stable release");
+        if (release.getBoolean("draft")) {
+            throw new JSONException("Expected a published release");
         }
         Matcher latest = VERSION.matcher(tag);
         Matcher installed = VERSION.matcher(installedVersion);
@@ -98,14 +109,17 @@ final class ReleaseUpdate {
         String rawBody = release.isNull("body") ? "" : release.optString("body", "");
         String notes = cleanNotes(rawBody);
         String version = tag.startsWith("v") ? tag.substring(1) : tag;
-        String apkName = "LocalAiNotif-v" + version + ".apk";
-        String expectedUrl = REPO_URL + "/releases/download/" + tag + "/" + apkName;
+        String expectedUrl = REPO_URL + "/releases/download/" + tag + "/";
+        String apkName = null;
         JSONArray assets = release.getJSONArray("assets");
         for (int index = 0; index < assets.length(); index++) {
             JSONObject asset = assets.getJSONObject(index);
-            if (apkName.equals(asset.optString("name")) && "uploaded".equals(asset.optString("state"))
-                    && expectedUrl.equals(asset.optString("browser_download_url")) && asset.optLong("size") > 0) {
-                return new ReleaseUpdate(tag, apkName, expectedUrl, asset.getLong("size"), notes);
+            String name = asset.optString("name");
+            String url = asset.optString("browser_download_url");
+            if (name.endsWith(".apk") && !name.contains("-unsigned")
+                    && "uploaded".equals(asset.optString("state"))
+                    && url.startsWith(expectedUrl) && asset.optLong("size") > 0) {
+                return new ReleaseUpdate(tag, name, url, asset.getLong("size"), notes);
             }
         }
         return new ReleaseUpdate(tag, apkName, null, 0, notes);

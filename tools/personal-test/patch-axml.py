@@ -22,9 +22,13 @@ TYPE_STRING = 0x03
 TYPE_INT_DEC = 0x10
 TYPE_INT_BOOLEAN = 0x12
 
-NEW_VERSION_CODE = 38
-NEW_VERSION_NAME = "2.3.0-fix.7"
+NEW_VERSION_CODE = 39
+NEW_VERSION_NAME = "2.3.0-fix.8"
 NEW_ACTIVITY_NAME = ".ApiSettingsActivity"
+# The build reuses the official resources.arsc byte-for-byte (no aapt2 on this host), so
+# @string/app_name still resolves to the upstream label. Write the new name as a literal.
+NEW_LABEL = "HyperDigest"
+LABEL_ELEMENTS = ("application", "activity", "activity-alias")
 
 
 def parse_pool(data, off):
@@ -121,6 +125,7 @@ def main():
     idx_allow_backup = strings.index("allowBackup")
     idx_new_version_name = intern(NEW_VERSION_NAME)
     idx_activity = intern(NEW_ACTIVITY_NAME)
+    idx_new_label = intern(NEW_LABEL)
 
     # Resource map tells us which attribute-name strings carry android: ids.
     resmap = []
@@ -157,7 +162,15 @@ def main():
                         struct.pack_into("<B", data, a["pos"] + 15, TYPE_STRING)
                         struct.pack_into("<I", data, a["pos"] + 8, idx_new_version_name)
                         struct.pack_into("<I", data, a["pos"] + 16, idx_new_version_name)
-            elif name == "application":
+            elif name in LABEL_ELEMENTS:
+                for a in element["attrs"]:
+                    if strings[a["name"]] != "label":
+                        continue
+                    struct.pack_into("<B", data, a["pos"] + 15, TYPE_STRING)
+                    struct.pack_into("<I", data, a["pos"] + 8, idx_new_label)
+                    struct.pack_into("<I", data, a["pos"] + 16, idx_new_label)
+
+            if name == "application":
                 app_depth = depth + 1
                 for a in element["attrs"]:
                     if android_id(a) == ID_ALLOW_BACKUP:

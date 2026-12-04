@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">LocalAiNotif For HyperOS</string>
-    <string name="description">On-device LLM-powered intelligent notification module for HyperOS</string>
+    <string name="app_name">HyperDigest</string>
+    <string name="description">HyperDigest — on-device AI notification digest for HyperOS</string>
 </resources>

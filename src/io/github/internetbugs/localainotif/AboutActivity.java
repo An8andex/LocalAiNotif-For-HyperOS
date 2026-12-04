@@ -59,7 +59,7 @@ public final class AboutActivity extends Activity {
     private static final String REPO_URL = ReleaseUpdate.REPO_URL;
     private static final String RELEASES_URL = REPO_URL + "/releases";
     private static final String LICENSE_URL = REPO_URL + "/blob/main/LICENSE";
-    private static final String DEVELOPER_NAME = "酥鱼 (InternetBugs)";
+    private static final String DEVELOPER_NAME = "酥鱼 (InternetBugs) · An8andex";
     private static final long HOOK_PROBE_TIMEOUT_MS = 750L;
     private static final int REQUEST_CODE_SAVE_LOG_AS = 1042;
     private static final String STATE_PENDING_LOG_PATH = "state_pending_log_path";
@@ -274,7 +274,7 @@ public final class AboutActivity extends Activity {
 
         HyperSettingsUi.NavRowParts repoRow = HyperSettingsUi.createNavRow(
                 this, mPalette, "GitHub 仓库", null, null, false, false, false);
-        HyperSettingsUi.setWrappingPathValue(this, repoRow, "InternetBugs/LocalAiNotif-For-HyperOS");
+        HyperSettingsUi.setWrappingPathValue(this, repoRow, "An8andex/LocalAiNotif-For-HyperOS");
         repoRow.row.setOnClickListener(v -> openExternalUrl(REPO_URL));
         projectCard.addView(repoRow.row);
         projectCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
@@ -325,7 +325,7 @@ public final class AboutActivity extends Activity {
         copyDiagRow.value.setTextColor(mPalette.accent);
         copyDiagRow.row.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            copyToClipboard("LocalAiNotif 诊断信息", buildDiagnosticsText(), "已复制诊断信息");
+            copyToClipboard("HyperDigest 诊断信息", buildDiagnosticsText(), "已复制诊断信息");
         });
         envCard.addView(copyDiagRow.row);
         envCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
@@ -698,7 +698,7 @@ public final class AboutActivity extends Activity {
 
         TextView body = new TextView(this);
         body.setText(
-                "LocalAiNotif 依据 GNU General Public License v3.0 发布。\n\n"
+                "HyperDigest 依据 GNU General Public License v3.0 发布。\n\n"
                         + "• 你可以自由使用、学习、修改与再分发本项目源代码。\n"
                         + "• 基于本项目的修改或衍生作品须同样以 GPL-3.0 协议开放源码，并保留原作者版权与协议声明。\n"
                         + "• 本软件按「现状」提供，不附带任何明示或暗示的担保。");
