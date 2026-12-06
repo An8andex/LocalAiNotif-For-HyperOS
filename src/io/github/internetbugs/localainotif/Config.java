@@ -90,8 +90,8 @@ public final class Config {
     public static final String ACTION_GLOW_STYLE_CHANGED = "io.github.internetbugs.localainotif.GLOW_STYLE_CHANGED";
     public static final String EXTRA_FROM_SYSTEM_SETTINGS = "localai_from_system_settings";
     public static final String LAUNCHER_ALIAS_CLASS = "io.github.internetbugs.localainotif.MainActivityLauncher";
-    static final int MODULE_VERSION_CODE = 44;
-    static final String MODULE_VERSION_NAME = "2.4.1alpha";
+    static final int MODULE_VERSION_CODE = 45;
+    static final String MODULE_VERSION_NAME = "2.4.2";
     // Remote API contract (stable across the :inference IPC boundary).
     public static final String KEY_API_URL = "api_url";
     public static final String KEY_API_KEY = "api_key";
