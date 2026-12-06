@@ -183,13 +183,19 @@ final class CardGlowRim {
             }
             paint.getShader().setLocalMatrix(sweepMatrix);
         }
-        // The sheen breathes while it turns, so the rim reads as light rather than a static border.
-        float breath = animating ? 0.82f + 0.18f * (float) Math.sin(sweepPhase * Math.PI * 2f) : 1f;
+        // Breathing keeps its own cadence: two full cycles per rotation, so the rim swells and
+        // settles roughly every 3.6s instead of pulsing in lock-step with the sweep.
+        float breath = 1f;
+        if (animating) {
+            breath = 0.5f + 0.5f * (float) Math.cos(sweepPhase * Math.PI * 4f);
+        }
         paint.setStrokeWidth(glowWidth);
-        paint.setAlpha(Math.round((face.dark ? 60 : 48) * breath));
+        // The halo carries most of the swell: it fades far down so the dim phase is unmistakable,
+        // while the crisp edge only dips a little and never looks like it switched off.
+        paint.setAlpha(Math.round((face.dark ? 60 : 48) * (0.34f + 0.66f * breath)));
         canvas.drawPath(halo, paint);
         paint.setStrokeWidth(edgeWidth);
-        paint.setAlpha(Math.round((face.dark ? 225 : 205) * (0.88f + 0.12f * breath)));
+        paint.setAlpha(Math.round((face.dark ? 225 : 205) * (0.74f + 0.26f * breath)));
         canvas.drawPath(edge, paint);
     }
 
