@@ -162,7 +162,13 @@ final class CardGlowRim {
         View bg = card.get();
         if (owner == null || bg == null) return;
         Face face = readFace(owner, bg, true);
-        if (face == null) return;
+        if (face == null) {
+            setAnimating(false);
+            return;
+        }
+        // Ordinary cards never go through Binding.update, so the rim starts its own animation the
+        // first time it actually paints. Visibility is already proven by being inside draw().
+        if (!animating && ValueAnimator.areAnimatorsEnabled()) setAnimating(true);
         float glowWidth = 3f * face.density;
         float edgeWidth = face.density;
         if (!face.equals(paintedFace)) {
@@ -195,7 +201,7 @@ final class CardGlowRim {
         paint.setAlpha(Math.round((face.dark ? 60 : 48) * (0.34f + 0.66f * breath)));
         canvas.drawPath(halo, paint);
         paint.setStrokeWidth(edgeWidth);
-        paint.setAlpha(Math.round((face.dark ? 225 : 205) * (0.74f + 0.26f * breath)));
+        paint.setAlpha(Math.round((face.dark ? 225 : 205) * (0.60f + 0.40f * breath)));
         canvas.drawPath(edge, paint);
     }
 

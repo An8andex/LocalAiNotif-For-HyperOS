@@ -399,7 +399,7 @@ public final class AboutActivity extends Activity {
         hero.addView(versionPill, pillLp);
 
         TextView tagline = new TextView(this);
-        tagline.setText("本地端侧大模型驱动的 HyperOS 智能通知模块");
+        tagline.setText("本地端侧与云端大模型驱动的HyperOS智能通知模块");
         tagline.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         tagline.setTypeface(HyperSettingsUi.typeface(400));
         tagline.setTextColor(mPalette.textSecondary);
