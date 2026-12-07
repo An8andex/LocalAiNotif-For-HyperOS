@@ -267,10 +267,10 @@ final class HyperSettingsUi {
                         0xE6FFFFFF, // Primary ink (prevents OLED halation)
                         0x8CFFFFFF, // Secondary summary / footer ink
                         0x66FFFFFF, // Tertiary subtle ink
-                        0xFF277AF7, // HyperOS dark calibrated accent blue
-                        0xFF1E67D6, // Accent pressed
-                        0x26277AF7, // Soft blue pill fill
-                        0x3D277AF7, // Soft blue pill pressed
+                        0xFF1E67D6, // Accent fill (white text 5.29:1)
+                        0xFF1959BD, // Accent pressed
+                        0x261E67D6, // Soft blue pill fill
+                        0x3D1E67D6, // Soft blue pill pressed
                         0xFF2E2E30, // Secondary pill button fill
                         0xFF3C3C3E, // Secondary pill button pressed
                         0xFF34C77B, // Status ready green
@@ -308,12 +308,12 @@ final class HyperSettingsUi {
                     0xFFEDEDED, // HyperOS soft pressed surface
                     0xFFFFFFFF, // HyperOS floating light dialog
                     0xE6000000, // Primary ink
-                    0x8C000000, // Secondary summary / footer ink
-                    0x66000000, // Tertiary subtle ink
-                    0xFF3482FF, // HyperOS official system blue
-                    0xFF2370EB, // Accent pressed
-                    0x1F3482FF, // Soft blue pill fill (crisp HyperOS light tint)
-                    0x333482FF, // Soft blue pill pressed
+                    0x99000000, // Secondary summary / footer ink (>=4.5:1 on canvas)
+                    0x99000000, // Tertiary subtle ink (was 2.85:1, now 5.74:1)
+                    0xFF2B6FE0, // Accent fill (white text 4.72:1)
+                    0xFF1E5FC8, // Accent pressed
+                    0x1F2B6FE0, // Soft blue pill fill (crisp HyperOS light tint)
+                    0x332B6FE0, // Soft blue pill pressed
                     0xFFF0F2F5, // Secondary pill button fill
                     0xFFE2E6EC, // Secondary pill button pressed
                     0xFF19A866, // Status ready green

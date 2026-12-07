@@ -17,7 +17,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 下载与安装
 
-当前版本 **`2.4.2`**（`versionCode 45`），已同步上游 `v2.3.1`。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases) · [仓库内 APK](releases/HyperDigest-v2.4.2.apk)
+当前版本 **`2.4.3`**（`versionCode 47`），已同步上游 `v2.3.1`。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases) · [仓库内 APK](releases/HyperDigest-v2.4.3.apk)
 
 1. 目标环境为 **HyperOS 4 / Android 17 / ARM64**，使用支持 `libxposed` API 102 的 LSPosed。其他版本兼容性待验证。
 2. 在 LSPosed 中启用模块，勾选系统框架、系统界面、通知管理、设置与模块自身作用域；使用 MiMo 时再勾选小米 AI 服务（`com.xiaomi.aiservice`）。 [作用域列表](META-INF/xposed/scope.list)
