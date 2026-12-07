@@ -4,7 +4,7 @@
 # Rationale: Google only ships an x86_64 aapt2, this host is aarch64 and has no
 # x86_64 runtime. resources/ and resources.arsc are therefore taken byte-for-byte
 # from the official v2.3.0 release, and only AndroidManifest.xml is patched at the
-# AXML level (versionCode 49, versionName 2.5.0, allowBackup=false, plus one
+# AXML level (versionCode 50, versionName 2.5.1, allowBackup=false, plus one
 # unexported <activity>). Native libraries and the Xposed metadata are copied and
 # hash-verified against that same official APK.
 set -euo pipefail
@@ -20,7 +20,7 @@ APKSIGNER_JAR=${APKSIGNER_JAR:-}
 KEYSTORE=${KEYSTORE:-$HOME/.localai-personal-test/testkey.jks}
 KS_ALIAS=${KS_ALIAS:-localai}
 UNSIGNED_ONLY=${UNSIGNED_ONLY:-0}
-APK_NAME=${APK_NAME:-HyperDigest-v2.5.0.apk}
+APK_NAME=${APK_NAME:-HyperDigest-v2.5.1.apk}
 OUT_DIR=${OUT_DIR:-$ROOT/.personal-test-output}
 
 echo "[0/6] verify inputs"
@@ -57,6 +57,9 @@ java -cp "$D8_JAR" com.android.tools.r8.D8 --release \
     --min-api 34 --output "$BUILD/dex" @"$BUILD/classes.txt"
 
 echo "[3/6] patch manifest and assemble aligned APK"
+mkdir -p "$BUILD/xposed"
+cp -- "$ROOT/META-INF/xposed/java_init.list" "$ROOT/META-INF/xposed/scope.list" \
+      "$ROOT/META-INF/xposed/module.prop" "$BUILD/xposed/"
 python3 "$ROOT/tools/personal-test/patch-axml.py" "$OFFICIAL_APK" "$BUILD/patched.apk"
 python3 - "$BUILD" "$BUILD/patched.apk" "$BUILD/assembled.apk" <<'PY'
 import os, struct, sys, zipfile
@@ -78,6 +81,10 @@ with zipfile.ZipFile(patched) as zin, zipfile.ZipFile(out, 'w') as zout:
             blob = manifest
         elif name == 'classes.dex':
             blob = open(dex, 'rb').read()
+        elif name.startswith('META-INF/xposed/'):
+            # Entry class and scope must name this build's package, not the upstream one.
+            local = os.path.join(build, 'xposed', os.path.basename(name))
+            blob = open(local, 'rb').read() if os.path.isfile(local) else zin.read(name)
         else:
             blob = zin.read(name)
         zi = zipfile.ZipInfo(name, date_time=info.date_time)
@@ -117,7 +124,7 @@ fi
 
 echo "[6/6] verify native libraries and preserved contents"
 python3 - "$CANDIDATE" "$OFFICIAL_APK" <<'PY'
-import hashlib, struct, sys, zipfile
+import hashlib, os, struct, sys, zipfile
 apk, official = sys.argv[1:]
 with zipfile.ZipFile(apk) as z:
     names = [i.filename for i in z.infolist()]
@@ -145,9 +152,15 @@ with zipfile.ZipFile(apk) as z:
                 if struct.unpack_from('<I', blob, pos)[0] == 1:
                     if struct.unpack_from('<Q', blob, pos + 48)[0] < 16384:
                         raise SystemExit('ELF PT_LOAD below 16KiB: ' + info.filename)
+XPOSED_DIR = os.path.join(os.path.dirname(os.path.abspath(apk)), 'xposed')
 with zipfile.ZipFile(official) as ref, zipfile.ZipFile(apk) as z:
     for info in ref.infolist():
-        if info.filename.startswith(('META-INF/xposed/', 'lib/arm64-v8a/', 'res/', 'resources.arsc')):
+        if info.filename.startswith('META-INF/xposed/'):
+            local = os.path.join(XPOSED_DIR, os.path.basename(info.filename))
+            expect = open(local, 'rb').read() if os.path.isfile(local) else ref.read(info.filename)
+            if z.read(info.filename) != expect:
+                raise SystemExit('xposed metadata mismatch: ' + info.filename)
+        elif info.filename.startswith(('lib/arm64-v8a/', 'res/', 'resources.arsc')):
             if hashlib.sha256(z.read(info.filename)).digest() != hashlib.sha256(ref.read(info.filename)).digest():
                 raise SystemExit('content differs from official: ' + info.filename)
 print('verified', apk, hashlib.sha256(open(apk, 'rb').read()).hexdigest())
