@@ -1,4 +1,4 @@
-package io.github.internetbugs.localainotif;
+package io.github.an8andex.hyperdigest;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;

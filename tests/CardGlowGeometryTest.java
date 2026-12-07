@@ -1,4 +1,4 @@
-package io.github.internetbugs.localainotif;
+package io.github.an8andex.hyperdigest;
 
 /** Regression cases for the local coordinates and stroke used by SystemUI's card rim. */
 final class CardGlowGeometryTest {

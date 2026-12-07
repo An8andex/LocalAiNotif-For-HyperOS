@@ -1,4 +1,4 @@
-package io.github.internetbugs.localainotif;
+package io.github.an8andex.hyperdigest;
 
 public final class SummaryApiAddressTest {
     public static void main(String[] args) throws Exception {

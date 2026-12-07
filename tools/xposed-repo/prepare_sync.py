@@ -91,7 +91,7 @@ def render_xposed_readme(
     )
 
     quick_meta = (
-        f"\n- 包名：`io.github.internetbugs.localainotif`\n"
+        f"\n- 包名：`io.github.an8andex.hyperdigest`\n"
         f"- 当前版本：**{version}**（versionCode `{version_code}`）\n"
         f"- [下载模块 APK](https://github.com/{xposed_repo}/releases)\n"
         f"- [源码、构建说明与问题反馈](https://github.com/{source_repo})\n"

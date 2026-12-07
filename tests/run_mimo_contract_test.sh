@@ -24,4 +24,4 @@ classpath="${android_jar}${sep}${libxposed}"
 javac --release 17 -proc:none -encoding UTF-8 -cp "$classpath" \
     -d "$classes" @"$sources"
 java -Xverify:all -cp "${classes}${sep}${classpath}" \
-    io.github.internetbugs.localainotif.MiMoWorkerContractTest
+    io.github.an8andex.hyperdigest.MiMoWorkerContractTest

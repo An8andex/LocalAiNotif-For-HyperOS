@@ -29,7 +29,7 @@ APKSIGNER_JAR=${APKSIGNER_JAR:?Set APKSIGNER_JAR to build-tools apksigner.jar}
 SIGNING_CONFIG=${SIGNING_CONFIG:?Set SIGNING_CONFIG outside this deliverable}
 PYTHON=${PYTHON:-python3}
 LIBXPOSED="$ROOT/libs/libxposed-api-102.jar"
-EXPECTED_PACKAGE=io.github.internetbugs.localainotif
+EXPECTED_PACKAGE=io.github.an8andex.hyperdigest
 EXPECTED_VERSION=2.2.0-fix
 EXPECTED_CODE=29
 

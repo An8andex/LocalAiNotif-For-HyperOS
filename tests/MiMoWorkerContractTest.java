@@ -1,4 +1,4 @@
-package io.github.internetbugs.localainotif;
+package io.github.an8andex.hyperdigest;
 
 /** Pure-JVM assertions for MiMo prompt, snapshot, deadline and fail-closed contracts. */
 public final class MiMoWorkerContractTest {

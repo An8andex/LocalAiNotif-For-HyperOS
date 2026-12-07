@@ -22,12 +22,16 @@ TYPE_STRING = 0x03
 TYPE_INT_DEC = 0x10
 TYPE_INT_BOOLEAN = 0x12
 
-NEW_VERSION_CODE = 48
-NEW_VERSION_NAME = "2.4.4"
+NEW_VERSION_CODE = 49
+NEW_VERSION_NAME = "2.5.0"
 NEW_ACTIVITY_NAME = ".ApiSettingsActivity"
 # The build reuses the official resources.arsc byte-for-byte (no aapt2 on this host), so
 # @string/app_name still resolves to the upstream label. Write the new name as a literal.
 NEW_LABEL = "HyperDigest"
+# The build reuses the paid-for official resources.arsc, so every manifest string that names the
+# upstream package has to be rewritten here rather than regenerated.
+OLD_PACKAGE = "io.github.internetbugs.localainotif"
+NEW_PACKAGE = "io.github.an8andex.hyperdigest"
 LABEL_ELEMENTS = ("application", "activity", "activity-alias")
 
 
@@ -110,6 +114,12 @@ def main():
 
     pool = parse_pool(data, 8)
     strings = list(pool["strings"])
+
+    # Rewrite the package identity: the package attribute, provider authorities and any other
+    # fully qualified reference. Relative class names (".MainActivity") stay untouched.
+    for index, value in enumerate(strings):
+        if value == OLD_PACKAGE or value.startswith(OLD_PACKAGE + "."):
+            strings[index] = NEW_PACKAGE + value[len(OLD_PACKAGE):]
 
     def intern(value):
         if value in strings:
