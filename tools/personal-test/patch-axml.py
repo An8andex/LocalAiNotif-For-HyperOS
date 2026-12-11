@@ -22,8 +22,8 @@ TYPE_STRING = 0x03
 TYPE_INT_DEC = 0x10
 TYPE_INT_BOOLEAN = 0x12
 
-NEW_VERSION_CODE = 51
-NEW_VERSION_NAME = "2.5.2"
+NEW_VERSION_CODE = 54
+NEW_VERSION_NAME = "2.5.5"
 NEW_ACTIVITY_NAME = ".ApiSettingsActivity"
 # The build reuses the official resources.arsc byte-for-byte (no aapt2 on this host), so
 # @string/app_name still resolves to the upstream label. Write the new name as a literal.

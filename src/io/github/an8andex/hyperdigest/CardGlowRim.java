@@ -5,9 +5,11 @@ import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.animation.ValueAnimator;
+import android.graphics.Color;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.SweepGradient;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -26,15 +28,17 @@ final class CardGlowRim {
     private static final String TAG = "LocalAi.CardGlowRim";
     private static final String ROW_PACKAGE = "com.android.systemui.statusbar.notification.row.";
     // A ring whose colours all share a similar luminance looks motionless when rotated: the eye
-    // only tracks a moving bright feature. So one stop is a near-white head at full alpha and the
-    // hue cycle behind it is dimmed to ~55%, which turns the sweep into a travelling light.
+    // only tracks a moving bright feature. So one stop is a near-white head and the hue cycle
+    // behind it sits dimmer, which turns the sweep into a travelling light. The cycle is kept at
+    // ~72% (was 55%) so the rim reads as actually glowing; the head stays at 235, leaving enough
+    // contrast for the light to be seen running around it.
     private static final int[] DARK_COLORS = {
-            0xFFFFFFFF, 0xFFD8F4FF, 0x8C72DFFF, 0x8C9A8CFF,
-            0x8CB983FF, 0x8CFFBC8F, 0xFFFFFFFF
+            0xEBFFFFFF, 0xEBD8F4FF, 0xB872DFFF, 0xB89A8CFF,
+            0xB8B983FF, 0xB8FFBC8F, 0xEBFFFFFF
     };
     private static final int[] LIGHT_COLORS = {
-            0xFFF2FBFF, 0xFFE4F4FF, 0x8C159DD7, 0x8C6A5BE0,
-            0x8C8B52D6, 0x8CF3A46C, 0xFFF2FBFF
+            0xEBF2FBFF, 0xEBE4F4FF, 0xB8159DD7, 0xB86A5BE0,
+            0xB88B52D6, 0xB8F3A46C, 0xEBF2FBFF
     };
     /** Head sits at 0 and 1 so the gradient closes without a seam. */
     private static final float[] COLOR_POSITIONS = {
@@ -50,22 +54,25 @@ final class CardGlowRim {
     private static final float CORE_MIN_DP = 1.2f;
     private static final float CORE_DP = 1.9f;
     private static final float PEAK_DP = 11f;
-    private static final int DARK_OUTER_ALPHA = 40;
-    private static final int DARK_MID_ALPHA = 86;
+    private static final int DARK_OUTER_ALPHA = 56;
+    private static final int DARK_MID_ALPHA = 120;
     private static final int DARK_CORE_ALPHA = 255;
-    private static final int LIGHT_OUTER_ALPHA = 30;
-    private static final int LIGHT_MID_ALPHA = 68;
+    private static final int LIGHT_OUTER_ALPHA = 42;
+    private static final int LIGHT_MID_ALPHA = 94;
     private static final int LIGHT_CORE_ALPHA = 236;
     private static final int PEAK_ALPHA = 26;
+    /** Dark ring drawn under the bright edge on light surfaces, so it separates from a busy wallpaper. */
+    private static final int SEPARATION_ALPHA = 26;
     /** Below these the outline would vanish entirely, so the dip stops here. */
     private static final float OUTER_FLOOR = 0.10f;
     private static final float MID_FLOOR = 0.18f;
     private static final float CORE_FLOOR = 0.30f;
     // All accesses are on the SystemUI view thread. Values keep only weak references to views.
     private static final WeakHashMap<View, CardGlowRim> ACTIVE = new WeakHashMap<>();
-    private static Access access;
+    private static volatile Access access;
 
     static void install(ModuleMain module, ClassLoader loader) {
+        if (access != null) return; // idempotent: a second call would draw every rim twice
         try {
             Class<?> row = loader.loadClass(ROW_PACKAGE + "ExpandableNotificationRow");
             Class<?> background = loader.loadClass(ROW_PACKAGE + "NotificationBackgroundView");
@@ -74,8 +81,16 @@ final class CardGlowRim {
             draw.setAccessible(true);
             module.hook(draw).intercept(chain -> {
                 Object result = chain.proceed();
+                // Nothing may escape into the host's draw pass: an exception here restarts
+                // SystemUI. readFace already degrades internally; this is the outer net.
                 CardGlowRim rim = ACTIVE.get(chain.getThisObject());
-                if (rim != null && chain.getArg(0) instanceof Canvas canvas) rim.draw(canvas);
+                if (rim != null && chain.getArg(0) instanceof Canvas canvas) {
+                    try {
+                        rim.draw(canvas);
+                    } catch (Throwable failure) {
+                        rim.abandon(failure);
+                    }
+                }
                 return result;
             });
             access = candidate;
@@ -106,6 +121,11 @@ final class CardGlowRim {
                 clear();
                 CardGlowRim target = ACTIVE.get(card);
                 if (target == null || target.row.get() != row) {
+                    // The card view was recycled onto a different row. Any orphan left in ACTIVE
+                    // keeps two infinite animators alive, so stop it before it is replaced.
+                    if (target != null && target.group == null && target.recap == null) {
+                        target.stopAnimators();
+                    }
                     target = new CardGlowRim(row, card);
                     ACTIVE.put(card, target);
                 }
@@ -130,10 +150,11 @@ final class CardGlowRim {
             }
             previous.setAnimating(false);
             View card = previous.card.get();
-            if (card != null && ACTIVE.get(card) == previous) {
-                ACTIVE.remove(card);
-                card.invalidate();
-            }
+            if (card == null) return;
+            if (ACTIVE.get(card) == previous) ACTIVE.remove(card);
+            // Repaint even when this rim was already displaced from ACTIVE: otherwise the last
+            // glowing frame stays on screen until something else happens to redraw the card.
+            card.invalidate();
         }
     }
 
@@ -159,21 +180,16 @@ final class CardGlowRim {
     private float breathPhase;
     private float sweepCenterX;
     private float sweepCenterY;
-    private ValueAnimator animator;
+    private ValueAnimator sweepAnimator;
+    private ValueAnimator breathAnimator;
     private boolean animating;
+    private boolean reportedFailure;
     private Binding group;
     private Binding recap;
     private Face preparedFace;
     private Face paintedFace;
     private static final long SWEEP_PERIOD_MS = 4_600L;
     private static final long BREATH_PERIOD_MS = 3_000L;
-    /**
-     * One animator drives both rhythms through a common period, which costs a single invalidate
-     * per frame and lets the two drift against each other instead of beating in lock-step.
-     */
-    private static final long CYCLE_MS = 13_800L;
-    private static final float SWEEP_TURNS = CYCLE_MS / (float) SWEEP_PERIOD_MS;
-    private static final float BREATH_TURNS = CYCLE_MS / (float) BREATH_PERIOD_MS;
     /** Exponent < 1 dwells on the bright phase, so it reads as breathing rather than a sine wobble. */
     private static final float BREATH_SHAPE = 0.7f;
     /** Static value used when the system asks for reduced motion. */
@@ -250,9 +266,16 @@ final class CardGlowRim {
         paint.setStyle(Paint.Style.STROKE);
         paint.setBlendMode(face.dark ? BlendMode.SCREEN : BlendMode.SRC_OVER);
         if (!face.dark) {
+            // The paint still carries the sweep shader here, and a shader overrides the paint
+            // colour. Without detaching it this "dark separation ring" was really the coloured
+            // sweep drawn again at 10% alpha, which is exactly what it was meant to prevent.
+            Shader sweep = paint.getShader();
+            paint.setShader(null);
+            paint.setColor(Color.BLACK);
             paint.setStrokeWidth(coreMax + 2f * density);
-            paint.setAlpha(26);
+            paint.setAlpha(SEPARATION_ALPHA);
             canvas.drawPath(edge, paint);
+            paint.setShader(sweep);
         }
 
         float peakStrength = peakFactor(breath);
@@ -295,36 +318,86 @@ final class CardGlowRim {
         return Math.max(0f, Math.min(1f, t));
     }
 
-    /** Drives both rhythms through one animator; only runs while the rim is actually visible. */
+    /**
+     * Two independent animators, each with its own whole-cycle period. A single shared animator
+     * deriving both phases from a common period only works when both turn counts are integers —
+     * 13800/4600 is 3 but 13800/3000 is 4.6, so the breath phase jumped at every wrap. Two
+     * animators cost one extra invalidate call per frame, which View coalesces into one draw.
+     */
     private void setAnimating(boolean on) {
         if (on == animating) return;
         animating = on;
         if (on) {
-            if (animator == null) {
-                animator = ValueAnimator.ofFloat(0f, 1f);
-                animator.setDuration(CYCLE_MS);
-                animator.setRepeatCount(ValueAnimator.INFINITE);
-                animator.setInterpolator(new android.view.animation.LinearInterpolator());
-                animator.addUpdateListener(animation -> {
-                    float value = (float) animation.getAnimatedValue();
-                    sweepPhase = frac(value * SWEEP_TURNS);
-                    breathPhase = frac(value * BREATH_TURNS);
-                    View view = card.get();
-                    if (view != null) view.invalidate();
+            if (sweepAnimator == null) {
+                sweepAnimator = rhythmAnimator(SWEEP_PERIOD_MS, value -> {
+                    if (!stillOwned()) return;
+                    sweepPhase = value;
+                    invalidateCard();
                 });
             }
-            if (!animator.isStarted()) animator.start();
+            if (breathAnimator == null) {
+                breathAnimator = rhythmAnimator(BREATH_PERIOD_MS, value -> {
+                    if (!stillOwned()) return;
+                    breathPhase = value;
+                    invalidateCard();
+                });
+            }
+            if (!sweepAnimator.isStarted()) sweepAnimator.start();
+            if (!breathAnimator.isStarted()) breathAnimator.start();
         } else {
-            if (animator != null) animator.cancel();
-            sweepPhase = 0f;
-            breathPhase = 0f;
-            View view = card.get();
-            if (view != null) view.invalidate();
+            stopAnimators();
         }
     }
 
-    private static float frac(float value) {
-        return value - (float) Math.floor(value);
+    /**
+     * Cheap liveness probe run on every animation frame. A detached or replaced card must not keep
+     * two infinite animators awake: the global AnimationHandler would hold this rim forever and
+     * wake the Choreographer every frame for a view nobody draws.
+     */
+    private boolean stillOwned() {
+        View view = card.get();
+        if (view == null || !view.isAttachedToWindow() || ACTIVE.get(view) != this) {
+            // Cancel outside the animation callback to avoid re-entering the animator that is
+            // currently delivering this very frame.
+            if (view != null) view.post(this::stopAnimators);
+            else stopAnimators();
+            return false;
+        }
+        return true;
+    }
+
+    private void stopAnimators() {
+        if (sweepAnimator != null) sweepAnimator.cancel();
+        if (breathAnimator != null) breathAnimator.cancel();
+        animating = false;
+        sweepPhase = 0f;
+        breathPhase = 0f;
+        invalidateCard();
+    }
+
+    /** Last-resort handler for a drawing failure: stop touching this card and log once. */
+    void abandon(Throwable failure) {
+        if (!reportedFailure) {
+            reportedFailure = true;
+            DiagnosticLog.w(TAG, "Card glow disabled for one card after a draw failure", failure);
+        }
+        stopAnimators();
+        View view = card.get();
+        if (view != null) ACTIVE.remove(view);
+    }
+
+    private ValueAnimator rhythmAnimator(long period, java.util.function.Consumer<Float> onFrame) {
+        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(period);
+        animator.setRepeatCount(ValueAnimator.INFINITE);
+        animator.setInterpolator(new android.view.animation.LinearInterpolator());
+        animator.addUpdateListener(animation -> onFrame.accept((float) animation.getAnimatedValue()));
+        return animator;
+    }
+
+    private void invalidateCard() {
+        View view = card.get();
+        if (view != null) view.invalidate();
     }
 
     private void setPath(Path path, CardGlowGeometry.Stroke stroke) {
