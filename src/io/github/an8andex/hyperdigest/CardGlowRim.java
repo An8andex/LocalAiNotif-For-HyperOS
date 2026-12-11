@@ -1,5 +1,6 @@
 package io.github.an8andex.hyperdigest;
 
+import android.graphics.BlendMode;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
@@ -24,16 +25,42 @@ import java.util.WeakHashMap;
 final class CardGlowRim {
     private static final String TAG = "LocalAi.CardGlowRim";
     private static final String ROW_PACKAGE = "com.android.systemui.statusbar.notification.row.";
-    // Six fused anchors (aurora cyan -> azure -> periwinkle -> violet -> coral -> peach) cycled
-    // back to the first colour so the sweep gradient closes without a visible seam.
+    // A ring whose colours all share a similar luminance looks motionless when rotated: the eye
+    // only tracks a moving bright feature. So one stop is a near-white head at full alpha and the
+    // hue cycle behind it is dimmed to ~55%, which turns the sweep into a travelling light.
     private static final int[] DARK_COLORS = {
-            0xFF72DFFF, 0xFF668CFF, 0xFF9A8CFF, 0xFFB983FF,
-            0xFFFF83AD, 0xFFFFBC8F, 0xFF72DFFF
+            0xFFFFFFFF, 0xFFD8F4FF, 0x8C72DFFF, 0x8C9A8CFF,
+            0x8CB983FF, 0x8CFFBC8F, 0xFFFFFFFF
     };
     private static final int[] LIGHT_COLORS = {
-            0xFF159DD7, 0xFF4672E0, 0xFF6A5BE0, 0xFF8B52D6,
-            0xFFE05186, 0xFFF3A46C, 0xFF159DD7
+            0xFFF2FBFF, 0xFFE4F4FF, 0x8C159DD7, 0x8C6A5BE0,
+            0x8C8B52D6, 0x8CF3A46C, 0xFFF2FBFF
     };
+    /** Head sits at 0 and 1 so the gradient closes without a seam. */
+    private static final float[] COLOR_POSITIONS = {
+            0f, 0.05f, 0.18f, 0.42f, 0.66f, 0.88f, 1f
+    };
+
+    // Three stacked strokes read as light; a single hairline reads as a drawn border.
+    // Each layer breathes between its own min and max width, so the bloom visibly swells outward.
+    private static final float OUTER_MIN_DP = 4.5f;
+    private static final float OUTER_DP = 9.0f;
+    private static final float MID_MIN_DP = 3.0f;
+    private static final float MID_DP = 5.5f;
+    private static final float CORE_MIN_DP = 1.2f;
+    private static final float CORE_DP = 1.9f;
+    private static final float PEAK_DP = 11f;
+    private static final int DARK_OUTER_ALPHA = 40;
+    private static final int DARK_MID_ALPHA = 86;
+    private static final int DARK_CORE_ALPHA = 255;
+    private static final int LIGHT_OUTER_ALPHA = 30;
+    private static final int LIGHT_MID_ALPHA = 68;
+    private static final int LIGHT_CORE_ALPHA = 236;
+    private static final int PEAK_ALPHA = 26;
+    /** Below these the outline would vanish entirely, so the dip stops here. */
+    private static final float OUTER_FLOOR = 0.10f;
+    private static final float MID_FLOOR = 0.18f;
+    private static final float CORE_FLOOR = 0.30f;
     // All accesses are on the SystemUI view thread. Values keep only weak references to views.
     private static final WeakHashMap<View, CardGlowRim> ACTIVE = new WeakHashMap<>();
     private static Access access;
@@ -116,7 +143,9 @@ final class CardGlowRim {
     private final WeakReference<View> row;
     private final WeakReference<View> card;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path halo = new Path();
+    private final Path outer = new Path();
+    private final Path mid = new Path();
+    private final Path peak = new Path();
     private final Path edge = new Path();
     private final float[] radii = new float[8];
     private final Rect clip = new Rect();
@@ -127,16 +156,28 @@ final class CardGlowRim {
     private final Matrix rowToCard = new Matrix();
     private final Matrix sweepMatrix = new Matrix();
     private float sweepPhase;
+    private float breathPhase;
     private float sweepCenterX;
     private float sweepCenterY;
-    private ValueAnimator sweepAnimator;
+    private ValueAnimator animator;
     private boolean animating;
     private Binding group;
     private Binding recap;
     private Face preparedFace;
     private Face paintedFace;
-    /** One full turn of the gradient; slow enough to read as a living sheen, not a spinner. */
-    private static final long SWEEP_PERIOD_MS = 7_200L;
+    private static final long SWEEP_PERIOD_MS = 4_600L;
+    private static final long BREATH_PERIOD_MS = 3_000L;
+    /**
+     * One animator drives both rhythms through a common period, which costs a single invalidate
+     * per frame and lets the two drift against each other instead of beating in lock-step.
+     */
+    private static final long CYCLE_MS = 13_800L;
+    private static final float SWEEP_TURNS = CYCLE_MS / (float) SWEEP_PERIOD_MS;
+    private static final float BREATH_TURNS = CYCLE_MS / (float) BREATH_PERIOD_MS;
+    /** Exponent < 1 dwells on the bright phase, so it reads as breathing rather than a sine wobble. */
+    private static final float BREATH_SHAPE = 0.7f;
+    /** Static value used when the system asks for reduced motion. */
+    private static final float BREATH_STATIC = 0.78f;
 
     private CardGlowRim(View row, View card) {
         this.row = new WeakReference<>(row);
@@ -169,17 +210,23 @@ final class CardGlowRim {
         // Ordinary cards never go through Binding.update, so the rim starts its own animation the
         // first time it actually paints. Visibility is already proven by being inside draw().
         if (!animating && ValueAnimator.areAnimatorsEnabled()) setAnimating(true);
-        float glowWidth = 3f * face.density;
-        float edgeWidth = face.density;
+
+        float density = face.density;
+        float outerMax = OUTER_DP * density;
+        float midMax = MID_DP * density;
+        float coreMax = CORE_DP * density;
+        float peakMax = PEAK_DP * density;
         if (!face.equals(paintedFace)) {
             paintedFace = face;
-            setPath(halo, CardGlowGeometry.inside(face.bounds, face.topRadius, face.bottomRadius, glowWidth));
-            setPath(edge, CardGlowGeometry.inside(face.bounds, face.topRadius, face.bottomRadius, edgeWidth));
+            setPath(outer, CardGlowGeometry.inside(face.bounds, face.topRadius, face.bottomRadius, outerMax));
+            setPath(mid, CardGlowGeometry.inside(face.bounds, face.topRadius, face.bottomRadius, midMax));
+            setPath(edge, CardGlowGeometry.inside(face.bounds, face.topRadius, face.bottomRadius, coreMax));
+            setPath(peak, CardGlowGeometry.inside(face.bounds, face.topRadius, face.bottomRadius, peakMax));
             var bounds = face.bounds;
             sweepCenterX = (bounds.left() + bounds.right()) / 2f;
             sweepCenterY = (bounds.top() + bounds.bottom()) / 2f;
             paint.setShader(new SweepGradient(sweepCenterX, sweepCenterY,
-                    face.dark ? DARK_COLORS : LIGHT_COLORS, null));
+                    face.dark ? DARK_COLORS : LIGHT_COLORS, COLOR_POSITIONS));
         }
         if (edge.isEmpty()) return;
         if (paint.getShader() != null) {
@@ -189,45 +236,95 @@ final class CardGlowRim {
             }
             paint.getShader().setLocalMatrix(sweepMatrix);
         }
-        // Breathing keeps its own cadence: two full cycles per rotation, so the rim swells and
-        // settles roughly every 3.6s instead of pulsing in lock-step with the sweep.
-        float breath = 1f;
-        if (animating) {
-            breath = 0.5f + 0.5f * (float) Math.cos(sweepPhase * Math.PI * 4f);
+
+        // Breathing moves brightness and thickness together. Alpha alone reads as a dimmer switch;
+        // a swelling radius is what actually looks like the card inhaling.
+        float breath = animating ? breathValue() : BREATH_STATIC;
+        float outerW = lerp(OUTER_MIN_DP * density, outerMax, breath);
+        float midW = lerp(MID_MIN_DP * density, midMax, breath);
+        float coreW = lerp(CORE_MIN_DP * density, coreMax, breath);
+
+        // SCREEN adds the glow to whatever is behind it, which is how light behaves and the only
+        // reliable way to stay visible over a busy wallpaper. Light surfaces keep normal blending
+        // and get a dark separation ring instead, or the bright edge would wash out.
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setBlendMode(face.dark ? BlendMode.SCREEN : BlendMode.SRC_OVER);
+        if (!face.dark) {
+            paint.setStrokeWidth(coreMax + 2f * density);
+            paint.setAlpha(26);
+            canvas.drawPath(edge, paint);
         }
-        paint.setStrokeWidth(glowWidth);
-        // The halo carries most of the swell: it fades far down so the dim phase is unmistakable,
-        // while the crisp edge only dips a little and never looks like it switched off.
-        paint.setAlpha(Math.round((face.dark ? 60 : 48) * (0.34f + 0.66f * breath)));
-        canvas.drawPath(halo, paint);
-        paint.setStrokeWidth(edgeWidth);
-        paint.setAlpha(Math.round((face.dark ? 225 : 205) * (0.60f + 0.40f * breath)));
+
+        float peakStrength = peakFactor(breath);
+        if (peakStrength > 0.01f) {
+            paint.setStrokeWidth(peakMax);
+            paint.setAlpha(Math.round(PEAK_ALPHA * peakStrength));
+            canvas.drawPath(peak, paint);
+        }
+
+        paint.setStrokeWidth(outerW);
+        paint.setAlpha(Math.round((face.dark ? DARK_OUTER_ALPHA : LIGHT_OUTER_ALPHA)
+                * lerp(OUTER_FLOOR, 1f, breath)));
+        canvas.drawPath(outer, paint);
+
+        paint.setStrokeWidth(midW);
+        paint.setAlpha(Math.round((face.dark ? DARK_MID_ALPHA : LIGHT_MID_ALPHA)
+                * lerp(MID_FLOOR, 1f, breath)));
+        canvas.drawPath(mid, paint);
+
+        paint.setBlendMode(BlendMode.SRC_OVER);
+        paint.setStrokeWidth(coreW);
+        paint.setAlpha(Math.round((face.dark ? DARK_CORE_ALPHA : LIGHT_CORE_ALPHA)
+                * lerp(CORE_FLOOR, 1f, breath)));
         canvas.drawPath(edge, paint);
     }
 
-    /** Drives the gradient rotation. Only runs while the rim is actually visible. */
+    private static float lerp(float from, float to, float t) {
+        return from + (to - from) * t;
+    }
+
+    /** Shaped so the bright phase lingers and the dim phase drops away quickly. */
+    private float breathValue() {
+        float raw = 0.5f + 0.5f * (float) Math.cos(breathPhase * Math.PI * 2f);
+        return (float) Math.pow(raw, BREATH_SHAPE);
+    }
+
+    /** Only lights up near the peak, so the extra bloom reads as a pulse, not a constant haze. */
+    private static float peakFactor(float breath) {
+        float t = (breath - 0.85f) / 0.15f;
+        return Math.max(0f, Math.min(1f, t));
+    }
+
+    /** Drives both rhythms through one animator; only runs while the rim is actually visible. */
     private void setAnimating(boolean on) {
         if (on == animating) return;
         animating = on;
         if (on) {
-            if (sweepAnimator == null) {
-                sweepAnimator = ValueAnimator.ofFloat(0f, 1f);
-                sweepAnimator.setDuration(SWEEP_PERIOD_MS);
-                sweepAnimator.setRepeatCount(ValueAnimator.INFINITE);
-                sweepAnimator.setInterpolator(new android.view.animation.LinearInterpolator());
-                sweepAnimator.addUpdateListener(animation -> {
-                    sweepPhase = (float) animation.getAnimatedValue();
+            if (animator == null) {
+                animator = ValueAnimator.ofFloat(0f, 1f);
+                animator.setDuration(CYCLE_MS);
+                animator.setRepeatCount(ValueAnimator.INFINITE);
+                animator.setInterpolator(new android.view.animation.LinearInterpolator());
+                animator.addUpdateListener(animation -> {
+                    float value = (float) animation.getAnimatedValue();
+                    sweepPhase = frac(value * SWEEP_TURNS);
+                    breathPhase = frac(value * BREATH_TURNS);
                     View view = card.get();
                     if (view != null) view.invalidate();
                 });
             }
-            if (!sweepAnimator.isStarted()) sweepAnimator.start();
+            if (!animator.isStarted()) animator.start();
         } else {
-            if (sweepAnimator != null) sweepAnimator.cancel();
+            if (animator != null) animator.cancel();
             sweepPhase = 0f;
+            breathPhase = 0f;
             View view = card.get();
             if (view != null) view.invalidate();
         }
+    }
+
+    private static float frac(float value) {
+        return value - (float) Math.floor(value);
     }
 
     private void setPath(Path path, CardGlowGeometry.Stroke stroke) {
