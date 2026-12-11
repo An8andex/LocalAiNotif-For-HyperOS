@@ -566,7 +566,7 @@ public final class InferenceProvider extends ContentProvider {
                 prefs.getString(Config.KEY_GLOW_STYLE, Config.DEFAULT_GLOW_STYLE)));
         String mimoStatus = mimoBackend && mMiMoBroker != null
                 ? mMiMoBroker.modelStatus() : MiMoProtocol.DISCONNECTED;
-        boolean mimoReady = MiMoProtocol.READY.equals(mimoStatus);
+        boolean mimoReady = MiMoProtocol.isReady(mimoStatus);
         out.putString(MiMoProtocol.KEY_MODEL_STATUS, mimoStatus);
         if (mimoBackend && mMiMoBroker != null && MiMoProtocol.DISCONNECTED.equals(mimoStatus)) {
             wakeMiMoWorker();
@@ -899,10 +899,13 @@ public final class InferenceProvider extends ContentProvider {
         return out;
     }
 
-    private boolean isAuthorizedLogReporter(int caller) {
-        if (caller == Process.SYSTEM_UID || caller == Process.myUid()) return true;
+    private boolean isAuthorizedLogReporter(int caller, String processLabel) {
+        boolean aiServiceLog = MiMoProtocol.AI_SERVICE_PACKAGE.equals(processLabel);
+        if (!aiServiceLog && (caller == Process.SYSTEM_UID || caller == Process.myUid())) return true;
         String name = getCallingPackage();
-        if (!"com.android.systemui".equals(name)
+        if (aiServiceLog) {
+            if (!MiMoProtocol.AI_SERVICE_PACKAGE.equals(name)) return false;
+        } else if (!"com.android.systemui".equals(name)
                 && !"com.android.settings".equals(name)
                 && !"com.miui.notification".equals(name)) {
             return false;
@@ -931,12 +934,12 @@ public final class InferenceProvider extends ContentProvider {
 
     private Bundle reportProcessLogs(String arg, Bundle extras) {
         int caller = Binder.getCallingUid();
-        if (!isAuthorizedLogReporter(caller)) {
+        String processLabel = extras == null ? arg : extras.getString(Config.KEY_LOG_PROCESS, arg);
+        if (!isAuthorizedLogReporter(caller, processLabel)) {
             throw new SecurityException("Caller cannot report process logs");
         }
         if (extras == null) return error("missing log payload");
         String requestId = extras.getString(Config.KEY_LOG_REQUEST_ID);
-        String processLabel = extras.getString(Config.KEY_LOG_PROCESS, arg);
         if (requestId == null || requestId.isEmpty() || processLabel == null || processLabel.isEmpty()) {
             return error("invalid log report");
         }
@@ -1085,6 +1088,11 @@ public final class InferenceProvider extends ContentProvider {
         sb.append("configured_path=").append(modelPath)
                 .append(", ready=").append(cfg.getBoolean(Config.KEY_MODEL_READY))
                 .append('\n');
+        if (Config.isMimoBackend(cfg.getString(Config.KEY_INFERENCE_ENGINE))) {
+            sb.append("mimo_model_status=")
+                    .append(cfg.getString(MiMoProtocol.KEY_MODEL_STATUS, MiMoProtocol.DISCONNECTED))
+                    .append('\n');
+        }
         if (modelDir.isDirectory()) {
             File[] files = modelDir.listFiles();
             if (files != null) {

@@ -149,6 +149,9 @@ public final class MiMoBroker {
             int maxTokens, boolean enableThinking, long timeoutMs, String stableRequestId) {
         String validation = validateGeneration(systemPrompt, userPrompt, temperature, maxTokens);
         if (validation != null) return error(validation);
+        if (MiMoProtocol.UNAVAILABLE.equals(modelStatus())) {
+            return error(MiMoProtocol.modelDescription(MiMoProtocol.UNAVAILABLE));
+        }
         if (!synchronousWaiters.tryAcquire()) {
             return error("too many concurrent MiMo requests");
         }
@@ -741,8 +744,7 @@ public final class MiMoBroker {
 
         boolean report(String workerRevision, String reported, long now) {
             if (!enabled || !revision.equals(workerRevision)) return false;
-            modelStatus = MiMoProtocol.READY.equals(reported) || MiMoProtocol.FAILED.equals(reported)
-                    ? reported : MiMoProtocol.CHECKING;
+            modelStatus = MiMoProtocol.isWorkerStatus(reported) ? reported : MiMoProtocol.CHECKING;
             lastContact = now;
             return true;
         }

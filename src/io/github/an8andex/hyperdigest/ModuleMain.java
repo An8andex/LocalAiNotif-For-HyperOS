@@ -59,6 +59,7 @@ public final class ModuleMain extends XposedModule {
         } else if ("io.github.an8andex.hyperdigest".equals(pkg)) {
             hookSelfStatus(param.getDefaultClassLoader());
         } else if (MiMoProtocol.AI_SERVICE_PACKAGE.equals(pkg)) {
+            F1CreationHook.install(this, param.getDefaultClassLoader());
             MiMoWorker.install(param.getDefaultClassLoader());
         }
     }

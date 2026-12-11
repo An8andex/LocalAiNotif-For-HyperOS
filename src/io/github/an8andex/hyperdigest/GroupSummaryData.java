@@ -13,6 +13,7 @@ import java.util.HexFormat;
 import java.util.List;
 
 final class GroupSummaryData {
+    static final String MILINK_PACKAGE = "com.milink.service";
     static final String ORIGINAL_TITLE = "localai.original_title";
     static final String ORIGINAL_TEXT = "localai.original_text";
     static final String SUMMARY = "localai.group_summary";
@@ -31,6 +32,19 @@ final class GroupSummaryData {
     });
 
     private GroupSummaryData() {}
+
+    static boolean isMiLinkRelay(StatusBarNotification sbn) {
+        if (sbn == null || !(MILINK_PACKAGE.equals(sbn.getOpPkg())
+                || MILINK_PACKAGE.equals(sbn.getPackageName()))) return false;
+        Notification notification = sbn.getNotification();
+        if (!"ancs_channel".equals(notification.getChannelId()) || notification.extras == null) return false;
+        // MiLink tags both summary and children with the device ID. Its permission
+        // prompts share this channel, but do not belong to a device/application group.
+        String device = sbn.getTag();
+        String app = notification.extras.getString("hyperOs.packageName");
+        return device != null && !device.isEmpty() && app != null && !app.isEmpty()
+                && (device + "_" + app).equals(notification.getGroup());
+    }
 
     static String title(Notification notification) {
         if (notification == null || notification.extras == null) return "";

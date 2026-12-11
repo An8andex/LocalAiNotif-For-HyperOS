@@ -40,6 +40,63 @@ public final class MiMoWorkerContractTest {
                 "inference_backend".equals(Config.KEY_INFERENCE_BACKEND)
                         && !Config.KEY_INFERENCE_BACKEND.equals(Config.KEY_INFERENCE_ENGINE)
                         && "hexagon".equals(Config.sanitizeInferenceBackend("hexagon")));
+        require("the reported 15S Pro flags skip the MiMo probe",
+                MiMoWorker.reportsModelUnavailable("dijun", "dijun", false, false));
+        require("downloaded or downloadable MiMo still goes through LLMKit",
+                !MiMoWorker.reportsModelUnavailable("dijun", "dijun", true, false)
+                        && !MiMoWorker.reportsModelUnavailable("dijun", "dijun", false, true));
+        require("missing, mismatched or non-boolean device info does not suppress a probe",
+                !MiMoWorker.reportsModelUnavailable("dijun", null, false, false)
+                        && !MiMoWorker.reportsModelUnavailable("dijun", "jinghu", false, false)
+                        && !MiMoWorker.reportsModelUnavailable("dijun", "dijun", null, false)
+                        && !MiMoWorker.reportsModelUnavailable("dijun", "dijun", false, "false"));
+        require("F1 hooks are limited to the device and AIService build inspected in issue 14",
+                F1CreationClient.supportsDevice("dijun", 402017)
+                        && !F1CreationClient.supportsDevice("dijun", 402018)
+                        && !F1CreationClient.supportsDevice("lhasa", 402017));
+        F1CreationClient.RequestBody request = new F1CreationClient.RequestBody(
+                "会议改期\n编号 \"A12\" 🔔", "只输出摘要", 192, 5_000_000_000L);
+        TaiyiBody sender = new TaiyiBody();
+        sender.setJsonSource("进程内临时值");
+        request.writeTo(sender);
+        TaiyiBody receiver = sender.parcelCopy();
+        require("all F1 request fields survive a Bundle-only parcel round trip",
+                receiver.getJsonSource().isEmpty()
+                        && request.equals(F1CreationClient.RequestBody.readFrom(receiver)));
+        require("F1 validates its payload and deadline before invoking the model",
+                F1CreationClient.validRequest("正文", "指令", 32, 90_000)
+                        && !F1CreationClient.validRequest("正文", "指令", 32, 0)
+                        && !F1CreationClient.validRequest("正文", "指令", 513, 1000)
+                        && !F1CreationClient.validRequest("正文", " ", 32, 1000)
+                        && !F1CreationClient.validRequest("x".repeat(4097), "指令", 32, 1000));
+        require("F1 never returns an incomplete reasoning block as a result",
+                "".equals(F1CreationHook.finalAnswer("<think>需要思考"))
+                        && "最终回答".equals(F1CreationHook.finalAnswer("<think>思考</think> 最终回答")));
+        require("F1 rejects a second unfinished block after a closed one",
+                F1CreationHook.finalAnswer("<think>一</think>答案<think>二").isEmpty()
+                        && "答案".equals(F1CreationHook.finalAnswer("<think>一</think><think>二</think>答案")));
+        require("F1 accepts equivalent Friday wording and still verifies the meeting place",
+                MiMoWorker.hasF1SummaryDetails("周五下午三点到西楼。")
+                        && MiMoWorker.hasF1SummaryDetails("会议改到星期五下午三点，地点西楼。")
+                        && MiMoWorker.hasF1SummaryDetails("礼拜五下午三点，西楼。")
+                        && !MiMoWorker.hasF1SummaryDetails("周四下午三点到西楼。")
+                        && !MiMoWorker.hasF1SummaryDetails("星期五下午三点到东楼。"));
+        require("F1 keeps the task's instructions and marks notification text as data",
+                MiMoWorker.buildF1Instruction("只输出 JSON").startsWith("只输出 JSON\n")
+                        && MiMoWorker.buildF1Instruction("只输出 JSON").contains("待处理数据"));
+        String f1ClassifierRules = MiMoWorker.buildF1Instruction(Classifier.SYSTEM_PROMPT);
+        require("the production F1 classifier includes a JSON example within the instruction limit",
+                f1ClassifierRules.contains("{\"items\":[{\"id\":\"1\",\"class\":\"important\",\"vip\":true}]}")
+                        && f1ClassifierRules.length() <= F1CreationClient.MAX_INSTRUCTION_CHARS);
+        require("numeric and input-labelled IDs identify the same notification",
+                Classifier.idToIndex(1, 2) == 0 && Classifier.idToIndex("2", 2) == 1
+                        && Classifier.idToIndex("id:1", 2) == 0 && Classifier.idToIndex("id: 2", 2) == 1);
+        require("ambiguous, missing and out-of-range classification IDs stay unmatched",
+                Classifier.idToIndex("id:1/2", 2) == -1 && Classifier.idToIndex("id:", 2) == -1
+                        && Classifier.idToIndex("id:0", 2) == -1 && Classifier.idToIndex("id:3", 2) == -1);
+        require("synthetic probe diagnostics fit one bounded line without splitting emoji",
+                MiMoWorker.probeExcerpt("A\r\nB\tC").equals("A  B C")
+                        && MiMoWorker.probeExcerpt("x".repeat(199) + "🔔abc").equals("x".repeat(199)));
 
         String plain = "你好\n/no_think";
         MiMoWorker.MessagePlan unchanged = MiMoWorker.buildMessagePlan(
@@ -174,10 +231,22 @@ public final class MiMoWorkerContractTest {
         require("failed inference is visible while the service is reachable",
                 session.report(firstRevision, MiMoProtocol.FAILED, 101)
                         && MiMoProtocol.FAILED.equals(session.statusAt(101)));
-        require("verified inference enables the model until worker contact expires",
-                session.report(firstRevision, MiMoProtocol.READY, 102)
-                        && MiMoProtocol.READY.equals(session.statusAt(103))
+        require("model availability is distinct from a failed probe",
+                session.report(firstRevision, MiMoProtocol.UNAVAILABLE, 102)
+                        && MiMoProtocol.UNAVAILABLE.equals(session.statusAt(102))
+                        && "未下发".equals(MiMoProtocol.modelLabel(session.statusAt(102))));
+        require("a later verified probe enables the model until worker contact expires",
+                session.report(firstRevision, MiMoProtocol.READY, 103)
+                        && MiMoProtocol.READY.equals(session.statusAt(104))
                         && MiMoProtocol.DISCONNECTED.equals(session.statusAt(20_000)));
+        require("the broker only enables F1 after verification and preserves its diagnostics",
+                session.report(firstRevision, MiMoProtocol.F1_CHECKING, 105)
+                        && !MiMoProtocol.isReady(session.statusAt(105))
+                        && session.report(firstRevision, MiMoProtocol.F1_FAILED, 106)
+                        && !MiMoProtocol.isReady(session.statusAt(106))
+                        && session.report(firstRevision, MiMoProtocol.F1_READY, 107)
+                        && MiMoProtocol.isReady(session.statusAt(107))
+                        && "F1 可用".equals(MiMoProtocol.modelLabel(session.statusAt(107))));
         session.configure(false, false);
         require("switching to MNN rejects even the last verified worker",
                 !session.report(firstRevision, MiMoProtocol.READY, 200)
@@ -192,6 +261,29 @@ public final class MiMoWorkerContractTest {
                 !session.report(beforeReset, MiMoProtocol.READY, 203));
 
         System.out.println("OK assertions=" + assertions);
+    }
+
+    /** Models the inspected AIBody format: only Bundle entries cross this boundary. */
+    public static final class TaiyiBody {
+        private final java.util.Map<String, Object> bundle = new java.util.HashMap<>();
+        private String jsonSource = "";
+
+        TaiyiBody parcelCopy() {
+            TaiyiBody copy = new TaiyiBody();
+            copy.bundle.putAll(bundle);
+            return copy;
+        }
+
+        public void setJsonSource(String value) { jsonSource = value; }
+        public String getJsonSource() { return jsonSource; }
+        public void putString(String key, String value) { bundle.put(key, value); }
+        public String getString(String key, String fallback) {
+            return (String) bundle.getOrDefault(key, fallback);
+        }
+        public void putInt(String key, int value) { bundle.put(key, value); }
+        public int getInt(String key, int fallback) { return (int) bundle.getOrDefault(key, fallback); }
+        public void putLong(String key, long value) { bundle.put(key, value); }
+        public long getLong(String key, long fallback) { return (long) bundle.getOrDefault(key, fallback); }
     }
 
     public static final class MutableTaskResponse {

@@ -696,7 +696,7 @@ final class NotificationSummaries {
             if (!(priorityEnabled && entry.priority && !entry.priorityGrouped)) {
                 groups.computeIfAbsent(entry.groupKey, unused -> new ArrayList<>()).add(entry);
             }
-            if (enabled && priorityEnabled && entry.priority) {
+            if (enabled && priorityEnabled && entry.priority && !GroupSummaryData.isMiLinkRelay(entry.sbn)) {
                 priorityMembers.computeIfAbsent(priorityBatchId(entry.sbn), unused -> new ArrayList<>()).add(entry);
             }
         }
@@ -719,11 +719,13 @@ final class NotificationSummaries {
                 Entry summary = summaries.get(group.getKey());
                 boolean priorityGroup = summary != null && summary.prioritySummary;
                 boolean eligible = enabled && modelReady && summary != null && children.size() >= 2
+                        && !GroupSummaryData.isMiLinkRelay(summary.sbn)
                         && !awaitingGroups.contains(group.getKey());
                 int total = 0;
                 for (Entry child : children) {
-                    eligible &= priorityGroup ? child.priority
-                            : child.eligible && !child.text.isEmpty();
+                    eligible = eligible && !GroupSummaryData.isMiLinkRelay(child.sbn)
+                            && (priorityGroup ? child.priority
+                            : child.eligible && !child.text.isEmpty());
                     total += child.text.trim().length();
                 }
                 eligible &= priorityGroup || total > minimum;
@@ -995,7 +997,7 @@ final class NotificationSummaries {
     }
 
     private static String priorityBatchId(StatusBarNotification sbn) {
-        return "vip:" + sbn.getUserId() + ":" + sbn.getPackageName();
+        return "vip:" + PriorityNotification.groupKey(sbn);
     }
 
     private static String groupFingerprint(List<Entry> children) {
@@ -1544,9 +1546,9 @@ final class NotificationSummaries {
         synchronized (lock) {
             try {
                 Object record = recordsByKey.get(summaryKey);
-                if (record == null) return;
+                if (record != batch.summary.record) return;
                 StatusBarNotification sbn = (StatusBarNotification) getSbn.invoke(record);
-                if (sbn == null) return;
+                if (sbn == null || GroupSummaryData.isMiLinkRelay(sbn)) return;
                 Bundle extras = sbn.getNotification().extras;
                 // Do not show thinking indicator if this exact version already has a finished summary.
                 String existingSummary = extras.getString(GroupSummaryData.SUMMARY);

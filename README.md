@@ -1,6 +1,6 @@
 # HyperDigest
 
-HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS](https://github.com/InternetBugs/LocalAiNotif-For-HyperOS) `v2.3.0` 分支维护。
+HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS](https://github.com/InternetBugs/LocalAiNotif-For-HyperOS) 主线维护，当前同步至 `v2.3.2`。
 
 ## 分支介绍
 
@@ -11,13 +11,13 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 - 仓库：[An8andex/LocalAiNotif-For-HyperOS](https://github.com/An8andex/LocalAiNotif-For-HyperOS)
 - 协议：GPL-3.0（沿用上游）
 
-这个分支保留 HyperOS 通知中心的分组摘要和单条长通知概括。默认使用端侧 MNN，兼容的玄戒设备可选系统 MiMo。Fork 增加了 OpenAI 兼容的第三方 API、自定义提示词、真实通知自检，以及融合小爱流光与星云极光的卡片描边。详细的上游功能、硬件支持和测试数据见文末原版说明。
+这个分支保留 HyperOS 通知中心的分组摘要和单条长通知概括。默认使用端侧 MNN，兼容的玄戒设备可选小米系统模型（MiMo 或 F1）。Fork 增加了 OpenAI 兼容的第三方 API、自定义提示词、真实通知自检，以及融合小爱流光与星云极光的卡片描边。详细的上游功能、硬件支持和测试数据见文末原版说明。
 
 ![分组摘要、长通知概括与重要通知专区示意](docs/images/demo-summary-priority.png)
 
 ## 下载与安装
 
-当前版本 **`2.5.0`**（`versionCode 49`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.1`。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases) · [仓库内 APK](releases/HyperDigest-v2.5.0.apk)
+当前版本 **`2.6.0`**（`versionCode 55`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.2`。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
 
 1. 目标环境为 **HyperOS 4 / Android 17 / ARM64**，使用支持 `libxposed` API 102 的 LSPosed。其他版本兼容性待验证。
 2. 在 LSPosed 中启用模块，勾选系统框架、系统界面、通知管理、设置与模块自身作用域；使用 MiMo 时再勾选小米 AI 服务（`com.xiaomi.aiservice`）。 [作用域列表](META-INF/xposed/scope.list)
@@ -30,7 +30,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 | 引擎 | 配置方法 | 功能 |
 | --- | --- | --- |
 | **本地 MNN（默认）** | 在「端侧模型」中下载或导入 MNN-LLM 模型，支持 Hexagon NPU / Vulkan GPU / CPU。 | 分组摘要、长通知概括、端侧分类 |
-| **系统 MiMo** | 兼容的玄戒设备启用小米 AI 服务作用域后选择。 | 分组摘要、长通知概括、端侧分类 |
+| **小米系统模型（MiMo / F1）** | 兼容的玄戒设备启用小米 AI 服务作用域后选择。优先验证系统 MiMo；小米 15S Pro（`dijun`）未下发 MiMo 且具备 `creation_f1` 插件与 `llm_f1` 模型时改走端侧 F1。 | 分组摘要、长通知概括、端侧分类 |
 | **第三方 API** | 填写 HTTPS 地址、模型名称和密钥后切换引擎。 | 分组摘要、长通知概括、重要通知分类 |
 
 - **AI 摘要**汇总同一应用的折叠通知组；**AI 概括**提炼一条长通知，可在首页单独开启。
