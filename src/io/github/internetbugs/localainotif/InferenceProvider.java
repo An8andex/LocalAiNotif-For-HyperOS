@@ -1961,9 +1961,9 @@ public final class InferenceProvider extends ContentProvider {
           .append("同一人或同一件事合并概括，不要逐条照抄复述，严禁张冠李戴或改动时间与数字，");
         if (shown >= 4) {
             sb.append("不必逐一罗列全部发件方名称，优先点明最关键的2到3项动态与金额")
-              .append(hasExplicitCode ? "，若提及验证码或取件码须完整写出最新一条的具体号码，" : "，同类事项合并概述，");
+              .append(hasExplicitCode ? "，若原文包含验证码或取件码，必须先完整写出最新一条的具体号码，再概括其他内容，" : "，同类事项合并概述，");
         } else {
-            sb.append("原样保留取件码、验证码、时间、金额、地点，");
+            sb.append("若原文包含取件码或验证码，必须先完整写出具体号码；时间、金额、地点原样保留，");
         }
         sb.append("删去客套话，不要分点换行、不要加应用名或「等几条」等计数后缀，使用与原文相同语言，直接输出正文。")
           .append(NO_THINK);

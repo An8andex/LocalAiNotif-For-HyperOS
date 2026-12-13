@@ -159,10 +159,11 @@ Authority：`content://io.github.internetbugs.localainotif.provider`（独立 `:
   - `自动` 模式在 `v75` 与 `>= v79` 上优先 Hexagon NPU，其次 Vulkan GPU，最后 CPU；`v73` 跳过自动启用，允许在「本地模型 › MNN 硬件后端」手动尝试。
   - **Qwen3.5-2B（推荐）**：固定下载官方 C4 融合图（校验 `llm.mnn` 长度 `2,603,920` 字节与 SHA-256）。启用 Hexagon 时通过 `HexagonDispatch.hpp` + `HexagonGreedy.patch` 将完整 Transformer 算子与追加的 `TopKV2` 贪心采样（`localai_greedy_top1`）全部下沉至 NPU，CPU 仅负责分词与调度；缺算子时显式报错不静默回落 CPU。
   - **Qwen3.5-0.8B（可选）**：仅将 `Convolution` 与 `GatedRMSNorm` 下沉至 Hexagon，保持 NPU + CPU 混合推理。
+  - **Qwen3-4B-Instruct-2507（可选，质量优先）**：ModelScope / HuggingFace 双源，MNN INT4，约 2.47 GB；校验 `llm.mnn` 长度 `1,558,936` 字节与 SHA-256 `cadec4b3…39b6fd`。小米 14（Hexagon v75）已验证整图 Hexagon 主体路径（`body=NPU`），`自动` 链为 **Hexagon → CPU**（Vulkan 冷启动单次生成 25 秒超时，不启用）。实测摘要净耗时约 `2.4s`、PSS 约 `117MiB`；CPU 约 `3.9s` / `2,536MiB`。
   - JNI 层每次调用均 `llm->reset()` 无状态执行，分类任务挂载 `BoundedJsonStreamBuf` 在 JSON 闭合或出现第 `n + 1` 条时立刻早停。
 - **探活、看门狗与熔断**：
   - 首次加载 Hexagon/Vulkan 执行短文本探活（`v75` 及非自动验证架构校验 `"2 + 3 = 5"` 精确回答，其余校验非空输出），防连续原生崩溃（2 次即熔断）。
-  - 单原生线程看门狗超时：加载 `45s`、探活 `15s`、生成 `25s`、销毁 `5s`。
+  - 单原生线程看门狗超时：加载 `45s`、首次探活 `45s`、生成 `25s`、销毁 `5s`。探活超时按 backend + model + version 记录 strike，两次才熔断。
   - 自动 NPU 遇到连续超时进入基于 `BOOT_COUNT` 的阶梯冷却（`60s / 180s / 600s / 900s`）并在后台按需尝试恢复；手动 Hexagon 与 Vulkan 触发熔断后绑定 `MODULE_VERSION_CODE` 持久化记录，CPU 永不熔断。
 
 ### 4.2 小米系统模型（玄戒芯片可选）

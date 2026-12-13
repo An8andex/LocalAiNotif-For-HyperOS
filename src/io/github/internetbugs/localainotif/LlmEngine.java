@@ -36,7 +36,6 @@ public final class LlmEngine implements AutoCloseable, TextGenerator {
     private static final String TAG = "LocalAiNotif";
 
     static final long LOAD_TIMEOUT_MS = 45_000L;
-    static final long SMOKE_PROBE_TIMEOUT_MS = 15_000L;
     static final long GENERATE_TIMEOUT_MS = 25_000L;
     private static final long DESTROY_TIMEOUT_MS = 5_000L;
 
@@ -54,6 +53,7 @@ public final class LlmEngine implements AutoCloseable, TextGenerator {
     private static final String TRIPPED_REASON_INVALID_OUTPUT = "invalid_output";
     private static final String PREF_PROBE_CRASH_PREFIX = "probe_crash_";
     private static final String PREF_PROBE_OK_PREFIX = "probe_ok_";
+    private static final String PREF_PROBE_TIMEOUT_PREFIX = "probe_timeout_";
     private static final String PREF_GEN_TIMEOUT_PREFIX = "gen_timeout_count_";
     private static final String PREF_HEXAGON_EVER_OK = "hexagon_ever_ok_ver";
     private static final String PREF_AUTO_NPU_COOLDOWN_UNTIL = "auto_npu_cooldown_until";
@@ -143,9 +143,15 @@ public final class LlmEngine implements AutoCloseable, TextGenerator {
         try {
             JSONObject settings = new JSONObject(new String(Files.readAllBytes(config.toPath()), StandardCharsets.UTF_8));
             configuredFromFile = settings.optString("backend_type", "auto");
-            if (mayUseHexagon && (preset == null || preset == ModelCatalog.RECOMMENDED)
+            // Only probe graph identity for presets that carry a verified NPU graph identity;
+            // isNpuBodyGraph() returns false for an empty identity, so skipping the probe for
+            // npuGraphBytes <= 0 presets (0.8B) is data-driven and opens them automatically
+            // once ModelCatalog records a verified graph.
+            if (mayUseHexagon && (preset == null || preset.npuGraphBytes > 0L)
                     && !settings.has("base_dir") && "llm.mnn".equals(settings.optString("llm_model", "llm.mnn"))) {
-                npuBody = ModelCatalog.isNpuBodyGraph(new File(config.getParentFile(), "llm.mnn"));
+                npuBody = ModelCatalog.isNpuBodyGraph(
+                        preset == null ? ModelCatalog.RECOMMENDED : preset,
+                        new File(config.getParentFile(), "llm.mnn"));
             }
         } catch (Exception e) {
             DiagnosticLog.w(TAG, "Cannot read model backend", e);
@@ -160,15 +166,23 @@ public final class LlmEngine implements AutoCloseable, TextGenerator {
             effective = configuredFromFile;
         }
 
-        if (preset == ModelCatalog.RECOMMENDED && !npuBody
+        if (preset != null && !npuBody && !hasVerifiedMixedNpuPath(preset)
                 && (Config.BACKEND_AUTO.equals(effective) || Config.BACKEND_HEXAGON.equals(effective))) {
-            DiagnosticLog.w(TAG, "Unrecognized 2B graph, skipping the Hexagon body path");
+            // Three-level Hexagon gate, data-driven: (1) npuBody=true keeps the verified whole-graph
+            // body path; (2) presets with a device-verified mixed path (0.8B) still get Hexagon first
+            // with per-op CPU fallback; (3) everything else never enters the Hexagon chain. Presets
+            // carrying a graph identity reach here only on a hash mismatch. All demotions run before
+            // autoTargetHexagon/forceHexagon are computed, so no NPU rebuild or load retry fires.
+            DiagnosticLog.w(TAG, preset.npuGraphBytes > 0L
+                    ? "Unrecognized NPU graph for " + preset.id + ", skipping the Hexagon body path"
+                    : "该模型预设尚无已真机验证的 Hexagon NPU 图，跳过 Hexagon，改用 Vulkan→CPU 后端");
             effective = Config.BACKEND_VULKAN;
         }
         boolean autoTargetHexagon = autoMode
                 && ("auto".equals(effective) || Config.BACKEND_HEXAGON.equals(effective));
         boolean forceHexagon = !autoMode && Config.BACKEND_HEXAGON.equals(effective);
-        String[] backends = resolveBackendChain(context, effective, forceHexagon);
+        boolean cpuFirst = preset != null && preset.preferCpu && autoMode;
+        String[] backends = resolveBackendChain(context, effective, forceHexagon, cpuFirst);
         String absConfig = config.getAbsolutePath();
         String modelKey = Integer.toHexString(absConfig.hashCode());
         File cacheDir = context == null ? null : new File(context.getCacheDir(), "mnn/" + modelKey);
@@ -178,8 +192,31 @@ public final class LlmEngine implements AutoCloseable, TextGenerator {
         return engine.loadNextBackend() ? engine : null;
     }
 
-    private static String[] resolveBackendChain(Context context, String effective, boolean forceHexagon) {
+    /**
+     * Whether the preset has an on-device-verified Hexagon <em>mixed</em> inference path
+     * (body graphs on the DSP with the remaining operators falling back to CPU per op), e.g. 0.8B.
+     * Presets that carry a whole-graph body identity (2B) opt out here: their Hexagon eligibility
+     * is decided solely by a matching npuBody graph probe.
+     */
+    private static boolean hasVerifiedMixedNpuPath(ModelCatalog.ModelSpec preset) {
+        return preset.npuMixedVerified && preset.npuGraphBytes <= 0L;
+    }
+
+    private static String[] resolveBackendChain(
+            Context context, String effective, boolean forceHexagon, boolean cpuFirst) {
         List<String> chain = new ArrayList<>(3);
+        if (cpuFirst) {
+            // CPU-first presets (4B) never try Vulkan in auto mode: its cold start times out on the
+            // reference device, so the doomed attempt only delays the first summary. Hexagon still
+            // goes first whenever shouldAttemptHexagon/prepareHexagonEnv pass.
+            if (("auto".equals(effective) || Config.BACKEND_HEXAGON.equals(effective))
+                    && context != null && shouldAttemptHexagon(context, forceHexagon)
+                    && prepareHexagonEnv(context)) {
+                chain.add(Config.BACKEND_HEXAGON);
+            }
+            chain.add(Config.BACKEND_CPU);
+            return chain.toArray(new String[0]);
+        }
         if ("auto".equals(effective) || Config.BACKEND_HEXAGON.equals(effective)) {
             if (context != null && shouldAttemptHexagon(context, forceHexagon)
                     && prepareHexagonEnv(context)) {
@@ -371,11 +408,16 @@ public final class LlmEngine implements AutoCloseable, TextGenerator {
                         int probeTokens = npuBody ? 2 : 1;
                         int maxTokens = verifyProbeOutput ? 12 : probeTokens;
                         long probeStarted = SystemClock.elapsedRealtime();
+                        // First-ever probe of this backend+model: a cold Vulkan driver on a large
+                        // model (4B) can exceed the steady-state 15s budget with shader compilation
+                        // plus the probe token, and one miss used to trip the backend for all
+                        // models. Give the initial probe the full load budget instead.
                         byte[] probeOut = runNativeTimed(
                                 () -> nativeGenerate(ptr, utf8(""), probePrompt, maxTokens, 0),
-                                SMOKE_PROBE_TIMEOUT_MS,
+                                LOAD_TIMEOUT_MS,
                                 backend,
-                                "smoke_probe");
+                                "smoke_probe",
+                                probeKey);
                         probeTime = (SystemClock.elapsedRealtime() - probeStarted) + "ms";
                         boolean emptyProbe = probeOut == null || probeOut.length == 0;
                         boolean invalidOutput = verifyProbeOutput && !emptyProbe
@@ -869,6 +911,7 @@ public final class LlmEngine implements AutoCloseable, TextGenerator {
         String crashKey = PREF_PROBE_CRASH_PREFIX + backend + "_" + Config.MODULE_VERSION_CODE + "_" + modelKey;
         SharedPreferences.Editor editor = prefs.edit()
                 .remove(crashKey)
+                .remove(probeTimeoutKey(backend, modelKey))
                 .putInt(PREF_PROBE_OK_PREFIX + backend + "_" + modelKey, Config.MODULE_VERSION_CODE);
         if (Config.BACKEND_HEXAGON.equals(backend)) {
             editor.putInt(PREF_HEXAGON_EVER_OK, Config.MODULE_VERSION_CODE);
@@ -894,13 +937,25 @@ public final class LlmEngine implements AutoCloseable, TextGenerator {
         return next;
     }
 
+    private static String probeTimeoutKey(String backend, String modelKey) {
+        return PREF_PROBE_TIMEOUT_PREFIX + backend + "_" + Config.MODULE_VERSION_CODE + "_" + modelKey;
+    }
+
+    private static int incrementProbeTimeoutCount(Context context, String backend, String modelKey) {
+        SharedPreferences prefs = context.getSharedPreferences(Config.PREFS_NAME, Context.MODE_PRIVATE);
+        String key = probeTimeoutKey(backend, modelKey);
+        int next = prefs.getInt(key, 0) + 1;
+        prefs.edit().putInt(key, next).commit();
+        return next;
+    }
+
     static void clearGenTimeoutCount(Context context, String backend) {
         if (context == null || backend == null || backend.isEmpty()) return;
         SharedPreferences prefs = context.getSharedPreferences(Config.PREFS_NAME, Context.MODE_PRIVATE);
         prefs.edit().remove(genTimeoutKey(backend)).commit();
     }
 
-    static void recordNativeTimeout(Context context, String backend, String stage) {
+    static void recordNativeTimeout(Context context, String backend, String stage, String probeKey) {
         if (context == null || (!Config.BACKEND_HEXAGON.equals(backend)
                 && !Config.BACKEND_VULKAN.equals(backend))) {
             // CPU is never blacklisted: restarting :inference reclaims the stuck thread and
@@ -929,6 +984,19 @@ public final class LlmEngine implements AutoCloseable, TextGenerator {
             }
             DiagnosticLog.e(TAG, "Repeated generate timeouts (" + strikes + ") on " + backend
                     + "; tripping circuit breaker to fall back");
+        }
+        if ("smoke_probe".equals(stage) && probeKey != null) {
+            // Per backend+model strikes, same policy as generate: one cold-driver miss must not
+            // trip the backend for every model; only the second consecutive one falls back.
+            int strikes = incrementProbeTimeoutCount(context, backend, probeKey);
+            if (strikes < MAX_CONSECUTIVE_GEN_TIMEOUTS) {
+                DiagnosticLog.w(TAG, "First smoke probe timeout (" + strikes + "/"
+                        + MAX_CONSECUTIVE_GEN_TIMEOUTS + ") on " + backend + " for model " + probeKey
+                        + "; restarting to retry this model before tripping the backend");
+                return;
+            }
+            DiagnosticLog.e(TAG, "Repeated smoke probe timeouts (" + strikes + ") on " + backend
+                    + " for model " + probeKey + "; tripping circuit breaker to fall back");
         }
         tripBackend(context, backend, "timeout");
     }
@@ -1111,6 +1179,11 @@ public final class LlmEngine implements AutoCloseable, TextGenerator {
 
     private <T> T runNativeTimed(Callable<T> task, long timeoutMs, String backend, String stage)
             throws Exception {
+        return runNativeTimed(task, timeoutMs, backend, stage, null);
+    }
+
+    private <T> T runNativeTimed(Callable<T> task, long timeoutMs, String backend, String stage,
+            String probeKey) throws Exception {
         if (sNativeWedged) {
             throw new NativeWedgedException(sWedgedBackend);
         }
@@ -1123,7 +1196,7 @@ public final class LlmEngine implements AutoCloseable, TextGenerator {
             future.cancel(true);
             DiagnosticLog.e(TAG, "MNN native " + stage + " timed out after " + timeoutMs
                     + "ms on backend=" + backend + "; marking native thread wedged");
-            recordNativeTimeout(mContext, backend, stage);
+            recordNativeTimeout(mContext, backend, stage, probeKey);
             throw new NativeWedgedException(backend);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
