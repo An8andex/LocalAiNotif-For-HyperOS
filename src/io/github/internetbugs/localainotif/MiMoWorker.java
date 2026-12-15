@@ -68,7 +68,7 @@ final class MiMoWorker {
     private static final String SUMMARY_MIMO_RULES =
             "摘要不要使用‘用户收到N条通知’或类似计数开头。使用最短主谓结构和分号合并，"
             + "中文正文最多48个汉字，超过视为无效。三条及以下通知须压缩保留各项关键字段；"
-            + "验证码、确认码、取件码及其相邻有效期或领取地点不可省略。四条及以上忽略应用更新、"
+            + "只写原文明示的事实，缺失的信息直接省略。四条及以上忽略应用更新、"
             + "普通邮件、群消息数量和常规物流，优先日程或航班变更、真实资金与截止时间；"
             + "金额必须逐字符原样保留，不得删除小数尾零。";
     private static final String RECAP_MIMO_RULES =
@@ -960,7 +960,7 @@ final class MiMoWorker {
         int close = lower.indexOf(closeTag);
         String data = close >= 0 ? cleaned.substring(0, close + closeTag.length()) : cleaned;
         return data + "\n只输出一行极简摘要，不写无必要的应用或机构全名，人物姓名可保留。"
-                + "三条及以下每项压成一个短语，并保留显式代码及其有效期或领取地点、时间、金额和地点；"
+                + "三条及以下每项压成一个短语，完整保留原文中的关键数字及其用途、相关时间、金额和地点；"
                 + "四条及以上忽略更新、普通邮件、群消息数量和常规物流，只保留日程或航班变更、"
                 + "真实资金与截止事项。用分号连接，中文正文最多48个汉字，金额逐字符原样保留。";
     }

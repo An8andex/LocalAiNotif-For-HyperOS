@@ -1,5 +1,7 @@
 package io.github.internetbugs.localainotif;
 
+import java.util.List;
+
 /** Pure-JVM assertions for MiMo prompt, snapshot, deadline and fail-closed contracts. */
 public final class MiMoWorkerContractTest {
     private static int assertions;
@@ -131,10 +133,12 @@ public final class MiMoWorkerContractTest {
                 summary.content.contains("<notif>\n1. 示例原文\n</notif>")
                         && !summary.content.contains("冲突的旧摘要规则")
                         && summary.content.contains("只输出一行极简摘要"));
-        require("group adapter preserves codes money and strict length",
-                summary.content.contains("验证码、确认码、取件码")
+        require("group adapter avoids suggesting absent codes and preserves money and length rules",
+                !summary.content.contains("取件码") && !summary.content.contains("验证码")
                         && summary.content.contains("不得删除小数尾零")
                         && summary.content.contains("最多48个汉字"));
+
+        checkSummaryCodes();
 
         MiMoWorker.MessagePlan recap = MiMoWorker.buildMessagePlan(
                 "只写一至两句，保留原文明示的行动。\n/no_think",
@@ -261,6 +265,63 @@ public final class MiMoWorkerContractTest {
                 !session.report(beforeReset, MiMoProtocol.READY, 203));
 
         System.out.println("OK assertions=" + assertions);
+    }
+
+    private static void checkSummaryCodes() {
+        String delivery = "尾号3821的包裹正在派送，请保持电话畅通。";
+        List<String> messages = List.of(delivery, "预计今晚送达");
+        List<String> titles = List.of("物流更新", "配送提醒");
+        String single = InferenceProvider.generateSingle((system, user, tokens) -> {
+            require("single summary instructions do not suggest absent codes",
+                    !system.contains("取件码") && !user.contains("取件码"));
+            return "取件码未提供";
+        }, "快递", "物流更新", delivery);
+        require("single summaries reject invented fields", single == null);
+        String prompt = InferenceProvider.buildGroupUserPrompt("快递", 2, messages, titles);
+        require("short groups do not prompt for absent codes",
+                !prompt.contains("取件码") && !prompt.contains("验证码") && !prompt.contains("代码"));
+        String coded = InferenceProvider.buildGroupUserPrompt("快递", 2,
+                List.of("取件码为：3-12-456", "请到驿站领取"), titles);
+        String adapted = MiMoWorker.buildMessagePlan(coded, options("你是手机通知摘要引擎。")).content;
+        require("MiMo keeps the code instruction when the source includes a code",
+                adapted.contains("完整保留原文明示的代码") && adapted.contains("3-12-456"));
+        require("a delivery summary cannot invent a pickup instruction or a missing field",
+                InferenceProvider.finalizeGroupSummary("请凭取件码领取包裹", "快递", 2, 2,
+                        messages, titles) == null
+                        && InferenceProvider.finalizeGroupSummary("包裹今晚送达，取件码：未提供",
+                                "快递", 2, 2, messages, titles) == null);
+        require("ordinary delivery details still pass",
+                "包裹预计今晚送达".equals(InferenceProvider.finalizeGroupSummary(
+                        "包裹预计今晚送达", "快递", 2, 2, messages, titles)));
+        List<String> mixed = List.of("验证码1234", "取件码3-12-456", "验证码3821");
+        List<String> senders = List.of("登录", "驿站", "登录");
+        require("a small group keeps the pickup code and latest OTP with their original purposes",
+                InferenceProvider.finalizeGroupSummary("取件码3-12-456，验证码3821",
+                        "短信", 3, 2, mixed, senders) != null
+                        && InferenceProvider.finalizeGroupSummary("取件码3821，验证码3-12-456",
+                                "短信", 3, 2, mixed, senders) == null);
+        require("dense groups reject unsupported pickup codes even if an OTP has the same digits",
+                InferenceProvider.finalizeGroupSummary("包裹取件码3821", "短信", 4, 4,
+                        List.of("验证码3821", delivery, "您有一笔到账", "订单已发货"),
+                        List.of("登录", "物流", "银行", "商城")) == null);
+        require("a recap cannot relabel a tracking suffix or verification code as a pickup code",
+                InferenceProvider.finalizeRecap("取件码3821", "物流更新", delivery).isEmpty()
+                        && InferenceProvider.finalizeRecap("取件码3821", "登录", "验证码3821").isEmpty()
+                        && InferenceProvider.finalizeRecap("取件码暂无", "物流更新", delivery).isEmpty());
+        require("actual pickup codes must survive intact",
+                "取件码3-12-456".equals(InferenceProvider.finalizeRecap(
+                        "取件码3-12-456", "快递到站", "取件码为：3-12-456"))
+                        && InferenceProvider.finalizeRecap(
+                                "快递已到站", "取件码3821", "请到驿站领取").isEmpty());
+        require("a genuine direction to view a code without showing its digits is allowed",
+                "打开应用查看取件码".equals(InferenceProvider.finalizeRecap(
+                        "打开应用查看取件码", "快递到站", "请到应用内查看取件码")));
+        String otp = InferenceProvider.generateSingle((system, user, tokens) -> {
+            require("OTP prompts stay specific to the source",
+                    !system.contains("取件码") && !user.contains("取件码"));
+            return "验证码3821";
+        }, "短信", "登录", "验证码3821，5分钟内有效");
+        require("a real OTP survives the single summary check", "✨验证码3821".equals(otp));
     }
 
     /** Models the inspected AIBody format: only Bundle entries cross this boundary. */
