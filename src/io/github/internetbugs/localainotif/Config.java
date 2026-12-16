@@ -160,15 +160,18 @@ public final class Config {
         for (String platformId : platformIds) {
             if (platformId == null) continue;
             String id = platformId.trim().toLowerCase(Locale.ROOT);
-            if (id.equals("sm8950") || id.startsWith("sm8950-") || id.startsWith("sm8950_")
-                    || id.equals("qcom8950") || id.equals("qcom_qnn_8950")) {
+            if (id.startsWith("sm8950") || id.startsWith("sm8975")
+                    || id.startsWith("qcom8950") || id.startsWith("qcom8975")
+                    || id.startsWith("qcom_qnn_8950") || id.startsWith("qcom_qnn_8975")
+                    || id.equals("8ee6") || id.contains("snapdragon 8 elite extreme gen 6")) {
                 return true;
             }
         }
-        // Xiaomi 18 series devices can report a generic board such as "art" on some builds.
+        // Xiaomi 18 series devices can report a generic board such as "art" or a shared SM8850
+        // identifier on some builds: hongkong is 18 Pro (SM8950), madrid is 18 Pro Max (8EE6/SM8975).
         if (device == null) return false;
         return switch (device) {
-            case "hongkong" -> true;
+            case "hongkong", "madrid" -> true;
             default -> false;
         };
     }

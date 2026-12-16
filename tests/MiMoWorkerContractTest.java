@@ -37,16 +37,26 @@ public final class MiMoWorkerContractTest {
                 Config.isXiaomi18SeriesDevice("Xiaomi", "hongkong", "SM8950", "qcom", "art")
                         && Config.isXiaomi18SeriesDevice("Xiaomi", "unknown", "SM8950-AC", "qcom")
                         && Config.isXiaomi18SeriesDevice("Xiaomi", "unknown", "qcom_qnn_8950")
-                        && Config.isXiaomi18SeriesDevice("Xiaomi", "hongkong", "unknown"));
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "unknown", "SM8975-AC", "qcom")
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "unknown", "qcom8975", "art")
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "unknown", "qcom_qnn_8975")
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "unknown", "8EE6")
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "unknown",
+                                "Snapdragon 8 Elite Extreme Gen 6")
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "hongkong", "unknown")
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "madrid", "SM8850", "qcom", "art"));
         require("Xiaomi 18 series detection excludes other Snapdragon, Dimensity and non-Xiaomi devices",
                 !Config.isXiaomi18SeriesDevice("Xiaomi", "dada", "SM8750", "qcom", "sun")
                         && !Config.isXiaomi18SeriesDevice("Xiaomi", "rothko", "MT6989", "mt6989")
                         && !Config.isXiaomi18SeriesDevice("Other", "hongkong", "SM8950")
+                        && !Config.isXiaomi18SeriesDevice("Other", "madrid", "SM8975")
                         && !Config.isXiaomi18SeriesDevice("Xiaomi", null, "unknown")
-                        && !Config.isXiaomi18SeriesDevice("Xiaomi", "houji", "SM8650", "qcom"));
+                        && !Config.isXiaomi18SeriesDevice("Xiaomi", "houji", "SM8650", "qcom")
+                        && !Config.isXiaomi18SeriesDevice("Xiaomi", "pudding", "SM8850", "qcom", "art"));
         require("system model admission covers both XRING and Xiaomi 18 series devices",
                 Config.isSystemModelDevice("Xiaomi", "dijun", "unknown")
                         && Config.isSystemModelDevice("Xiaomi", "hongkong", "SM8950", "qcom", "art")
+                        && Config.isSystemModelDevice("Xiaomi", "madrid", "SM8850", "qcom", "art")
                         && Config.isSystemModelDevice("Xiaomi", "unknown", "SM8950", "qcom")
                         && !Config.isSystemModelDevice("Xiaomi", "rothko", "MT6989", "mt6989")
                         && !Config.isSystemModelDevice("Other", "hongkong", "SM8950")

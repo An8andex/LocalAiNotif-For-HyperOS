@@ -122,7 +122,7 @@
 搭载玄戒芯片或小米 18 系列的小米设备可在首页 **「本地模型 › 推理后端」** 切换为 **「小米系统模型」**（其他设备该项不可切换，固定使用 MNN 本地模型）。切换后模型加载由 HyperOS 自行管理，模块不再要求本地常驻内存，也不会静默回退至 MNN。
 
 - **启用条件**：在 LSPosed 中额外勾选 **小米 AI 服务**（`com.xiaomi.aiservice`）作用域并重启设备；切换后可在首页「本地模型 › 模型状态」查看实时验证结果。
-- **MiMo 与小米 15S Pro 端侧 F1 路由**：模块优先通过 `LLMKit` 验证系统端侧 **MiMo**（`mimo_lora_offline_xiaoai`）；在小米 18 系列上由高通 QNN 运行时（`mimo_dev_qcom8950` / `mimo_lora_offline_xiaoai_qcom8950`）执行系统已下载的 MiMo 模型。对于 **小米 15S Pro（`dijun`）**，如果系统未下发 MiMo，且已安装小米 AI 服务 `4.2.17_7dc5946_261029_cn`（`versionCode 402017`）、`creation_f1` 插件和 `llm_f1` 模型，模块会自动验证端侧 **F1** 的摘要与分类能力，通过后即用于离线处理通知。
+- **MiMo 与小米 15S Pro 端侧 F1 路由**：模块优先通过 `LLMKit` 验证系统端侧 **MiMo**（`mimo_lora_offline_xiaoai`）；在小米 18 系列上由高通 QNN 运行时（SM8950 / 8E6 使用 `mimo_dev_qcom8950` / `mimo_lora_offline_xiaoai_qcom8950`，SM8975 / 8EE6 的 `madrid` 由系统对应平台运行时提供）执行系统已下载的 MiMo 模型。对于 **小米 15S Pro（`dijun`）**，如果系统未下发 MiMo，且已安装小米 AI 服务 `4.2.17_7dc5946_261029_cn`（`versionCode 402017`）、`creation_f1` 插件和 `llm_f1` 模型，模块会自动验证端侧 **F1** 的摘要与分类能力，通过后即用于离线处理通知。
 - **按机型自适应分类适配**：玄戒机型保持原有 MiMo 提示词与分类解析行为不变；小米 18 系列的高通 QNN 系统 MiMo 自动切换到带示例的专用分类提示词，并兼容其 `noise` 条目省略 `vip` 字段的紧凑输出。
 
 ---
