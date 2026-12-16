@@ -33,6 +33,24 @@ public final class MiMoWorkerContractTest {
                         && !Config.isXringDevice("Xiaomi", "rothko", "MT6989", "mt6989")
                         && !Config.isXringDevice("Other", "dijun", "unknown")
                         && !Config.isXringDevice("Xiaomi", null, "unknown"));
+        require("Xiaomi 18 series devices are eligible for the system MiMo model",
+                Config.isXiaomi18SeriesDevice("Xiaomi", "hongkong", "SM8950", "qcom", "art")
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "unknown", "SM8950-AC", "qcom")
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "unknown", "qcom_qnn_8950")
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "hongkong", "unknown"));
+        require("Xiaomi 18 series detection excludes other Snapdragon, Dimensity and non-Xiaomi devices",
+                !Config.isXiaomi18SeriesDevice("Xiaomi", "dada", "SM8750", "qcom", "sun")
+                        && !Config.isXiaomi18SeriesDevice("Xiaomi", "rothko", "MT6989", "mt6989")
+                        && !Config.isXiaomi18SeriesDevice("Other", "hongkong", "SM8950")
+                        && !Config.isXiaomi18SeriesDevice("Xiaomi", null, "unknown")
+                        && !Config.isXiaomi18SeriesDevice("Xiaomi", "houji", "SM8650", "qcom"));
+        require("system model admission covers both XRING and Xiaomi 18 series devices",
+                Config.isSystemModelDevice("Xiaomi", "dijun", "unknown")
+                        && Config.isSystemModelDevice("Xiaomi", "hongkong", "SM8950", "qcom", "art")
+                        && Config.isSystemModelDevice("Xiaomi", "unknown", "SM8950", "qcom")
+                        && !Config.isSystemModelDevice("Xiaomi", "rothko", "MT6989", "mt6989")
+                        && !Config.isSystemModelDevice("Other", "hongkong", "SM8950")
+                        && !Config.isSystemModelDevice("Xiaomi", null, "unknown"));
         require("MiMo preferences fall back to MNN on unsupported hardware",
                 "mnn".equals(Config.sanitizeInferenceEngine("mimo"))
                         && "mnn".equals(Config.sanitizeInferenceEngine(null))
@@ -124,6 +142,33 @@ public final class MiMoWorkerContractTest {
         require("classification requires complete fields and family missed calls",
                 classify.content.contains("显式包含id、class和vip三个字段")
                         && classify.content.contains("家人未接来电归important且vip=true"));
+        String xiaomi18UserPrompt = Classifier.buildUserPrompt(
+                List.of("项目群"), List.of("会议改到周五下午三点，地点改为西楼会议室。"),
+                List.of("com.tencent.mm"), null);
+        MiMoWorker.MessagePlan xiaomi18Classify = MiMoWorker.buildMessagePlan(
+                xiaomi18UserPrompt, options(Classifier.SYSTEM_PROMPT), true);
+        MiMoWorker.MessagePlan xringClassify = MiMoWorker.buildMessagePlan(
+                xiaomi18UserPrompt, options(Classifier.SYSTEM_PROMPT), false);
+        require("Xiaomi 18 series gets the tuned Qualcomm MiMo classifier prompt",
+                "user".equals(xiaomi18Classify.role)
+                        && xiaomi18Classify.content.contains("运营商发送的话费不足")
+                        && xiaomi18Classify.content.contains("会议、考试、课程、航班、行程")
+                        && xiaomi18Classify.content.contains("只输出 JSON")
+                        && xiaomi18Classify.content.contains("会议改到周五下午三点，地点改为西楼会议室。")
+                        && !xiaomi18Classify.content.contains("【MiMo兼容约束"));
+        require("XRING keeps the original MiMo classifier prompt",
+                xringClassify.content.contains("【MiMo兼容约束（最终必须遵守）】")
+                        && xringClassify.content.contains("显式包含id、class和vip三个字段")
+                        && xringClassify.content.contains("只有原文明示时间或地点发生变更时才归important且vip=true")
+                        && !xringClassify.content.contains("运营商发送的话费不足"));
+        require("Qualcomm classifier selection is device-gated",
+                !MiMoWorker.usesQualcommMimoClassifier());
+        require("noise items may omit vip while contradictions are rejected",
+                Classifier.isNoiseVipFlagAcceptable(null)
+                        && Classifier.isNoiseVipFlagAcceptable(Boolean.FALSE)
+                        && Classifier.isNoiseVipFlagAcceptable("false")
+                        && !Classifier.isNoiseVipFlagAcceptable(Boolean.TRUE)
+                        && !Classifier.isNoiseVipFlagAcceptable("true"));
 
         MiMoWorker.MessagePlan summary = MiMoWorker.buildMessagePlan(
                 "以下是通知：\n<notif>\n1. 示例原文\n</notif>\n"

@@ -422,7 +422,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 this,
                 mPalette,
                 "推理后端",
-                mimoSupported ? "每次请求都使用所选的本地模型。" : "小米系统模型仅支持玄戒芯片设备。",
+                mimoSupported ? "每次请求都使用所选的本地模型。" : "小米系统模型仅支持玄戒芯片与小米 18 系列设备。",
                 inferenceEngineLabel(mInferenceEngine),
                 false,
                 true,

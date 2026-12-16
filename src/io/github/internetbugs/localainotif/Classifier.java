@@ -134,12 +134,21 @@ final class Classifier {
             String cls = item.optString("class", "");
             if (!CLASS_IMPORTANT.equals(cls) && !CLASS_NORMAL.equals(cls)
                     && !CLASS_NOISE.equals(cls)) continue;
-            if (CLASS_NOISE.equals(cls) && !"false".equals(String.valueOf(item.opt("vip")))) continue;
+            if (CLASS_NOISE.equals(cls) && !isNoiseVipFlagAcceptable(item.opt("vip"))) continue;
             // vip 只在 important 时允许 true
             boolean vip = CLASS_IMPORTANT.equals(cls) && item.optBoolean("vip", false);
             result[idx][0] = cls;
             result[idx][1] = vip ? "true" : "false";
         }
+    }
+
+    /**
+     * Accepts the concise noise items emitted by Qualcomm QNN MiMo, which omit the boolean vip
+     * field because a noise notification can never be VIP. An explicit true remains contradictory.
+     */
+    static boolean isNoiseVipFlagAcceptable(Object vip) {
+        return vip == null || Boolean.FALSE.equals(vip)
+                || "false".equalsIgnoreCase(String.valueOf(vip).trim());
     }
 
     /** 从截断的条目数组里取出已闭合的对象,忽略尾部半截项;字符串内的括号不计数。 */

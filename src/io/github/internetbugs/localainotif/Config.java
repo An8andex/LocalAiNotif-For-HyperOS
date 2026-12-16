@@ -146,8 +146,31 @@ public final class Config {
     }
 
     static boolean supportsMimoBackend() {
-        return isXringDevice(Build.MANUFACTURER, Build.DEVICE,
+        return isSystemModelDevice(Build.MANUFACTURER, Build.DEVICE,
                 Build.SOC_MODEL, Build.HARDWARE, Build.BOARD);
+    }
+
+    static boolean isSystemModelDevice(String manufacturer, String device, String... platformIds) {
+        return isXringDevice(manufacturer, device, platformIds)
+                || isXiaomi18SeriesDevice(manufacturer, device, platformIds);
+    }
+
+    static boolean isXiaomi18SeriesDevice(String manufacturer, String device, String... platformIds) {
+        if (!"Xiaomi".equalsIgnoreCase(manufacturer)) return false;
+        for (String platformId : platformIds) {
+            if (platformId == null) continue;
+            String id = platformId.trim().toLowerCase(Locale.ROOT);
+            if (id.equals("sm8950") || id.startsWith("sm8950-") || id.startsWith("sm8950_")
+                    || id.equals("qcom8950") || id.equals("qcom_qnn_8950")) {
+                return true;
+            }
+        }
+        // Xiaomi 18 series devices can report a generic board such as "art" on some builds.
+        if (device == null) return false;
+        return switch (device) {
+            case "hongkong" -> true;
+            default -> false;
+        };
     }
 
     static boolean isXringDevice(String manufacturer, String device, String... platformIds) {

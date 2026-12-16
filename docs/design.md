@@ -1,9 +1,9 @@
 # LocalAiNotif For HyperOS 现行架构设计
 
 > 对应代码版本：**v2.3.2**（`versionCode = 33`，`minSdkVersion = 34`，`targetSdkVersion = 36`，`libxposed` API 102）  
-> 实测环境：**HyperOS 4 / Android 17**（主力机型小米 15 `SM8750` Hexagon `v79`；另实测小米 14 `SM8650` Hexagon `v75`、小米 15S Pro `dijun` 玄戒 O1 端侧 F1）
+> 实测环境：**HyperOS 4 / Android 17**（主力机型小米 15 `SM8750` Hexagon `v79`；另实测小米 14 `SM8650` Hexagon `v75`、小米 15S Pro `dijun` 玄戒 O1 端侧 F1、小米 18 Pro `hongkong` `SM8950` 高通 QNN 系统 MiMo）
 
-本文档记录模块当前的进程拓扑、全作用域 Hook 符号清单、跨进程 IPC 协议、双推理后端（MNN 本地模型与玄戒小米系统模型）以及五大通知智能功能的实现契约。
+本文档记录模块当前的进程拓扑、全作用域 Hook 符号清单、跨进程 IPC 协议、双推理后端（MNN 本地模型与玄戒/小米 18 系列小米系统模型）以及五大通知智能功能的实现契约。
 
 ---
 
@@ -36,7 +36,7 @@ flowchart LR
         IP --> MB
     end
 
-    subgraph AI ["com.xiaomi.aiservice (玄戒可选 Hook)"]
+    subgraph AI ["com.xiaomi.aiservice (玄戒 / 小米 18 系列可选 Hook)"]
         MW["MiMoWorker (主进程 -> LLMKit)"]
         F1["F1CreationHook (:creation 进程 -> CreationPlugin)"]
         MW --> F1
@@ -61,7 +61,7 @@ flowchart LR
 - **`com.android.systemui`**：负责摘要/概括流光排版、重要通知连续合卡与解锁分层入场、「推广通知」原生折叠页、减少干扰锁屏标识/超级岛/音量面板第三行/状态栏图标过滤，以及 HyperMusicCover 联用避让。
 - **`com.miui.notification`**：内存中虚拟启用系统 AI 通知状态并阻断小米云端下载弹窗，不写系统数据库。
 - **`com.android.settings`**：开启原生 AI 通知入口支持，按开关状态动态注入「通知与状态栏 › 端侧AI通知总结」设置项。
-- **`com.xiaomi.aiservice`**（仅玄戒设备选用「小米系统模型」时生效）：主进程运行 `MiMoWorker`，`dijun` 设备的 `:creation` 进程加载 `F1CreationHook`。
+- **`com.xiaomi.aiservice`**（仅玄戒芯片或小米 18 系列设备选用「小米系统模型」时生效）：主进程运行 `MiMoWorker`，`dijun` 设备的 `:creation` 进程加载 `F1CreationHook`。
 - **模块主进程**：运行全部 HyperOS 4 风格设置页、模型下载前台服务（`ModelDownloadService`）与控制中心磁贴（`ReduceInterruptionsTileService`），配置读写全部经 `ContentResolver.call` 与 `:inference` 通信。
 
 ---
@@ -166,9 +166,11 @@ Authority：`content://io.github.internetbugs.localainotif.provider`（独立 `:
   - 单原生线程看门狗超时：加载 `45s`、首次探活 `45s`、生成 `25s`、销毁 `5s`。探活超时按 backend + model + version 记录 strike，两次才熔断。
   - 自动 NPU 遇到连续超时进入基于 `BOOT_COUNT` 的阶梯冷却（`60s / 180s / 600s / 900s`）并在后台按需尝试恢复；手动 Hexagon 与 Vulkan 触发熔断后绑定 `MODULE_VERSION_CODE` 持久化记录，CPU 永不熔断。
 
-### 4.2 小米系统模型（玄戒芯片可选）
+### 4.2 小米系统模型（玄戒芯片与小米 18 系列可选）
 
-- **设备准入（`Config.isXringDevice`）**：限定 `Xiaomi` 厂商且 `SOC_MODEL / HARDWARE / BOARD` 命中玄戒平台标识（`o1_asic` / `o3` / `xring*` / `玄戒*`）或设备代号属于 `{dijun, jinghu, violin, lhasa, yingtian}`。选中后不会静默回退 MNN，模型常驻由 HyperOS 自行管理。
+- **设备准入（`Config.isSystemModelDevice`）**：限定 `Xiaomi` 厂商，并命中以下任一条件：`SOC_MODEL / HARDWARE / BOARD` 命中玄戒平台标识（`o1_asic` / `o3` / `xring*` / `玄戒*`）或设备代号属于 `{dijun, jinghu, violin, lhasa, yingtian}`；或 `SOC_MODEL / HARDWARE / BOARD` 命中 `SM8950`（含 `SM8950-*` 变体）/ `qcom8950` / `qcom_qnn_8950`，或设备代号为 `hongkong`（小米 18 Pro 部分构建 `BOARD` 仅上报 `art`）。选中后不会静默回退 MNN，模型常驻由 HyperOS 自行管理。
+- **小米 18 系列高通 QNN 路由**：`com.xiaomi.aiservice` 在同一 `LLMKit` SDK 下通过 `mimo_lora_offline_xiaoai` API 路由到 `mimo_dev_qcom8950`（QNN `v85` 运行时）与 `mimo_lora_offline_xiaoai_qcom8950` 模型；`MiMoWorker` 仍复用同一 `LLMKit init -> postChat` 协议与探活流程，不依赖玄戒专用 F1 通道。
+- **按机型自适应提示词与解析**：`MiMoWorker.buildMessagePlan` 由 `Config.isXringDevice` / `Config.isXiaomi18SeriesDevice` 自动选择路径：玄戒机型继续使用原有 `COMMON_MIMO_RULES` + `CLASSIFICATION_MIMO_RULES` 等约束；小米 18 系列分类改用带类别与 `vip` 示例的 `QUALCOMM_CLASSIFICATION_RULES`，摘要与概括仍共用原规则。`Classifier.parseJson` 兼容高通 QNN MiMo 对 `noise` 条目省略 `vip` 的紧凑 JSON（显式 `vip=true` 仍判为矛盾并丢弃）。
 - **持久化 Broker（`MiMoBroker`）**：`:inference` 进程维护 SQLite WAL 数据库 `mimo_broker.db`，通过 `claim / renew / complete / fail / release` 与随机租约保证请求不因 Binder 重试或进程重建丢失；终态写回后立即清空表内提示词正文。控制变更通过授权给 `com.xiaomi.aiservice` 的 `CONTROL_URI`（`/_mimo_visibility`）`ContentObserver` 通知，并短时绑定 `LLMManagerService` 唤醒服务。
 - **MiMo 与 `dijun` 端侧 F1 路由（`MiMoWorker` + `F1CreationClient` + `F1CreationHook`）**：
   1. 优先读取 `<deviceProtectedDataDir>/taiyi/config/device_info.json` 判定设备是否下发/可下载系统 MiMo；若可用，反射调用 `LLMKit`（`mimo_lora_offline_xiaoai`）执行探活与推理。
@@ -197,5 +199,5 @@ Authority：`content://io.github.internetbugs.localainotif.provider`（独立 `:
 - **脱敏诊断与日志导出（`DiagnosticLog` + `LogExporter`）**：各进程维护内存环形缓冲区，导出时经 `ACTION_DUMP_LOGS` 广播汇聚 `app` / `:inference` / `system_server` / `com.android.systemui` / `com.miui.notification` / `com.android.settings` / `com.xiaomi.aiservice` 日志，自动隐藏通知标题，支持分享、保存到 `下载/LocalAiNotif` 与 SAF 另存为。
 - **构建、测试与发版**：
   - 本地构建见 `build.sh`（兼容 Windows Git Bash 与 Linux，强制外部 JSON 签名配置 + APK v3 轮换）。
-  - 宿主机合约测试：`bash tests/run_mimo_contract_test.sh`（覆盖 `MiMoBroker`、`MiMoWorker`、玄戒机型判定、`F1CreationClient`）。
+  - 宿主机合约测试：`bash tests/run_mimo_contract_test.sh`（覆盖 `MiMoBroker`、`MiMoWorker`、玄戒与小米 18 系列机型判定、`F1CreationClient`）。
   - 手动云端发版：`.github/workflows/release.yml`（仅 `workflow_dispatch`），构建并校验双签 Release/Debug APK 与 16KB 页对齐，稳定版经 `tools/xposed-repo/prepare_sync.py` 自动渲染 `README.md` 并同步 Release APK 至 `Xposed-Modules-Repo/io.github.internetbugs.localainotif`。

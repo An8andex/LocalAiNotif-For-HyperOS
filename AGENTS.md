@@ -14,7 +14,7 @@
   - **手动发版与 Xposed 仓库同步（GitHub Actions）**：由 `.github/workflows/release.yml`（仅 `workflow_dispatch` 手动触发，禁止改为自动发版）负责云端构建、发布与同步至 `Xposed-Modules-Repo/io.github.internetbugs.localainotif`；签名与同步 Secrets（`RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`、v3 轮换项 `SIGNING_LINEAGE_BASE64`、`LEGACY_KEYSTORE_BASE64`、`LEGACY_KEY_ALIAS`、`LEGACY_KEY_PASSWORD` 及 `XPOSED_REPO_TOKEN`）已配置在仓库 GitHub Actions Secrets 中。
 - **`README.md` 与 Xposed 仓库同步契约**：`tools/xposed-repo/prepare_sync.py` 依赖 `README.md` 的固定锚点（`# LocalAiNotif For HyperOS`、首段以 `**LocalAiNotif For HyperOS**` 开头、第一步的 Releases 下载行、`## 从源码构建` 到 `\n---\n\n## 致谢\n` 的裁剪区间）。修改 `README.md` 时保留这些锚点（或同步更新 `prepare_sync.py`），并将开发者编译说明放在 `## 从源码构建` 内，改动后干跑 `prepare_sync.py` 校验通过。
 - **测试与真机调试**：
-  - 修改 `MiMoBroker`、`MiMoWorker`、`F1CreationClient`、`MiMoProtocol` 或玄戒设备判定逻辑后，运行 `bash tests/run_mimo_contract_test.sh` 验证宿主机合约测试。
+  - 修改 `MiMoBroker`、`MiMoWorker`、`F1CreationClient`、`MiMoProtocol` 或玄戒/小米 18 系列设备判定逻辑后，运行 `bash tests/run_mimo_contract_test.sh` 验证宿主机合约测试。
   - 安装新版本后调试 SystemUI 改动，直接通过 `adb`（或 `tools/adbw.sh`）重启 `com.android.systemui` 即可，无需重启整机；若改动涉及 `system_server` 或 `com.xiaomi.aiservice` Hook，需软重启设备或重启对应进程使新代码生效。
 
 ---
