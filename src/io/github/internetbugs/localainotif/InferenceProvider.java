@@ -1318,7 +1318,8 @@ public final class InferenceProvider extends ContentProvider {
             TextGenerator generator = generatorFor(
                     backend, base + "-classify", MIMO_CLASSIFY_TEMPERATURE, budget);
             predictions = generator == null ? null
-                    : Classifier.llm(generator, titles, messages, packages, channels);
+                    : Classifier.llm(generator, titles, messages, packages, channels,
+                            Config.usesQualcommMimoClassifier(backend));
             restarting = restartingIfWedged("classify_gen");
             if (restarting != null) return restarting;
         } finally {

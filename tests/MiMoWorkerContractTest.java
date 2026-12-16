@@ -171,14 +171,25 @@ public final class MiMoWorkerContractTest {
                         && xringClassify.content.contains("显式包含id、class和vip三个字段")
                         && xringClassify.content.contains("只有原文明示时间或地点发生变更时才归important且vip=true")
                         && !xringClassify.content.contains("运营商发送的话费不足"));
-        require("Qualcomm classifier selection is device-gated",
-                !MiMoWorker.usesQualcommMimoClassifier());
-        require("noise items may omit vip while contradictions are rejected",
-                Classifier.isNoiseVipFlagAcceptable(null)
-                        && Classifier.isNoiseVipFlagAcceptable(Boolean.FALSE)
-                        && Classifier.isNoiseVipFlagAcceptable("false")
-                        && !Classifier.isNoiseVipFlagAcceptable(Boolean.TRUE)
-                        && !Classifier.isNoiseVipFlagAcceptable("true"));
+        require("only Xiaomi 18 system MiMo uses the Qualcomm classifier",
+                Config.usesQualcommMimoClassifier("mimo", "Xiaomi", "hongkong", "SM8950")
+                        && Config.usesQualcommMimoClassifier("mimo", "Xiaomi", "madrid", "SM8850")
+                        && !Config.usesQualcommMimoClassifier("mnn", "Xiaomi", "hongkong", "SM8950")
+                        && !Config.usesQualcommMimoClassifier("mimo", "Xiaomi", "dijun", "o1_asic")
+                        && !Config.usesQualcommMimoClassifier("mimo", "Xiaomi", "dijun", "SM8950")
+                        && !Config.usesQualcommMimoClassifier("mimo", "Xiaomi", "dada", "SM8750"));
+        require("MNN and XRING require an explicit false vip for noise",
+                !Classifier.isNoiseVipFlagAcceptable(null, false)
+                        && !Classifier.isNoiseVipFlagAcceptable(" FALSE ", false)
+                        && Classifier.isNoiseVipFlagAcceptable(Boolean.FALSE, false)
+                        && Classifier.isNoiseVipFlagAcceptable("false", false)
+                        && !Classifier.isNoiseVipFlagAcceptable(Boolean.TRUE, false));
+        require("Qualcomm MiMo accepts compact noise output but rejects contradictions",
+                Classifier.isNoiseVipFlagAcceptable(null, true)
+                        && Classifier.isNoiseVipFlagAcceptable(Boolean.FALSE, true)
+                        && Classifier.isNoiseVipFlagAcceptable(" FALSE ", true)
+                        && !Classifier.isNoiseVipFlagAcceptable(Boolean.TRUE, true)
+                        && !Classifier.isNoiseVipFlagAcceptable("true", true));
 
         MiMoWorker.MessagePlan summary = MiMoWorker.buildMessagePlan(
                 "以下是通知：\n<notif>\n1. 示例原文\n</notif>\n"

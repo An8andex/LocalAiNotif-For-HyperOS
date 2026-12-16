@@ -964,20 +964,8 @@ final class MiMoWorker {
     }
 
     static MessagePlan buildMessagePlan(String userPrompt, GenerationOptions options) {
-        return buildMessagePlan(userPrompt, options, usesQualcommMimoClassifier());
-    }
-
-    static boolean usesQualcommMimoClassifier() {
-        try {
-            if (Config.isXringDevice(Build.MANUFACTURER, Build.DEVICE,
-                    Build.SOC_MODEL, Build.HARDWARE, Build.BOARD)) {
-                return false;
-            }
-            return Config.isXiaomi18SeriesDevice(Build.MANUFACTURER, Build.DEVICE,
-                    Build.SOC_MODEL, Build.HARDWARE, Build.BOARD);
-        } catch (Throwable ignored) {
-            return false;
-        }
+        return buildMessagePlan(userPrompt, options,
+                Config.usesQualcommMimoClassifier(Config.INFERENCE_BACKEND_MIMO));
     }
 
     static MessagePlan buildMessagePlan(String userPrompt, GenerationOptions options,

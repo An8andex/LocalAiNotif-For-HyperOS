@@ -155,6 +155,18 @@ public final class Config {
                 || isXiaomi18SeriesDevice(manufacturer, device, platformIds);
     }
 
+    static boolean usesQualcommMimoClassifier(String backend) {
+        return usesQualcommMimoClassifier(backend, Build.MANUFACTURER, Build.DEVICE,
+                Build.SOC_MODEL, Build.HARDWARE, Build.BOARD);
+    }
+
+    static boolean usesQualcommMimoClassifier(String backend, String manufacturer, String device,
+            String... platformIds) {
+        return isMimoBackend(backend)
+                && !isXringDevice(manufacturer, device, platformIds)
+                && isXiaomi18SeriesDevice(manufacturer, device, platformIds);
+    }
+
     static boolean isXiaomi18SeriesDevice(String manufacturer, String device, String... platformIds) {
         if (!"Xiaomi".equalsIgnoreCase(manufacturer)) return false;
         for (String platformId : platformIds) {

@@ -51,7 +51,7 @@ final class Classifier {
      * 按输入顺序返回 [n][2](class/vip)，缺失或无效的结果不填充。
      */
     static String[][] llm(TextGenerator engine, List<String> titles, List<String> messages,
-            List<String> packages, List<String> channels) {
+            List<String> packages, List<String> channels, boolean qualcommMimo) {
         int n = messages.size();
         String[][] result = new String[n][2];
         if (n == 0) return result;
@@ -67,7 +67,7 @@ final class Classifier {
             DiagnosticLog.e(TAG, "Classification generation failed");
             return result;
         }
-        parseJson(raw, result);
+        parseJson(raw, result, qualcommMimo);
         return result;
     }
 
@@ -96,11 +96,15 @@ final class Classifier {
         return sb.toString();
     }
 
+    static void parseJson(String raw, String[][] result) {
+        parseJson(raw, result, false);
+    }
+
     /**
      * 从原始输出中截取首个 '{' 到末个 '}' 的 JSON 并逐项填充;
      * 解析到哪条填哪条,缺失/非法项保持 null 由调用方按未分类处理。
      */
-    static void parseJson(String raw, String[][] result) {
+    private static void parseJson(String raw, String[][] result, boolean qualcommMimo) {
         if (raw == null) return;
         int start = raw.indexOf('{');
         if (start < 0) return;
@@ -134,7 +138,9 @@ final class Classifier {
             String cls = item.optString("class", "");
             if (!CLASS_IMPORTANT.equals(cls) && !CLASS_NORMAL.equals(cls)
                     && !CLASS_NOISE.equals(cls)) continue;
-            if (CLASS_NOISE.equals(cls) && !isNoiseVipFlagAcceptable(item.opt("vip"))) continue;
+            if (CLASS_NOISE.equals(cls) && !isNoiseVipFlagAcceptable(item.opt("vip"), qualcommMimo)) {
+                continue;
+            }
             // vip 只在 important 时允许 true
             boolean vip = CLASS_IMPORTANT.equals(cls) && item.optBoolean("vip", false);
             result[idx][0] = cls;
@@ -142,13 +148,10 @@ final class Classifier {
         }
     }
 
-    /**
-     * Accepts the concise noise items emitted by Qualcomm QNN MiMo, which omit the boolean vip
-     * field because a noise notification can never be VIP. An explicit true remains contradictory.
-     */
-    static boolean isNoiseVipFlagAcceptable(Object vip) {
-        return vip == null || Boolean.FALSE.equals(vip)
-                || "false".equalsIgnoreCase(String.valueOf(vip).trim());
+    // 仅高通 QNN MiMo 的紧凑输出允许 noise 省略 vip。显式 JSON null 仍然无效。
+    static boolean isNoiseVipFlagAcceptable(Object vip, boolean qualcommMimo) {
+        if (!qualcommMimo) return "false".equals(String.valueOf(vip));
+        return vip == null || "false".equalsIgnoreCase(String.valueOf(vip).trim());
     }
 
     /** 从截断的条目数组里取出已闭合的对象,忽略尾部半截项;字符串内的括号不计数。 */
