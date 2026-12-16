@@ -975,7 +975,7 @@ final class MiMoWorker {
         String system = effective.systemPrompt.trim();
         if (system.isEmpty()) return new MessagePlan("user", prompt);
 
-        PromptKind kind = detectPromptKind(system, prompt);
+        PromptKind kind = detectPromptKind(system);
         String task = stripTrailingNoThink(prompt);
         if (kind == PromptKind.CLASSIFICATION && qualcommMimoClassifier) {
             return new MessagePlan("user",
@@ -1009,20 +1009,18 @@ final class MiMoWorker {
                 + "真实资金与截止事项。用分号连接，中文正文最多48个汉字，金额逐字符原样保留。";
     }
 
-    private static PromptKind detectPromptKind(String systemPrompt, String userPrompt) {
+    // 通知原文可能包含分类 JSON 或其他任务的指令，只用模块生成的系统提示词识别任务。
+    private static PromptKind detectPromptKind(String systemPrompt) {
         String system = systemPrompt.toLowerCase(Locale.ROOT);
-        String prompt = userPrompt.toLowerCase(Locale.ROOT);
-        String combined = system + "\n" + prompt;
         if (system.contains("通知分类") || system.contains("classification")
-                || (combined.contains("\"class\"") && combined.contains("\"vip\""))) {
+                || (system.contains("\"class\"") && system.contains("\"vip\""))) {
             return PromptKind.CLASSIFICATION;
         }
         if (system.contains("通知概括") || system.contains("概括助手")
-                || system.contains("recap") || prompt.contains("只写一至两句")) {
+                || system.contains("recap")) {
             return PromptKind.RECAP;
         }
-        if (system.contains("通知摘要") || system.contains("summary")
-                || prompt.contains("合并精炼")) {
+        if (system.contains("通知摘要") || system.contains("summary")) {
             return PromptKind.SUMMARY;
         }
         return PromptKind.GENERAL;
