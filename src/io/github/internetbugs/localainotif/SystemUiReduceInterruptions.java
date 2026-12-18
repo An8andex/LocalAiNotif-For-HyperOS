@@ -120,6 +120,7 @@ final class SystemUiReduceInterruptions {
         this.module = module;
         this.loader = loader;
         sInstance = this;
+        if ("com.android.systemui".equals(Application.getProcessName())) startDateCapture();
         try {
             notificationIcons = new SystemUiNotificationIcons(module, loader, this::ensureInitialized);
         } catch (Throwable error) {
@@ -151,6 +152,21 @@ final class SystemUiReduceInterruptions {
         }
     }
 
+    private void startDateCapture() {
+        if (hyperMusicCoverDate != null) return;
+        try {
+            hyperMusicCoverDate = new HyperMusicCoverDate(module);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            DiagnosticLog.xposed(module, Log.WARN, TAG, "Could not track the lockscreen date observer", error);
+        }
+    }
+
+    private void stopDateCapture() {
+        if (hyperMusicCoverDate == null || lockscreenEnabled) return;
+        hyperMusicCoverDate.stopCapture();
+        hyperMusicCoverDate = null;
+    }
+
     private void installLockscreenHooks(Context app) {
         if (lockscreenEnabled) return;
         lockscreenEnabled = true;
@@ -161,7 +177,7 @@ final class SystemUiReduceInterruptions {
             DiagnosticLog.xposed(module, Log.WARN, TAG, "Could not hook keyguard notification-count DND row", error);
         }
         try {
-            hyperMusicCoverDate = new HyperMusicCoverDate(module);
+            if (hyperMusicCoverDate != null) hyperMusicCoverDate.enable();
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             DiagnosticLog.xposed(module, Log.WARN, TAG, "Could not observe the optional lockscreen date extension", error);
         }
@@ -737,6 +753,7 @@ final class SystemUiReduceInterruptions {
         }
 
         if ("com.android.systemui".equals(Application.getProcessName())) {
+            startDateCapture();
             registerRestartReceiver(app);
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 loadStartupConfigWhenUnlocked(app);
@@ -827,6 +844,7 @@ final class SystemUiReduceInterruptions {
                     mainHandler.postDelayed(() -> loadStartupConfig(app, attempt + 1), 10_000L);
                 } else {
                     DiagnosticLog.w(TAG, "SystemUI startup configuration is unavailable");
+                    mainHandler.post(this::stopDateCapture);
                 }
                 return;
             }
@@ -845,7 +863,9 @@ final class SystemUiReduceInterruptions {
                             Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT));
                     SystemUiVolumeReduce.applyReduceState(reduceActive, 0L, false);
                 }
-                if (!disabled) {
+                if (disabled) {
+                    stopDateCapture();
+                } else {
                     installLockscreenHooks(app);
                     if (keyguardZenRow != null) keyguardZenRow.setReduceActive(reduceActive);
                     if (reduceActive && keyguardShowing) SystemUiPrioritySection.requestListInvalidation();
