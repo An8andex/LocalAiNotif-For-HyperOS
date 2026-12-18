@@ -60,6 +60,7 @@ final class SystemUiReduceInterruptions {
     private final List<BroadcastReceiver> registeredReceivers = Collections.synchronizedList(new ArrayList<>());
     private volatile KeyguardManager.KeyguardLockedStateListener keyguardListener;
     private volatile boolean disposed;
+    private volatile boolean forceRefreshOnNextState;
     private final ModuleMain module;
     private final ClassLoader loader;
     private final AtomicBoolean receiverRegistered = new AtomicBoolean(false);
@@ -121,11 +122,50 @@ final class SystemUiReduceInterruptions {
         }
     }
 
+    private void attachModeIndicator(LinearLayout group, TextView clock) {
+        for (int i = group.getChildCount() - 1; i >= 0; i--) {
+            View child = group.getChildAt(i);
+            if (ModeIndicator.class.getName().equals(child.getClass().getName())) {
+                modeIndicators.remove(child);
+                group.removeViewAt(i);
+            }
+        }
+        ModeIndicator icon = new ModeIndicator(clock);
+        int size = icon.getDrawable().getIntrinsicWidth();
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(size, size);
+        params.gravity = Gravity.CENTER_VERTICAL;
+        params.setMarginEnd(Math.round(2 * group.getResources().getDisplayMetrics().density));
+        group.addView(icon, group.indexOfChild(clock) + 1, params);
+        modeIndicators.add(icon);
+        icon.setVisibility(showModeIconOnLeft() ? View.VISIBLE : View.GONE);
+    }
+
     static Object captureHotReloadState() {
         SystemUiReduceInterruptions inst = sInstance;
         if (inst == null) return null;
         Object iconState = inst.notificationIcons != null ? inst.notificationIcons.captureHotReloadState() : null;
         Object volumeState = SystemUiVolumeReduce.captureHotReloadState();
+        List<Object> savedTiles;
+        synchronized (inst.quietTiles) {
+            savedTiles = new ArrayList<>(inst.quietTiles);
+        }
+        List<View> savedZenIcons;
+        synchronized (inst.zenIconViews) {
+            savedZenIcons = new ArrayList<>(inst.zenIconViews);
+        }
+        List<Object[]> savedZenSlots = new ArrayList<>(inst.zenSlots.size());
+        for (Map.Entry<View, ZenSlot> entry : inst.zenSlots.entrySet()) {
+            ZenSlot slot = entry.getValue();
+            if (entry.getKey() != null && slot != null && slot.ignoredSlots != null) {
+                savedZenSlots.add(new Object[]{entry.getKey(), slot.ignoredSlots, Boolean.valueOf(slot.keyguard)});
+            }
+        }
+        List<Object[]> savedIndicators = new ArrayList<>(inst.modeIndicators.size());
+        for (ModeIndicator icon : inst.modeIndicators) {
+            if (icon != null && icon.getParent() instanceof LinearLayout parent && icon.clock != null) {
+                savedIndicators.add(new Object[]{parent, icon.clock});
+            }
+        }
         return new Object[]{
                 inst.appContext,
                 Boolean.valueOf(inst.reduceActive),
@@ -134,7 +174,13 @@ final class SystemUiReduceInterruptions {
                 Long.valueOf(inst.reduceDeadline),
                 Boolean.valueOf(inst.lockscreenEnabled),
                 iconState,
-                volumeState
+                volumeState,
+                savedTiles,
+                savedZenIcons,
+                Boolean.valueOf(inst.keyguardShowing),
+                Boolean.valueOf(inst.lockRevealed),
+                savedZenSlots,
+                savedIndicators
         };
     }
 
@@ -207,11 +253,28 @@ final class SystemUiReduceInterruptions {
 
     static void restoreAfterHotReload(ModuleMain module, Object state) {
         SystemUiReduceInterruptions inst = sInstance;
-        if (inst == null || !(state instanceof Object[] arr) || arr.length != 8) return;
+        if (inst == null || !(state instanceof Object[] arr) || (arr.length != 8 && arr.length != 14)) return;
         if (arr[1] instanceof Boolean b) inst.reduceActive = b;
         if (arr[2] instanceof Boolean b) inst.lockScreenOnly = b;
         if (arr[3] instanceof Boolean b) inst.filterIcons = b;
         if (arr[4] instanceof Long l) inst.reduceDeadline = l;
+        if (arr.length == 14) {
+            if (arr[8] instanceof List<?> tiles) {
+                synchronized (inst.quietTiles) {
+                    inst.quietTiles.addAll(tiles);
+                }
+            }
+            if (arr[9] instanceof List<?> icons) {
+                synchronized (inst.zenIconViews) {
+                    for (Object item : icons) {
+                        if (item instanceof View v) inst.zenIconViews.add(v);
+                    }
+                }
+            }
+            if (arr[10] instanceof Boolean kg) inst.keyguardShowing = kg;
+            if (arr[11] instanceof Boolean rev) inst.lockRevealed = rev;
+        }
+        inst.forceRefreshOnNextState = true;
         if (inst.notificationIcons != null) inst.notificationIcons.restoreHotReloadState(arr[6]);
         SystemUiVolumeReduce.restoreAfterHotReload(module, arr[7]);
         if (arr[0] instanceof Context app) {
@@ -220,6 +283,37 @@ final class SystemUiReduceInterruptions {
                 inst.installLockscreenHooks(app);
             }
         }
+        if (arr.length == 14) {
+            ModuleMain.runOnMainSync(() -> {
+                if (arr[12] instanceof List<?> savedSlots) {
+                    for (Object item : savedSlots) {
+                        if (!(item instanceof Object[] entry) || entry.length != 3) continue;
+                        if (!(entry[0] instanceof View group) || !(entry[1] instanceof List<?> rawList)
+                                || !(entry[2] instanceof Boolean kg)) continue;
+                        @SuppressWarnings("unchecked")
+                        List<String> ignoredSlots = (List<String>) rawList;
+                        ZenSlot slot = new ZenSlot(ignoredSlots, kg);
+                        inst.zenSlots.put(group, slot);
+                    }
+                }
+                if (arr[13] instanceof List<?> savedIndicators) {
+                    for (Object item : savedIndicators) {
+                        if (!(item instanceof Object[] entry) || entry.length != 2) continue;
+                        if (!(entry[0] instanceof LinearLayout group) || !(entry[1] instanceof TextView clock)) continue;
+                        if (clock.getParent() != group) continue;
+                        try {
+                            inst.attachModeIndicator(group, clock);
+                        } catch (Exception error) {
+                            DiagnosticLog.w(TAG, "Failed to restore status bar mode indicator", error);
+                        }
+                    }
+                }
+                if (inst.keyguardZenRow != null) {
+                    inst.keyguardZenRow.setReduceActive(inst.reduceActive);
+                }
+            });
+        }
+        inst.refreshUiAfterStateChange();
     }
 
     private SystemUiReduceInterruptions(ModuleMain module, ClassLoader loader) {
@@ -406,14 +500,7 @@ final class SystemUiReduceInterruptions {
                 ZenSlot slot = new ZenSlot(ignoredSlots, false);
                 zenSlots.put(slots, slot);
                 slot.update(slots, showModeIconOnLeft());
-                ModeIndicator icon = new ModeIndicator(clock);
-                int size = icon.getDrawable().getIntrinsicWidth();
-                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(size, size);
-                params.gravity = Gravity.CENTER_VERTICAL;
-                params.setMarginEnd(Math.round(2 * bar.getResources().getDisplayMetrics().density));
-                group.addView(icon, group.indexOfChild(clock) + 1, params);
-                modeIndicators.add(icon);
-                icon.setVisibility(showModeIconOnLeft() ? View.VISIBLE : View.GONE);
+                attachModeIndicator(group, clock);
                 ensureInitialized(bar.getContext());
                 return result;
             });
@@ -859,8 +946,10 @@ final class SystemUiReduceInterruptions {
                     long deadline = intent.getLongExtra(ReduceInterruptions.EXTRA_DEADLINE, 0L);
                     SystemUiVolumeReduce.setShortcutVisible(intent.getBooleanExtra(
                             Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT));
-                    boolean changed = (active != reduceActive) || (lockOnly != lockScreenOnly)
+                    boolean changed = forceRefreshOnNextState
+                            || (active != reduceActive) || (lockOnly != lockScreenOnly)
                             || (deadline != reduceDeadline) || (filter != filterIcons);
+                    forceRefreshOnNextState = false;
                     reduceActive = active;
                     filterIcons = filter;
                     lockScreenOnly = lockOnly;

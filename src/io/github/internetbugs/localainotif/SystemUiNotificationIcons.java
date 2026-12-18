@@ -95,14 +95,7 @@ final class SystemUiNotificationIcons {
                 try {
                     synchronized (this) {
                         Object[] inputs = (Object[]) sources.get(result);
-                        if (!originalFlows.containsKey(inputs)) {
-                            originalFlows.put(inputs, inputs[0]);
-                        }
-                        if (iconFlow == null) {
-                            iconFlow = newFlow.invoke(null, getValue.invoke(inputs[0]));
-                            publish();
-                        }
-                        inputs[0] = iconFlow;
+                        attachIconFlow(inputs);
                     }
                 } catch (ReflectiveOperationException error) {
                     DiagnosticLog.w("LocalAiNotif", "Could not attach status bar icon filter", error);
@@ -125,12 +118,14 @@ final class SystemUiNotificationIcons {
         return new Object[]{
                 nativeStore,
                 new ArrayList<>(rendered),
-                allowedVersions == null ? null : new ArrayList<>(allowedVersions)
+                allowedVersions == null ? null : new ArrayList<>(allowedVersions),
+                new ArrayList<>(originalFlows.keySet()),
+                iconFlow
         };
     }
 
     synchronized void restoreHotReloadState(Object state) {
-        if (!(state instanceof Object[] arr) || arr.length != 3) return;
+        if (!(state instanceof Object[] arr) || arr.length < 3 || arr.length > 5) return;
         nativeStore = arr[0];
         if (arr[1] instanceof List<?> list) rendered = new ArrayList<>(list);
         if (arr[2] instanceof List<?> list) {
@@ -140,6 +135,33 @@ final class SystemUiNotificationIcons {
             }
             allowedVersions = restored;
         }
+        // Existing collectors hold the host's StateFlow directly, even after the source
+        // array is restored. Keep publishing into that same flow across module reloads.
+        if (arr.length == 5 && getValue.getDeclaringClass().isInstance(arr[4])) iconFlow = arr[4];
+        if (arr.length >= 4 && arr[3] instanceof List<?> savedArrays) {
+            for (Object item : savedArrays) {
+                if (!(item instanceof Object[] inputs) || inputs.length == 0 || inputs[0] == null) continue;
+                try {
+                    attachIconFlow(inputs);
+                } catch (ReflectiveOperationException error) {
+                    DiagnosticLog.w("LocalAiNotif", "Could not restore status bar icon filter", error);
+                }
+            }
+        }
+        try {
+            publish();
+        } catch (ReflectiveOperationException error) {
+            DiagnosticLog.w("LocalAiNotif", "Could not restore status bar notification icons", error);
+        }
+    }
+
+    private void attachIconFlow(Object[] inputs) throws ReflectiveOperationException {
+        originalFlows.putIfAbsent(inputs, inputs[0]);
+        if (iconFlow == null) {
+            iconFlow = newFlow.invoke(null, getValue.invoke(inputs[0]));
+            publish();
+        }
+        inputs[0] = iconFlow;
     }
 
     synchronized void teardown() {
