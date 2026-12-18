@@ -26,9 +26,38 @@ final class LockIslandPlacement {
     }
 
     private static boolean isIsland(View view) {
-        return TextUtils.equals("锁屏超级岛", view.getContentDescription())
-                && view.isShown() && view.getAlpha() > 0f && view.getTransitionAlpha() > 0f
+        // HyperMusicCover's secondary island (ax2) has no accessibility description;
+        // its parent gesture router performs the hit test. The primary yt1 has the
+        // established description, so keep both paths narrow and explicit.
+        boolean island = TextUtils.equals("锁屏超级岛", view.getContentDescription())
+                || "ax2".equals(view.getClass().getSimpleName());
+        return island && view.isShown() && view.getAlpha() > 0f && view.getTransitionAlpha() > 0f
                 && view.getWidth() > 1 && view.getHeight() > 1;
+    }
+
+    /** True when a keyguard touch starts inside a visible HyperMusicCover island. */
+    boolean containsIsland(ViewGroup root, float x, float y) {
+        for (int i = 0; i < root.getChildCount(); i++) {
+            View island = root.getChildAt(i);
+            if (!isIsland(island)) continue;
+            mapIsland(root, island, root);
+            if (bounds.contains(x, y)) return true;
+        }
+        return false;
+    }
+
+    private void mapIsland(ViewGroup root, View island, ViewGroup host) {
+        matrix.reset();
+        root.transformMatrixToGlobal(matrix);
+        matrix.preTranslate(island.getLeft() - root.getScrollX(),
+                island.getTop() - root.getScrollY());
+        Matrix animation = island.getAnimationMatrix();
+        if (animation != null) matrix.preConcat(animation);
+        matrix.preConcat(island.getMatrix());
+        host.transformMatrixToLocal(matrix);
+        bounds.set(0f, 0f, island.getWidth(), island.getHeight());
+        matrix.mapRect(bounds);
+        bounds.offset(host.getScrollX(), host.getScrollY());
     }
 
     float safeTop(ViewGroup host, float left, float right, float y, float height) {
@@ -41,20 +70,9 @@ final class LockIslandPlacement {
             for (int i = 0; i < root.getChildCount(); i++) {
                 View island = root.getChildAt(i);
                 if (!isIsland(island)) continue;
-                // HyperMusicCover moves this root child with setAnimationMatrix in AOD.
-                // transformMatrixToGlobal includes its ordinary transform only. Compose the
-                // two in the same order as Android's renderer: slot * animation * view.
-                matrix.reset();
-                root.transformMatrixToGlobal(matrix);
-                matrix.preTranslate(island.getLeft() - root.getScrollX(),
-                        island.getTop() - root.getScrollY());
-                Matrix animation = island.getAnimationMatrix();
-                if (animation != null) matrix.preConcat(animation);
-                matrix.preConcat(island.getMatrix());
-                host.transformMatrixToLocal(matrix);
-                bounds.set(0f, 0f, island.getWidth(), island.getHeight());
-                matrix.mapRect(bounds);
-                bounds.offset(host.getScrollX(), host.getScrollY());
+                // Compose the slot, animation and view matrices in renderer order. AOD
+                // moves islands with setAnimationMatrix, which getGlobalVisibleRect misses.
+                mapIsland(root, island, host);
                 if (left < bounds.right && right > bounds.left && !bounds.isEmpty()
                         && y < bounds.bottom && y + height > bounds.top) {
                     y = bounds.top - 4f * host.getResources().getDisplayMetrics().density - height;

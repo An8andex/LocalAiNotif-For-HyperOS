@@ -75,6 +75,8 @@ final class SystemUiReduceInterruptions {
     /** True after the user swipes up on the lockscreen to reveal reduce-muted notifications
      *  for the current lock session; reset on fresh lock, screen off, or mode toggling. */
     private volatile boolean lockRevealed;
+    /** True while HyperMusicCover owns an island touch stream on the lockscreen. */
+    private volatile boolean lockIslandTouchActive;
     /** Count of notifications hidden by the lockscreen quiet filter in the latest render pass. */
     private volatile int lockQuietCount;
 
@@ -189,6 +191,7 @@ final class SystemUiReduceInterruptions {
                         lockRevealed = false;
                         SystemUiPrioritySection.requestListInvalidation();
                     }
+                    lockIslandTouchActive = false;
                 }
             }, new IntentFilter(Intent.ACTION_SCREEN_OFF), null, mainHandler, Context.RECEIVER_NOT_EXPORTED);
         } catch (RuntimeException error) {
@@ -360,6 +363,25 @@ final class SystemUiReduceInterruptions {
     static KeyguardZenRow keyguardZenRow() {
         SystemUiReduceInterruptions host = sInstance;
         return host == null ? null : host.keyguardZenRow;
+    }
+
+    static boolean lockIslandTouchActive() {
+        SystemUiReduceInterruptions host = sInstance;
+        return host != null && host.lockIslandTouchActive;
+    }
+
+    static void setLockIslandTouchActive(boolean active) {
+        SystemUiReduceInterruptions host = sInstance;
+        if (host == null || host.lockIslandTouchActive == active) return;
+        host.lockIslandTouchActive = active;
+        if (host.keyguardZenRow == null) return;
+        if (active) host.keyguardZenRow.releaseCount();
+        View row = host.keyguardZenRow.getRow();
+        if (row != null) {
+            // This must be synchronous: root hit-testing happens later in the same DOWN dispatch.
+            ReduceLockPillView.setIslandTouchSuspended(row.getRootView(), active);
+            row.postInvalidateOnAnimation();
+        }
     }
 
     private static final class ZenSlot {
@@ -740,6 +762,7 @@ final class SystemUiReduceInterruptions {
                     if (changed) {
                         if (keyguardZenRow != null) keyguardZenRow.setReduceActive(reduceActive);
                         lockRevealed = false;
+                        lockIslandTouchActive = false;
                         if (lockscreenEnabled && keyguardShowing) {
                             SystemUiPrioritySection.requestListInvalidation();
                         }
@@ -893,6 +916,7 @@ final class SystemUiReduceInterruptions {
         if (was == showing) return;
         keyguardShowing = showing;
         if (!showing && keyguardZenRow != null) keyguardZenRow.releaseCount();
+        lockIslandTouchActive = false;
         updateStatusIndicators();
         if (reduceActive && !lockscreenEnabled) refreshZenIcons();
         if (hyperMusicCoverDate != null) hyperMusicCoverDate.refresh();
@@ -978,7 +1002,6 @@ final class SystemUiReduceInterruptions {
         if (self == null || !self.lockscreenEnabled || !self.reduceActive || !self.keyguardShowing || self.lockRevealed) return;
         self.lockRevealed = true;
         if (self.keyguardZenRow != null) self.keyguardZenRow.releaseCount();
-        DiagnosticLog.i(TAG, "Lockscreen reveal: showing reduce-muted notifications");
         SystemUiPrioritySection.requestListInvalidation();
     }
 

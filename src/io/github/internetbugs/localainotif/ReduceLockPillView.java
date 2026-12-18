@@ -16,6 +16,7 @@ import android.widget.TextView;
 
 /** Positions the Reduce Interruptions label alongside the keyguard count or in the stack. */
 final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDrawListener {
+    static final float LABEL_TEXT_DP = 15f;
     private final View header;
     private final LockIslandPlacement islands = new LockIslandPlacement();
     private final RectF placement = islands.bounds;
@@ -25,6 +26,8 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
     private float cachedOfficialGap = -1f;
     private long lastDiagAt;
     private ReduceLockPillView floatingLabel;
+    private boolean islandSuspended;
+    private boolean islandClickable;
     // Where the floating copy is actually drawn, eased toward each frame's target seat.
     private float shownX;
     private float shownY;
@@ -32,7 +35,8 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
     private final Path logoPath = new Path();
     private final Paint logoPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final String label;
+    private final String baseLabel;
+    private final boolean chinese;
     private final float logoSize;
     private final float iconTextGap;
     private final float padTop;
@@ -43,7 +47,8 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         this.header = header;
         float density = context.getResources().getDisplayMetrics().density;
         String language = context.getResources().getConfiguration().getLocales().get(0).getLanguage();
-        label = "zh".equals(language) ? "减少干扰" : "Reduce Interruptions";
+        chinese = "zh".equals(language);
+        baseLabel = chinese ? "减少干扰" : "Reduce Interruptions";
 
         logoSize = 20.5f * density;
         iconTextGap = 5.5f * density;
@@ -53,7 +58,7 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         textPaint.setTypeface(Typeface.create(Typeface.DEFAULT, 500, false));
         // Official num_state_view sizes 15dp (not sp): match the row exactly, no font scale.
         textPaint.setTextSize(TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, 15f, context.getResources().getDisplayMetrics()));
+                TypedValue.COMPLEX_UNIT_DIP, LABEL_TEXT_DP, context.getResources().getDisplayMetrics()));
         textPaint.setLetterSpacing(0.01f);
         textPaint.setColor(0xF2FFFFFF);
         textPaint.setShadowLayer(1.6f * density, 0f, 0.6f * density, 0x50000000);
@@ -64,7 +69,8 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
 
         setClickable(false);
         setFocusable(false);
-        setContentDescription(label);
+        // Keep the established description stable for accessibility and island hit-testing.
+        setContentDescription(baseLabel);
     }
 
     @Override protected void onAttachedToWindow() {
@@ -82,6 +88,20 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         super.onDetachedFromWindow();
     }
 
+    /** Removes the clickable overlay before the root dispatches an island DOWN to its children. */
+    static void setIslandTouchSuspended(View root, boolean suspended) {
+        if (root instanceof ReduceLockPillView pill && pill.header == null) {
+            pill.islandSuspended = suspended;
+            pill.setVisibility(suspended ? INVISIBLE : VISIBLE);
+            pill.setClickable(!suspended && pill.islandClickable);
+        }
+        if (root instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                setIslandTouchSuspended(group.getChildAt(i), suspended);
+            }
+        }
+    }
+
     private void clearPlacement() {
         islands.clearRowOffset();
         KeyguardZenRow zenRow = SystemUiReduceInterruptions.keyguardZenRow();
@@ -89,10 +109,12 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
     }
 
     @Override public boolean onPreDraw() {
-        if (!SystemUiReduceInterruptions.lockPillShowing()) {
+        if (!SystemUiReduceInterruptions.lockPillShowing()
+                || SystemUiReduceInterruptions.lockIslandTouchActive()) {
             clearPlacement();
             detachFloatingLabel();
-            // The stack can retain the injected header until its next list rebuild.
+            // The stack can retain the injected header until its next list rebuild. An island
+            // drag also suspends our label and forced count so neither competes with its stream.
             setSeatCollapsed(true);
             return true;
         }
@@ -352,7 +374,8 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
             floatingLabel.setPivotX(0f);
             floatingLabel.setPivotY(0f);
             floatingLabel.setOnClickListener(v -> performClick());
-            host.addView(floatingLabel, getWidth(), getHeight());
+            host.addView(floatingLabel, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
         // Never interpolate through a card when moving between the two sides of it.
         if (!hasShownPos || !ValueAnimator.areAnimatorsEnabled() || Math.abs(y - shownY) >= getHeight()
@@ -380,7 +403,8 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         floatingLabel.setScaleX(scaleX);
         floatingLabel.setScaleY(scaleY);
         floatingLabel.setAlpha(alpha);
-        floatingLabel.setClickable(isClickable());
+        floatingLabel.islandClickable = isClickable();
+        floatingLabel.setClickable(floatingLabel.islandClickable && !floatingLabel.islandSuspended);
         setSeatCollapsed(true);
     }
 
@@ -417,7 +441,7 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         Paint.FontMetrics fm = textPaint.getFontMetrics();
         float textH = fm.descent - fm.ascent;
-        float width = logoSize + iconTextGap + textPaint.measureText(label);
+        float width = logoSize + iconTextGap + textPaint.measureText(baseLabel);
         float height = getPaddingTop() + padTop + Math.max(logoSize, textH)
                 + padBottom + getPaddingBottom();
         setMeasuredDimension(
@@ -439,7 +463,7 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
 
         float textX = logoLeft + logoSize + iconTextGap;
         float baseline = centerY - (fm.ascent + fm.descent) * 0.5f;
-        canvas.drawText(label, textX, baseline, textPaint);
+        canvas.drawText(baseLabel, textX, baseline, textPaint);
     }
 
     private static int dp(Context context, int value) {
