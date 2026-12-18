@@ -52,6 +52,8 @@ public final class ReduceInterruptionsTileService extends TileService {
         if (!receiverRegistered) {
             registerReceiver(stateReceiver,
                     new IntentFilter(ReduceInterruptions.ACTION_STATE_CHANGED),
+                    ReduceInterruptions.STATE_SENDER_PERMISSION,
+                    null,
                     Context.RECEIVER_EXPORTED);
             receiverRegistered = true;
         }
