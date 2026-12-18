@@ -1,8 +1,5 @@
 package io.github.internetbugs.localainotif;
 
-import android.os.SystemClock;
-import android.text.Layout;
-import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -12,7 +9,6 @@ import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collections;
-import java.util.Locale;
 import java.util.Set;
 import java.util.WeakHashMap;
 
@@ -20,13 +16,8 @@ import io.github.libxposed.api.XposedInterface.Invoker;
 
 /** Controls only the DND part of HyperOS's keyguard notification-count row. */
 final class KeyguardZenRow {
-    private static final String TRACE_TAG = "LocalAiNotif";
-    static final boolean TRACE_LAYOUT = Log.isLoggable("LocalAiNotifZen", Log.DEBUG);
-    private static final int TRACE_M = 0;
-    private static final int TRACE_L = 1;
-    private static final int TRACE_A = 2;
-    private static final int TRACE_E = 3;
-
+    private static final String TAG = "LocalAiNotif";
+    private final KeyguardRowTrace trace = KeyguardRowTrace.ENABLED ? new KeyguardRowTrace() : null;
     private final Invoker<?, Method> render;
     private final Set<Object> nativeZenRows = Collections.newSetFromMap(new WeakHashMap<>());
     /** Rows carrying the divider-shift detach reset (weak, so recycled rows drop out). */
@@ -66,11 +57,6 @@ final class KeyguardZenRow {
     private static volatile boolean collapseInstalled;
     private static int[] cachedTrioIds;
     private boolean reduceActive;
-    /** [ZenTrace] per-kind 100ms throttle clocks, plus the last printed state signature. */
-    private final long[] traceAt = new long[4];
-    private final String[] traceSig = {"", "", "", ""};
-    /** Trace-only row handle so M/L/A/E lines correlate even without the collector $view field. */
-    private WeakReference<View> traceRowRef;
 
     KeyguardZenRow(ModuleMain module, ClassLoader loader) throws Exception {
         // This optimized collector is shared by several flows. Branch zero is isZenModeEnabled.
@@ -94,14 +80,16 @@ final class KeyguardZenRow {
             Object row = chain.getThisObject();
             if (viewField != null) {
                 try {
-                    if (viewField.get(row) instanceof View view) rowRef = new WeakReference<>(view);
+                    if (viewField.get(row) instanceof View view && view != capturedRow()) {
+                        rowRef = new WeakReference<>(view);
+                    }
                 } catch (ReflectiveOperationException | RuntimeException stale) {
                     // Ignore: the captured field simply failed this frame.
                 }
             }
-            // [ZenTrace] read-only record of every collector emission (DND and mute branches).
-            if (TRACE_LAYOUT && !reduceActive) traceEmit(branch.getInt(row), chain.getArg(0));
-            if (branch.getInt(row) == 0 && chain.getArg(0) instanceof Boolean enabled) {
+            int classId = branch.getInt(row);
+            if (trace != null && !reduceActive) trace.traceEmit(capturedRow(), classId, chain.getArg(0));
+            if (classId == 0 && chain.getArg(0) instanceof Boolean enabled) {
                 if (enabled) {
                     nativeZenRows.add(row);
                     if (reduceActive) return chain.proceed(new Object[]{false, chain.getArg(1)});
@@ -124,25 +112,17 @@ final class KeyguardZenRow {
                     watchStockRow(measured);
                     if (reduceActive) {
                         closeSuppressedSlots(measured);
-                    } else if (TRACE_LAYOUT) {
-                        // [ZenTrace] read-only trajectory sample taken after the official measure.
-                        traceMeasure(measured, chain.getArg(0), chain.getArg(1));
+                    } else if (trace != null) {
+                        trace.traceMeasure(measured, chain.getArg(0), chain.getArg(1));
                     }
                 }
                 return result;
             });
-            // Tells the priority section its trio anchor may replace the suppressed zen seat.
             collapseInstalled = true;
-            try {
-                installTraceHooks(module, loader, rowClass);
-            } catch (Throwable traceFailure) {
-                // Diagnostic only: a failed tracer must never take the reduce hooks down with it.
-                DiagnosticLog.w(TRACE_TAG, "[ZenTrace] trace hooks skipped", traceFailure);
-            }
+            hookDividerAnimation(module, loader, rowClass);
+            if (trace != null) hookLayoutTrace(module, rowClass);
         } catch (ReflectiveOperationException | RuntimeException absent) {
-            // No such row class on this ROM; the label keeps its slot-centre fallback.
-            DiagnosticLog.w(TRACE_TAG, "[ZenTrace] NotificationNumStateView unavailable; "
-                    + "measure/layout trace skipped", absent);
+            DiagnosticLog.w(TAG, "Could not hook keyguard notification count measurement", absent);
         }
     }
 
@@ -157,7 +137,7 @@ final class KeyguardZenRow {
                 // Branch zero updates the view, posts its native animation and returns Unit synchronously.
                 render.invoke(row, !active, null);
             } catch (Throwable error) {
-                DiagnosticLog.w("LocalAiNotif", "Could not refresh keyguard DND row", error);
+                DiagnosticLog.w(TAG, "Could not refresh keyguard DND row", error);
             }
         }
     }
@@ -200,8 +180,7 @@ final class KeyguardZenRow {
 
     /** The live row instance captured from the collector, null when detached or never seen. */
     View getRow() {
-        WeakReference<View> ref = rowRef;
-        View row = ref == null ? null : ref.get();
+        View row = capturedRow();
         return row != null && row.isAttachedToWindow() ? row : null;
     }
 
@@ -264,7 +243,7 @@ final class KeyguardZenRow {
                 removed = width;
             } catch (RuntimeException error) {
                 // One hostile child must never crash systemui from inside a hook.
-                DiagnosticLog.w("LocalAiNotif", "Failed to collapse suppressed slot", error);
+                DiagnosticLog.w(TAG, "Failed to collapse suppressed slot", error);
             }
         }
         // User-approved exception to the zero-write rule: rather than faking a separator, put
@@ -317,73 +296,58 @@ final class KeyguardZenRow {
             shrink.invoke(row, Math.max(0, row.getMeasuredWidth() - removed),
                     row.getMeasuredHeight());
         } catch (ReflectiveOperationException | RuntimeException error) {
-            DiagnosticLog.w("LocalAiNotif", "Could not shrink keyguard DND row slots", error);
+            DiagnosticLog.w(TAG, "Could not shrink keyguard DND row slots", error);
         }
     }
 
-    // -------------------------------------------------------------------------------------
-    // [ZenTrace] instrument for the OFFICIAL DND/mute row trajectory.
-    // The measure/layout hooks only read and log. The animate hook is the one write path:
-    // while reduce is active it rewrites the official divider call to show=true (BLOCKED
-    // line) so the official hide animation cannot overwrite our measure restore.
-    // Nothing else is printed while reduce is active, so our pill's row is never mixed in.
-    // -------------------------------------------------------------------------------------
-
-    /** Registers the layout + animate trace hooks; a missing class/method is skipped. */
-    private void installTraceHooks(ModuleMain module, ClassLoader loader, Class<?> rowClass) {
+    private void hookLayoutTrace(ModuleMain module, Class<?> rowClass) {
         try {
             Method onLayout = ModuleMain.findMethod(rowClass, "onLayout",
                     boolean.class, int.class, int.class, int.class, int.class);
             if (onLayout == null) {
-                DiagnosticLog.w(TRACE_TAG, "[ZenTrace] NotificationNumStateView.onLayout "
+                DiagnosticLog.w(TAG, "[ZenTrace] NotificationNumStateView.onLayout "
                         + "missing; layout trace skipped");
-            } else if (TRACE_LAYOUT) {
+            } else {
                 module.hook(onLayout).intercept(chain -> {
                     Object result = chain.proceed();
                     if (!reduceActive && chain.getThisObject() instanceof View row) {
-                        traceLayout(row, chain.getArg(0), chain.getArg(1), chain.getArg(2),
+                        trace.traceLayout(row, chain.getArg(0), chain.getArg(1), chain.getArg(2),
                                 chain.getArg(3), chain.getArg(4));
                     }
                     return result;
                 });
             }
-        } catch (RuntimeException error) {
-            DiagnosticLog.w(TRACE_TAG, "[ZenTrace] layout trace skipped", error);
+        } catch (RuntimeException | LinkageError error) {
+            DiagnosticLog.w(TAG, "[ZenTrace] layout trace skipped", error);
         }
+    }
+
+    /** The native hide animation would make the restored separator invisible after measure. */
+    private void hookDividerAnimation(ModuleMain module, ClassLoader loader, Class<?> rowClass) {
         try {
             Method animate = resolveAnimate(loader, rowClass);
             if (animate == null) {
-                DiagnosticLog.w(TRACE_TAG, "[ZenTrace] NumStateViewAnimateExt"
-                        + ".animateUpdateViewVisibility not found; animate trace skipped");
-            } else {
-                module.hook(animate).intercept(chain -> {
-                    Object target = chain.getArg(0);
-                    // Shape verified by [ZenTrace] kind=A on device:
-                    // (View, ?, float, float, float, show, animate) -> show sits at index 5.
-                    Object show = chain.getArg(5);
-                    if (reduceActive && Boolean.FALSE.equals(show) && target == dividerRef()) {
-                        // The official completion callback hides every !show view (INVISIBLE,
-                        // alpha 0, scale 0.85) AFTER our measure restore, which is what erased
-                        // the separator. Forcing show=true keeps the official divider drawn.
-                        if (TRACE_LAYOUT) {
-                            Log.i(TRACE_TAG, "[ZenTrace] BLOCKED show=false on divider"
-                                    + " (forced shown) rowKey=" + traceRowKey());
-                        }
-                        return chain.proceed(new Object[]{target, chain.getArg(1),
-                                chain.getArg(2), chain.getArg(3), chain.getArg(4),
-                                Boolean.TRUE, chain.getArg(6)});
-                    }
-                    Object result = chain.proceed();
-                    if (TRACE_LAYOUT && !reduceActive) {
-                        traceAnimate(target, chain.getArg(1), chain.getArg(2),
-                                chain.getArg(3), chain.getArg(4), show,
-                                chain.getArg(6));
-                    }
-                    return result;
-                });
+                DiagnosticLog.w(TAG, "Keyguard divider animation method unavailable");
+                return;
             }
-        } catch (RuntimeException error) {
-            DiagnosticLog.w(TRACE_TAG, "[ZenTrace] animate trace skipped", error);
+            module.hook(animate).intercept(chain -> {
+                Object target = chain.getArg(0);
+                Object show = chain.getArg(5);
+                if (reduceActive && target instanceof View && Boolean.FALSE.equals(show)
+                        && target == dividerRef()) {
+                    if (trace != null) trace.traceDividerShown();
+                    return chain.proceed(new Object[]{target, chain.getArg(1), chain.getArg(2),
+                            chain.getArg(3), chain.getArg(4), Boolean.TRUE, chain.getArg(6)});
+                }
+                Object result = chain.proceed();
+                if (trace != null && !reduceActive) {
+                    trace.traceAnimate(target, chain.getArg(1), chain.getArg(2),
+                            chain.getArg(3), chain.getArg(4), show, chain.getArg(6));
+                }
+                return result;
+            });
+        } catch (RuntimeException | LinkageError error) {
+            DiagnosticLog.w(TAG, "Could not hook keyguard divider animation", error);
         }
     }
 
@@ -445,249 +409,6 @@ final class KeyguardZenRow {
         return null;
     }
 
-    /** kind=E: collector emission; branch 0 is the zen boolean, other branches keep classId. */
-    private void traceEmit(int classId, Object arg0) {
-        if (reduceActive) return;
-        try {
-            long now = SystemClock.uptimeMillis();
-            String payload = classId == 0
-                    ? "rowKey=" + traceRowKey() + " classId=0 zenEnabled=" + traceArg(arg0)
-                    : "rowKey=" + traceRowKey() + " classId=" + classId + " arg0="
-                            + traceArg(arg0);
-            if (!traceDue(TRACE_E, now, payload)) return;
-            Log.i(TRACE_TAG, "[ZenTrace] t=" + now + " kind=E " + payload);
-        } catch (RuntimeException ignored) {
-            // A tracer must never break the official collector path.
-        }
-    }
-
-    /** kind=M: post-measure row + trio widths; specs are the raw onMeasure arguments. */
-    private void traceMeasure(View row, Object widthSpec, Object heightSpec) {
-        if (reduceActive) return;
-        try {
-            long now = SystemClock.uptimeMillis();
-            setTraceRow(row);
-            View[] trio = findTrio(row);
-            String payload = "rowKey=" + System.identityHashCode(row)
-                    + " wSpec=" + traceInt(widthSpec) + " hSpec=" + traceInt(heightSpec)
-                    + " rowWxH=" + row.getMeasuredWidth() + "x" + row.getMeasuredHeight()
-                    + " zenW=" + measuredWidth(trio[0])
-                    + " divW=" + measuredWidth(trio[1])
-                    + " cntW=" + measuredWidth(trio[2]);
-            if (!traceDue(TRACE_M, now, payload)) return;
-            Log.i(TRACE_TAG, "[ZenTrace] t=" + now + " kind=M " + payload);
-        } catch (RuntimeException ignored) {
-            // A tracer must never break the official measure path.
-        }
-    }
-
-    /**
-     * kind=L: full post-layout state. zenText / zenIconDesc are the two fields that tell the
-     * official DND label ("勿扰") apart from the mute label sharing this same row.
-     */
-    private void traceLayout(View row, Object changed, Object left, Object top, Object right,
-            Object bottom) {
-        if (reduceActive) return;
-        try {
-            long now = SystemClock.uptimeMillis();
-            setTraceRow(row);
-            View[] trio = findTrio(row);
-            View zenText = findZenPart(row, trio[0], false);
-            if (zenText == null && trio[0] instanceof TextView zenLabel) zenText = zenLabel;
-            View zenIcon = findZenPart(row, trio[0], true);
-            String payload = "rowKey=" + System.identityHashCode(row)
-                    + " changed=" + changed
-                    + " ltrb=" + traceInt(left) + "," + traceInt(top) + ","
-                    + traceInt(right) + "," + traceInt(bottom)
-                    + " rowWxH=" + row.getWidth() + "x" + row.getHeight()
-                    + " transA=" + f2(row.getTransitionAlpha()) + " alpha=" + f2(row.getAlpha())
-                    + " zenText=" + (zenText instanceof TextView text
-                            ? oneLine(text.getText()) : "?")
-                    + " zenIconDesc="
-                    + (zenIcon == null ? "?" : oneLine(zenIcon.getContentDescription()))
-                    + " zen=[" + childState(trio[0]) + "]"
-                    + " div=[" + childState(trio[1]) + "]"
-                    + " cnt=[" + childState(trio[2]) + "]";
-            if (!traceDue(TRACE_L, now, payload)) return;
-            Log.i(TRACE_TAG, "[ZenTrace] t=" + now + " kind=L " + payload);
-        } catch (RuntimeException ignored) {
-            // A tracer must never break the official layout path.
-        }
-    }
-
-    /** kind=A: animateUpdateViewVisibility target + all float/boolean arguments. */
-    private void traceAnimate(Object target, Object arg1, Object f0, Object f1, Object f2,
-            Object show, Object animate) {
-        if (reduceActive) return;
-        try {
-            long now = SystemClock.uptimeMillis();
-            View view = target instanceof View v ? v : null;
-            String payload = "rowKey=" + traceRowKey()
-                    + " view=" + (view == null ? "?" : view.getClass().getSimpleName())
-                    + " viewKey=" + (view == null ? 0 : System.identityHashCode(view))
-                    + " arg1=" + traceArg(arg1)
-                    + " f=" + f3(asFloat(f0)) + "," + f3(asFloat(f1)) + ","
-                    + f3(asFloat(f2)) + " show=" + show + " animate=" + animate;
-            if (!traceDue(TRACE_A, now, payload)) return;
-            Log.i(TRACE_TAG, "[ZenTrace] t=" + now + " kind=A " + payload);
-        } catch (RuntimeException ignored) {
-            // A tracer must never break the hooked animation.
-        }
-    }
-
-    /** State changes always print; otherwise each kind is capped at one line per 100ms. */
-    private boolean traceDue(int kind, long now, String signature) {
-        boolean changed = !signature.equals(traceSig[kind]);
-        if (!changed && now - traceAt[kind] < 100L) return false;
-        traceSig[kind] = signature;
-        traceAt[kind] = now;
-        return true;
-    }
-
-    private int traceRowKey() {
-        WeakReference<View> ref = rowRef;
-        View row = ref == null ? null : ref.get();
-        if (row == null) {
-            ref = traceRowRef;
-            row = ref == null ? null : ref.get();
-        }
-        return row == null ? 0 : System.identityHashCode(row);
-    }
-
-    /** Keeps a trace-only handle; getRow() stays driven by the collector capture alone. */
-    private void setTraceRow(View row) {
-        WeakReference<View> ref = traceRowRef;
-        if (ref == null || ref.get() != row) traceRowRef = new WeakReference<>(row);
-    }
-
-    /** Resolves the zen label / icon: ids first, then field names, then a name-based DFS. */
-    private static View findZenPart(View row, View zen, boolean icon) {
-        String idName = icon ? "zen_icon" : "zen_text";
-        View found = byIdName(row, idName);
-        if (found == null) found = byIdName(zen, idName);
-        if (found != null) return found;
-        String[] fields = icon
-                ? new String[]{"zenIcon", "mZenIcon", "zenIconView"}
-                : new String[]{"zenText", "mZenText", "zenTxt", "mZenTxt", "zenTextView"};
-        for (String name : fields) {
-            found = byField(row, name);
-            if (found == null && zen != null && zen != row) found = byField(zen, name);
-            if (found != null) return found;
-        }
-        found = findZenPartByName(row, icon);
-        if (found == null && zen != null && zen != row) found = findZenPartByName(zen, icon);
-        return found;
-    }
-
-    private static View byIdName(View owner, String name) {
-        if (owner == null) return null;
-        int id = owner.getResources().getIdentifier(name, "id",
-                owner.getContext().getPackageName());
-        return id == 0 ? null : owner.findViewById(id);
-    }
-
-    private static View findZenPartByName(View root, boolean icon) {
-        if (!(root instanceof ViewGroup group)) return null;
-        for (int i = 0; i < group.getChildCount(); i++) {
-            View child = group.getChildAt(i);
-            if (child.getId() != 0) {
-                try {
-                    String name = child.getResources().getResourceEntryName(child.getId());
-                    boolean zen = name.contains("zen");
-                    boolean match = icon
-                            ? zen && name.contains("icon")
-                            : zen && (name.contains("text") || name.contains("txt"));
-                    if (match) return child;
-                } catch (RuntimeException ignored) {
-                    // Id without an entry name: fall through to the subtree walk.
-                }
-            }
-            View nested = findZenPartByName(child, icon);
-            if (nested != null) return nested;
-        }
-        return null;
-    }
-
-    /** One compact child token: visibility|left,top,right,bottom|WxH|alpha|scale|text. */
-    private static String childState(View child) {
-        if (child == null) return "null";
-        StringBuilder sb = new StringBuilder();
-        sb.append(visName(child)).append('|')
-                .append(child.getLeft()).append(',').append(child.getTop()).append(',')
-                .append(child.getRight()).append(',').append(child.getBottom()).append('|')
-                .append(child.getWidth()).append('x').append(child.getHeight())
-                .append("|a=").append(f2(child.getAlpha()))
-                .append("|s=").append(f2(child.getScaleX())).append(',')
-                .append(f2(child.getScaleY()));
-        if (child instanceof TextView text) {
-            sb.append("|text=").append(oneLine(text.getText()))
-                    .append('|').append(textMetrics(text));
-        }
-        return sb.toString();
-    }
-
-    /**
-     * Read-only text metrics: paddings, gravity, first/last glyph x relative to the view's left
-     * edge (layout offset + total padding left), text size px and typeface short form.
-     */
-    static String textMetrics(TextView text) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("padL=").append(text.getPaddingLeft())
-                .append("|padR=").append(text.getPaddingRight())
-                .append("|grav=0x").append(Integer.toHexString(text.getGravity()));
-        Layout layout = text.getLayout();
-        if (layout != null && layout.getLineCount() > 0 && layout.getText() != null) {
-            float base = text.getTotalPaddingLeft();
-            int len = layout.getText().length();
-            sb.append("|glyphL=").append(f2(base + layout.getPrimaryHorizontal(0)))
-                    .append(" glyphR=").append(f2(base + layout.getPrimaryHorizontal(len)));
-        }
-        sb.append("|tsPx=").append(f2(text.getTextSize()))
-                .append("|fw=").append(text.getTypeface() == null
-                        ? "null" : String.valueOf(text.getTypeface()));
-        return sb.toString();
-    }
-
-    private static String visName(View view) {
-        int visibility = view.getVisibility();
-        return visibility == View.VISIBLE ? "V" : visibility == View.INVISIBLE ? "I"
-                : visibility == View.GONE ? "G" : String.valueOf(visibility);
-    }
-
-    private static int measuredWidth(View view) {
-        return view == null ? -1 : view.getMeasuredWidth();
-    }
-
-    private static int traceInt(Object value) {
-        return value instanceof Number number ? number.intValue() : -1;
-    }
-
-    private static float asFloat(Object value) {
-        return value instanceof Number number ? number.floatValue() : Float.NaN;
-    }
-
-    /** Boolean and CharSequence arrive verbatim; other objects get a short toString. */
-    private static String traceArg(Object value) {
-        if (value == null) return "null";
-        String text = value instanceof CharSequence cs ? cs.toString() : String.valueOf(value);
-        return text.length() > 120 ? text.substring(0, 120) + "..." : text;
-    }
-
-    private static String oneLine(CharSequence text) {
-        if (text == null) return "";
-        String value = text.toString();
-        if (value.indexOf('\n') < 0 && value.indexOf('\r') < 0) return value;
-        return value.replace('\n', ' ').replace('\r', ' ');
-    }
-
-    private static String f2(float value) {
-        return String.format(Locale.ROOT, "%.2f", value);
-    }
-
-    private static String f3(float value) {
-        return String.format(Locale.ROOT, "%.3f", value);
-    }
-
     /** The row's native trio [zen, dividing-line, count]: ids -> field names -> positions. */
     static View[] findTrio(View row) {
         View[] trio = new View[3];
@@ -718,7 +439,7 @@ final class KeyguardZenRow {
         return trio;
     }
 
-    private static View byField(View owner, String name) {
+    static View byField(View owner, String name) {
         try {
             Field field = ModuleMain.findField(owner.getClass(), name);
             if (field == null) return null;

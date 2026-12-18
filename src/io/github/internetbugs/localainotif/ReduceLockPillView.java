@@ -12,10 +12,7 @@ import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
-import android.widget.LinearLayout;
 import android.widget.TextView;
-
-import java.util.Locale;
 
 /** Positions the Reduce Interruptions label alongside the keyguard count or in the stack. */
 final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDrawListener {
@@ -132,7 +129,8 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         if (safeY < y || y < originalY) hasShownPos = false;
         showFloatingLabel(host, x, safeY, alpha, 1f, 1f);
         if (player != null && diagDue()) {
-            diagDump("belowMedia", null, player, host, x, safeY, -1f);
+            KeyguardRowTrace.tracePlacement("belowMedia", null, player, host, x, safeY, -1f,
+                    floatingLabel, cachedOfficialGap);
         }
     }
 
@@ -248,7 +246,10 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         showFloatingLabel(stackHost, placement.left, placement.top,
                 header.getAlpha() * stack.getAlpha() * row.getTransitionAlpha(), scaleX, scaleY);
         islands.offsetRow(row, shift, withCount ? safeY - y : 0f);
-        if (diagDue()) diagDump(seat, row, player, host, x, safeY, gap);
+        if (diagDue()) {
+            KeyguardRowTrace.tracePlacement(seat, row, player, host, x, safeY, gap,
+                    floatingLabel, cachedOfficialGap);
+        }
         return true;
     }
 
@@ -261,7 +262,7 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
 
     /** 2s throttle shared by both placement diagnostic sites. */
     private boolean diagDue() {
-        if (!KeyguardZenRow.TRACE_LAYOUT) return false;
+        if (!KeyguardRowTrace.ENABLED) return false;
         long now = SystemClock.uptimeMillis();
         if (now - lastDiagAt < 2000L) return false;
         lastDiagAt = now;
@@ -277,90 +278,6 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
                     && child.getWidth() > 0 && child.getHeight() > 0) return child;
         }
         return null;
-    }
-
-    private static String visName(View view) {
-        int v = view.getVisibility();
-        return v == VISIBLE ? "V" : v == INVISIBLE ? "I" : v == GONE ? "G" : String.valueOf(v);
-    }
-
-    /** Two decimals for the diagnostic line; Locale.ROOT keeps logcat parseable. */
-    private static String f2(float value) {
-        return String.format(Locale.ROOT, "%.2f", value);
-    }
-
-    /** Field diagnostic: row + trio children + pill seat + media card, one log line. */
-    private void diagDump(String branch, View row, View media, ViewGroup host,
-            float x, float y, float gap) {
-        StringBuilder sb = new StringBuilder("[ReduceRowDiag] branch=").append(branch);
-        if (row != null) {
-            sb.append(" row=").append(row.getClass().getName())
-                    .append('|').append(row.getWidth()).append('x').append(row.getHeight())
-                    .append("|shown=").append(row.isShown());
-            islands.map(row, host, 0f, 0f, row.getWidth(), row.getHeight());
-            sb.append(" rowTop=").append(Math.round(placement.top))
-                    .append(" rowBottom=").append(Math.round(placement.bottom))
-                    .append(" rowAbsLR=").append(Math.round(placement.left)).append('/')
-                    .append(Math.round(placement.right))
-                    .append(" rowTransX=").append(Math.round(row.getTranslationX()))
-                    .append(" transA=").append(f2(row.getTransitionAlpha()));
-            Class<?> rowSuper = row.getClass().getSuperclass();
-            sb.append(" super=").append(rowSuper == null ? "?" : rowSuper.getSimpleName())
-                    .append("|isLinear=").append(row instanceof LinearLayout)
-                    .append("|childCount=")
-                    .append(row instanceof ViewGroup rowGroup ? rowGroup.getChildCount() : -1);
-            String[] names = {"zen", "divider", "count"};
-            View[] trio = KeyguardZenRow.findTrio(row);
-            for (int i = 0; i < trio.length; i++) {
-                View child = trio[i];
-                sb.append(' ').append(names[i]).append('=');
-                if (child == null) {
-                    sb.append("null");
-                    continue;
-                }
-                sb.append(child.getClass().getSimpleName()).append('|').append(visName(child))
-                        .append("|shown=").append(child.isShown())
-                        .append("|left=").append(child.getLeft())
-                        .append("|w=").append(child.getWidth());
-                if (i == 1) {
-                    sb.append("|alpha=").append(f2(child.getAlpha()))
-                            .append(" scale=").append(f2(child.getScaleX()));
-                }
-                if (child instanceof TextView text) {
-                    sb.append("|text=").append(text.getText());
-                    if (i == 1) sb.append('|').append(KeyguardZenRow.textMetrics(text));
-                    if (i == 2) {
-                        sb.append("|scrollX=").append(text.getScrollX())
-                                .append("|ellipsize=").append(text.getEllipsize())
-                                .append("|textSizePx=")
-                                .append(Math.round(text.getTextSize()))
-                                .append("|padLR=").append(text.getPaddingLeft())
-                                .append('/').append(text.getPaddingRight());
-                    }
-                }
-            }
-            if (trio[2] != null) {
-                islands.map(trio[2], host, 0f, 0f, trio[2].getWidth(), trio[2].getHeight());
-                sb.append(" countAbsLR=").append(Math.round(placement.left)).append('/')
-                        .append(Math.round(placement.right));
-            }
-        } else {
-            sb.append(" row=null");
-        }
-        sb.append(" pill=").append(Math.round(x)).append(',').append(Math.round(y))
-                .append(' ').append(getWidth()).append('x').append(getHeight())
-                .append(" gap=").append(Math.round(gap))
-                .append(" shownXY=").append(String.format(Locale.ROOT, "%.1f,%.1f", shownX, shownY));
-        if (media != null) {
-            islands.map(media, host, 0f, 0f, media.getWidth(), media.getHeight());
-            sb.append(" mediaTop=").append(Math.round(placement.top))
-                    .append(" mediaBottom=").append(Math.round(placement.bottom))
-                    .append(" mediaShown=").append(media.isShown());
-        } else {
-            sb.append(" media=absent");
-        }
-        sb.append(" cachedGap=").append(Math.round(cachedOfficialGap));
-        DiagnosticLog.i("LocalAiNotif", sb.toString());
     }
 
     private static boolean usableRow(View row, boolean allowEmpty) {
