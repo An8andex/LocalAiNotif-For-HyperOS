@@ -34,7 +34,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -56,7 +56,10 @@ final class SystemUiReduceInterruptions {
     private static final String INTERRUPTION = NOTIFICATION + "interruption.";
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Executor ioExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
+    private final List<BroadcastReceiver> registeredReceivers = Collections.synchronizedList(new ArrayList<>());
+    private volatile KeyguardManager.KeyguardLockedStateListener keyguardListener;
+    private volatile boolean disposed;
     private final ModuleMain module;
     private final ClassLoader loader;
     private final AtomicBoolean receiverRegistered = new AtomicBoolean(false);
@@ -115,6 +118,107 @@ final class SystemUiReduceInterruptions {
             DiagnosticLog.xposed(module, Log.INFO, TAG, "Hooked SystemUI Reduce Interruptions (tile, status icon, breakthrough alerts)");
         } catch (Throwable t) {
             DiagnosticLog.xposed(module, Log.ERROR, TAG, "Failed to install SystemUI Reduce Interruptions hooks", t);
+        }
+    }
+
+    static Object captureHotReloadState() {
+        SystemUiReduceInterruptions inst = sInstance;
+        if (inst == null) return null;
+        Object iconState = inst.notificationIcons != null ? inst.notificationIcons.captureHotReloadState() : null;
+        Object volumeState = SystemUiVolumeReduce.captureHotReloadState();
+        return new Object[]{
+                inst.appContext,
+                Boolean.valueOf(inst.reduceActive),
+                Boolean.valueOf(inst.lockScreenOnly),
+                Boolean.valueOf(inst.filterIcons),
+                Long.valueOf(inst.reduceDeadline),
+                Boolean.valueOf(inst.lockscreenEnabled),
+                iconState,
+                volumeState
+        };
+    }
+
+    static void onHotReloading() {
+        SystemUiReduceInterruptions inst = sInstance;
+        sInstance = null;
+        SystemUiVolumeReduce.onHotReloading();
+        if (inst == null) return;
+        inst.disposed = true;
+        inst.mainHandler.removeCallbacksAndMessages(null);
+        Context app = inst.appContext;
+        if (app != null) {
+            for (BroadcastReceiver r : new ArrayList<>(inst.registeredReceivers)) {
+                try {
+                    app.unregisterReceiver(r);
+                } catch (Throwable ignored) {
+                }
+            }
+            KeyguardManager.KeyguardLockedStateListener listener = inst.keyguardListener;
+            inst.keyguardListener = null;
+            if (listener != null) {
+                try {
+                    KeyguardManager kg = app.getSystemService(KeyguardManager.class);
+                    if (kg != null) kg.removeKeyguardLockedStateListener(listener);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        inst.registeredReceivers.clear();
+        inst.ioExecutor.shutdownNow();
+        if (inst.notificationIcons != null) {
+            try {
+                inst.notificationIcons.teardown();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (inst.hyperMusicCoverDate != null) {
+            try {
+                inst.hyperMusicCoverDate.shutdown();
+            } catch (Throwable ignored) {
+            }
+            inst.hyperMusicCoverDate = null;
+        }
+        ModuleMain.runOnMainSync(() -> {
+            if (inst.keyguardZenRow != null) {
+                try {
+                    inst.keyguardZenRow.shutdown();
+                } catch (Throwable ignored) {
+                }
+                inst.keyguardZenRow = null;
+            }
+            for (ModeIndicator icon : new ArrayList<>(inst.modeIndicators)) {
+                try {
+                    if (icon.getParent() instanceof android.view.ViewGroup parent) {
+                        parent.removeView(icon);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            inst.modeIndicators.clear();
+            for (Map.Entry<View, ZenSlot> entry : new ArrayList<>(inst.zenSlots.entrySet())) {
+                try {
+                    entry.getValue().update(entry.getKey(), false);
+                } catch (Throwable ignored) {
+                }
+            }
+            inst.zenSlots.clear();
+        });
+    }
+
+    static void restoreAfterHotReload(ModuleMain module, Object state) {
+        SystemUiReduceInterruptions inst = sInstance;
+        if (inst == null || !(state instanceof Object[] arr) || arr.length != 8) return;
+        if (arr[1] instanceof Boolean b) inst.reduceActive = b;
+        if (arr[2] instanceof Boolean b) inst.lockScreenOnly = b;
+        if (arr[3] instanceof Boolean b) inst.filterIcons = b;
+        if (arr[4] instanceof Long l) inst.reduceDeadline = l;
+        if (inst.notificationIcons != null) inst.notificationIcons.restoreHotReloadState(arr[6]);
+        SystemUiVolumeReduce.restoreAfterHotReload(module, arr[7]);
+        if (arr[0] instanceof Context app) {
+            inst.ensureInitialized(app);
+            if (arr[5] instanceof Boolean ls && ls) {
+                inst.installLockscreenHooks(app);
+            }
         }
     }
 
@@ -185,15 +289,18 @@ final class SystemUiReduceInterruptions {
         }
         SystemUiPrioritySection.installReduceLockscreen(module, loader);
         try {
-            app.registerReceiver(new BroadcastReceiver() {
+            BroadcastReceiver revealReset = new BroadcastReceiver() {
                 @Override public void onReceive(Context context, Intent intent) {
+                    if (disposed) return;
                     if (reduceActive && lockRevealed) {
                         lockRevealed = false;
                         SystemUiPrioritySection.requestListInvalidation();
                     }
                     lockIslandTouchActive = false;
                 }
-            }, new IntentFilter(Intent.ACTION_SCREEN_OFF), null, mainHandler, Context.RECEIVER_NOT_EXPORTED);
+            };
+            registeredReceivers.add(revealReset);
+            app.registerReceiver(revealReset, new IntentFilter(Intent.ACTION_SCREEN_OFF), null, mainHandler, Context.RECEIVER_NOT_EXPORTED);
         } catch (RuntimeException error) {
             DiagnosticLog.w(TAG, "Failed to register screen-off reveal reset", error);
         }
@@ -704,20 +811,28 @@ final class SystemUiReduceInterruptions {
         if (!receiverRegistered.compareAndSet(false, true)) return;
 
         mainHandler.post(() -> {
+            if (disposed) return;
             KeyguardManager keyguard = app.getSystemService(KeyguardManager.class);
             if (keyguard == null) return;
             try {
-                keyguard.addKeyguardLockedStateListener(mainHandler::post, this::onKeyguardChanged);
+                KeyguardManager.KeyguardLockedStateListener listener = locked -> {
+                    if (!disposed) onKeyguardChanged(locked);
+                };
+                keyguard.addKeyguardLockedStateListener(mainHandler::post, listener);
+                keyguardListener = listener;
             } catch (RuntimeException error) {
                 DiagnosticLog.w(TAG, "Using screen broadcasts for status bar icon placement", error);
                 IntentFilter screen = new IntentFilter(Intent.ACTION_SCREEN_OFF);
                 screen.addAction(Intent.ACTION_SCREEN_ON);
                 screen.addAction(Intent.ACTION_USER_PRESENT);
-                app.registerReceiver(new BroadcastReceiver() {
+                BroadcastReceiver screenReceiver = new BroadcastReceiver() {
                     @Override public void onReceive(Context context, Intent intent) {
+                        if (disposed) return;
                         onKeyguardChanged(Intent.ACTION_SCREEN_OFF.equals(intent.getAction()) || keyguard.isKeyguardLocked());
                     }
-                }, screen, null, mainHandler, Context.RECEIVER_NOT_EXPORTED);
+                };
+                registeredReceivers.add(screenReceiver);
+                app.registerReceiver(screenReceiver, screen, null, mainHandler, Context.RECEIVER_NOT_EXPORTED);
             }
             onKeyguardChanged(keyguard.isKeyguardLocked());
         });
@@ -725,9 +840,10 @@ final class SystemUiReduceInterruptions {
         try {
             IntentFilter stateActions = new IntentFilter(ReduceInterruptions.ACTION_STATE_CHANGED);
             stateActions.addAction(ReduceInterruptions.ACTION_ICON_FILTER);
-            app.registerReceiver(new BroadcastReceiver() {
+            BroadcastReceiver stateReceiver = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context context, Intent intent) {
+                    if (disposed) return;
                     if (ReduceInterruptions.ACTION_ICON_FILTER.equals(intent.getAction())) {
                         if (notificationIcons != null) {
                             notificationIcons.setAllowedVersions(intent.getStringArrayListExtra(
@@ -769,7 +885,9 @@ final class SystemUiReduceInterruptions {
                         refreshUiAfterStateChange();
                     }
                 }
-            }, stateActions,
+            };
+            registeredReceivers.add(stateReceiver);
+            app.registerReceiver(stateReceiver, stateActions,
                     "android.permission.STATUS_BAR_SERVICE", mainHandler, Context.RECEIVER_EXPORTED);
         } catch (Throwable t) {
             DiagnosticLog.w(TAG, "Failed to register SystemUI ReduceInterruptions receiver", t);
@@ -801,8 +919,9 @@ final class SystemUiReduceInterruptions {
 
     private void registerRestartReceiver(Context app) {
         try {
-            app.registerReceiver(new BroadcastReceiver() {
+            BroadcastReceiver restartReceiver = new BroadcastReceiver() {
                 @Override public void onReceive(Context context, Intent intent) {
+                    if (disposed) return;
                     if (!isOrderedBroadcast() || !Config.ACTION_RESTART_SYSTEM_UI.equals(intent.getAction())) return;
                     String sender = getSentFromPackage();
                     if (!"io.github.internetbugs.localainotif".equals(sender)) return;
@@ -815,7 +934,9 @@ final class SystemUiReduceInterruptions {
                     // Finish the ordered broadcast before the system relaunches its persistent UI.
                     mainHandler.postDelayed(() -> Process.killProcess(Process.myPid()), 250L);
                 }
-            }, new IntentFilter(Config.ACTION_RESTART_SYSTEM_UI), null, mainHandler, Context.RECEIVER_EXPORTED);
+            };
+            registeredReceivers.add(restartReceiver);
+            app.registerReceiver(restartReceiver, new IntentFilter(Config.ACTION_RESTART_SYSTEM_UI), null, mainHandler, Context.RECEIVER_EXPORTED);
         } catch (RuntimeException error) {
             DiagnosticLog.w(TAG, "Could not register the SystemUI restart action", error);
         }
@@ -849,6 +970,7 @@ final class SystemUiReduceInterruptions {
                 }
             }
             UnlockReceiver unlocked = new UnlockReceiver();
+            registeredReceivers.add(unlocked);
             app.registerReceiver(unlocked, new IntentFilter(Intent.ACTION_USER_UNLOCKED),
                     null, mainHandler, Context.RECEIVER_NOT_EXPORTED);
             // Cover an unlock between the check and registration.

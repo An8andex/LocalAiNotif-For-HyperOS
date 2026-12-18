@@ -130,13 +130,60 @@ final class SystemUiGroupText {
         static final GroupState NONE = new GroupState(Mode.NONE, null, null, null, null);
     }
 
+    private static volatile SystemUiGroupText sInstance;
+
     static void install(ModuleMain module, ClassLoader loader) {
         try {
-            new SystemUiGroupText(module, loader);
+            sInstance = new SystemUiGroupText(module, loader);
             DiagnosticLog.xposed(module, Log.INFO, TAG, "Hooked merged group summary view (Nebula Aurora)");
         } catch (Exception e) {
             DiagnosticLog.xposed(module, Log.ERROR, TAG, "Failed to hook merged group summary view", e);
         }
+    }
+
+    static Object captureHotReloadState() {
+        SystemUiGroupText inst = sInstance;
+        if (inst == null) return null;
+        return new java.util.HashMap<>(inst.revealedSummaries);
+    }
+
+    static void onHotReloading() {
+        SystemUiGroupText inst = sInstance;
+        sInstance = null;
+        if (inst == null) return;
+        ModuleMain.runOnMainSync(inst::teardownOnMain);
+    }
+
+    static void restoreAfterHotReload(Object state) {
+        SystemUiGroupText inst = sInstance;
+        if (inst == null || !(state instanceof Map<?, ?> map)) return;
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            if (entry.getKey() instanceof String k && entry.getValue() instanceof String v) {
+                inst.revealedSummaries.put(k, v);
+            }
+        }
+    }
+
+    private void teardownOnMain() {
+        List<ViewGroup> containers = new ArrayList<>(overlays.keySet());
+        for (ViewGroup container : containers) {
+            OverlayState state = overlayFor(container);
+            if (state == null) continue;
+            try {
+                state.view.resetAllVisuals();
+                state.view.setVisibility(View.GONE);
+                container.removeView(state.view);
+            } catch (Throwable ignored) {
+            }
+        }
+        overlays.clear();
+        for (View hybrid : new ArrayList<>(hiddenHybrids)) {
+            try {
+                restoreSingleLine(hybrid);
+            } catch (Throwable ignored) {
+            }
+        }
+        hiddenHybrids.clear();
     }
 
     private SystemUiGroupText(ModuleMain module, ClassLoader loader) throws Exception {

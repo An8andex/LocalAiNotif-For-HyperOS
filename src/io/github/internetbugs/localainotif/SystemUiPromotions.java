@@ -37,6 +37,8 @@ final class SystemUiPromotions {
     private static final String SYSTEM_UI = "com.android.systemui";
     private static final String NOTIFICATION = SYSTEM_UI + ".statusbar.notification.";
     private static final String TAG = "LocalAiNotif.promotions";
+    private static volatile SystemUiPromotions sInstance;
+    private volatile boolean disposed;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final LinkedHashMap<IconKey, StatusBarNotification> icons = new LinkedHashMap<>();
     private final Method notifyAsUser;
@@ -78,10 +80,44 @@ final class SystemUiPromotions {
 
     static void install(ModuleMain module, ClassLoader loader) {
         try {
-            new SystemUiPromotions(module, loader);
+            sInstance = new SystemUiPromotions(module, loader);
         } catch (ReflectiveOperationException | RuntimeException error) {
             DiagnosticLog.xposed(module, Log.WARN, TAG, "Could not attach promotion notifications", error);
         }
+    }
+
+    static Object captureHotReloadState() {
+        SystemUiPromotions inst = sInstance;
+        if (inst == null) return null;
+        return new Object[]{
+                inst.controller,
+                inst.manager,
+                inst.tracker,
+                inst.builder,
+                inst.context,
+                inst.keyguard,
+                inst.user
+        };
+    }
+
+    static void onHotReloading() {
+        SystemUiPromotions inst = sInstance;
+        sInstance = null;
+        if (inst == null) return;
+        inst.disposed = true;
+        inst.main.removeCallbacksAndMessages(null);
+    }
+
+    static void restoreAfterHotReload(Object state) {
+        SystemUiPromotions inst = sInstance;
+        if (inst == null || !(state instanceof Object[] arr) || arr.length != 7) return;
+        if (arr[0] != null) inst.controller = arr[0];
+        if (arr[1] != null) inst.manager = arr[1];
+        if (arr[2] != null) inst.tracker = arr[2];
+        if (arr[3] != null) inst.builder = arr[3];
+        if (arr[4] instanceof Context ctx) inst.context = ctx;
+        if (arr[5] instanceof KeyguardManager kg) inst.keyguard = kg;
+        if (arr[6] instanceof UserHandle uh) inst.user = uh;
     }
 
     private SystemUiPromotions(ModuleMain module, ClassLoader loader) throws ReflectiveOperationException {

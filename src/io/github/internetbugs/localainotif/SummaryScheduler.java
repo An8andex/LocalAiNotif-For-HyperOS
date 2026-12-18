@@ -17,6 +17,7 @@ final class SummaryScheduler implements AlarmManager.OnAlarmListener {
     private final Supplier<Bundle> config;
     private final IntFunction<Runnable> prepareDispatch;
     private long readySince = -1;
+    private boolean alarmArmed;
 
     SummaryScheduler(Context context, Handler handler, Supplier<Bundle> config,
             IntFunction<Runnable> prepareDispatch) {
@@ -31,9 +32,24 @@ final class SummaryScheduler implements AlarmManager.OnAlarmListener {
         handler.post(this::schedule);
     }
 
+    void shutdown() {
+        cancelAlarmIfArmed();
+        readySince = -1;
+    }
+
     @Override
     public void onAlarm() {
+        alarmArmed = false;
         schedule();
+    }
+
+    private void cancelAlarmIfArmed() {
+        if (!alarmArmed) return;
+        alarmArmed = false;
+        try {
+            alarms.cancel(this);
+        } catch (Throwable ignored) {
+        }
     }
 
     private void schedule() {
@@ -46,7 +62,7 @@ final class SummaryScheduler implements AlarmManager.OnAlarmListener {
         long waitMillis = Math.max(0, settings.getInt(Config.KEY_WAIT_SECONDS,
                 Config.DEFAULT_WAIT_SECONDS)) * 1000L;
 
-        alarms.cancel(this);
+        cancelAlarmIfArmed();
         Runnable dispatch = prepareDispatch.apply(threshold);
         if (dispatch == null || (!screenOn && power.isInteractive())) {
             readySince = -1;
@@ -60,6 +76,7 @@ final class SummaryScheduler implements AlarmManager.OnAlarmListener {
             readySince = -1;
             dispatch.run();
         } else {
+            alarmArmed = true;
             alarms.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, due,
                     "LocalAiNotif", this, handler);
         }

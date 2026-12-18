@@ -58,6 +58,7 @@ final class SystemUiPrioritySection {
     private final Map<Object, PriorityPresentation> headers = new WeakHashMap<>();
     private final Map<ViewGroup, PrioritySectionFrame> activeFrames = new WeakHashMap<>();
     private final Set<View> touchedStacks = Collections.newSetFromMap(new WeakHashMap<>());
+    private volatile boolean disposed;
     private final NotificationPresentation presentation = new NotificationPresentation();
     private PriorityShadeRevealAnimator shadeRevealAnimator;
     private Object deferredStabilityManager;
@@ -99,6 +100,82 @@ final class SystemUiPrioritySection {
         } catch (Exception e) {
             DiagnosticLog.xposed(module, Log.ERROR, TAG, "Failed to hook priority section", e);
         }
+    }
+
+    static Object captureHotReloadState() {
+        SystemUiPrioritySection inst = sInstance;
+        if (inst == null) return null;
+        return new Object[]{
+                new ArrayList<>(inst.sectioners),
+                new ArrayList<>(inst.promoters),
+                inst.stabilityManager,
+                inst.deferredStabilityManager,
+                new ArrayList<>(inst.touchedStacks),
+                Integer.valueOf(inst.islandQuietCount)
+        };
+    }
+
+    static void onHotReloading() {
+        SystemUiPrioritySection inst = sInstance;
+        sInstance = null;
+        if (inst == null) return;
+        ModuleMain.runOnMainSync(inst::teardownOnMain);
+    }
+
+    static void restoreAfterHotReload(Object state) {
+        SystemUiPrioritySection inst = sInstance;
+        if (inst == null || !(state instanceof Object[] arr) || arr.length != 6) return;
+        if (arr[0] instanceof List<?> list) inst.sectioners.addAll(list);
+        if (arr[1] instanceof List<?> list) inst.promoters.addAll(list);
+        if (arr[2] != null) inst.stabilityManager = arr[2];
+        if (arr[3] != null) inst.deferredStabilityManager = arr[3];
+        if (arr[4] instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof View v) inst.touchedStacks.add(v);
+            }
+        }
+        if (arr[5] instanceof Integer i) inst.islandQuietCount = i;
+        ModuleMain.runOnMainSync(SystemUiPrioritySection::requestListInvalidation);
+    }
+
+    private void teardownOnMain() {
+        disposed = true;
+        for (PrioritySectionFrame frame : new ArrayList<>(activeFrames.values())) {
+            try {
+                frame.detach();
+            } catch (Throwable ignored) {
+            }
+        }
+        activeFrames.clear();
+        for (PriorityPresentation pres : new ArrayList<>(headers.values())) {
+            try {
+                pres.frame.detach();
+                if (pres.attachListener != null) {
+                    pres.header.removeOnAttachStateChangeListener(pres.attachListener);
+                }
+                if (pres.layoutListener != null) {
+                    pres.header.removeOnLayoutChangeListener(pres.layoutListener);
+                }
+                if (pres.header instanceof ViewGroup hg) {
+                    ViewGroup contents = (ViewGroup) headerContents.get(hg);
+                    if (contents != null) contents.removeAllViews();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        headers.clear();
+        for (ReducePill pill : new ArrayList<>(reducePills.values())) {
+            try {
+                if (pill.view != null && pill.view.getParent() instanceof ViewGroup parent) {
+                    parent.removeView(pill.view);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        reducePills.clear();
+        sectioners.clear();
+        promoters.clear();
+        touchedStacks.clear();
     }
 
     private SystemUiPrioritySection(ModuleMain module, ClassLoader loader) throws Exception {
@@ -1453,9 +1530,10 @@ final class SystemUiPrioritySection {
         setHeaderVisible.invoke(header, true, false);
         PrioritySectionFrame frame = new PrioritySectionFrame(header, contents, footerView, getClipHeight,
                 getClipTopAmount, getTopOverlap, getSuperAlpha, getSuperTransitionAlpha, getIsExpanded);
-        header.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+        View.OnAttachStateChangeListener attachListener = new View.OnAttachStateChangeListener() {
             @Override
             public void onViewAttachedToWindow(View view) {
+                if (disposed) return;
                 if (view.getParent() instanceof ViewGroup stack) {
                     frame.attach(stack);
                     activeFrames.put(stack, frame);
@@ -1464,18 +1542,21 @@ final class SystemUiPrioritySection {
 
             @Override
             public void onViewDetachedFromWindow(View view) {
+                if (disposed) return;
                 activeFrames.remove(frame.detach(), frame);
             }
-        });
-        header.addOnLayoutChangeListener((view, left, top, right, bottom,
+        };
+        header.addOnAttachStateChangeListener(attachListener);
+        View.OnLayoutChangeListener layoutListener = (view, left, top, right, bottom,
                 oldLeft, oldTop, oldRight, oldBottom) -> {
-            if (bottom - top == oldBottom - oldTop) return;
+            if (disposed || bottom - top == oldBottom - oldTop) return;
             try {
                 notifyHeaderHeightChanged.invoke(view, LABEL, false);
             } catch (ReflectiveOperationException e) {
                 DiagnosticLog.w(TAG, "Failed to update priority section footer height", e);
             }
-        });
+        };
+        header.addOnLayoutChangeListener(layoutListener);
 
         Object controller = Proxy.newProxyInstance(nodeControllerType.getClassLoader(),
                 new Class<?>[]{nodeControllerType}, (proxy, method, args) -> switch (method.getName()) {
@@ -1483,17 +1564,23 @@ final class SystemUiPrioritySection {
                     case "getNodeLabel", "toString" -> LABEL;
                     case "getChildCount" -> 0;
                     case "offerToKeepInParentForAnimation", "removeFromParentIfKeptForAnimation" -> false;
-                    case "onViewAdded" -> setContentVisible.invoke(header, true, false, null);
+                    case "onViewAdded" -> disposed ? null : setContentVisible.invoke(header, true, false, null);
                     case "hashCode" -> System.identityHashCode(proxy);
                     case "equals" -> proxy == args[0];
                     default -> null;
                 });
-        PriorityPresentation presentation = new PriorityPresentation(controller, header, frame);
+        PriorityPresentation presentation = new PriorityPresentation(
+                controller, header, frame, attachListener, layoutListener);
         headers.put(rootController, presentation);
         return presentation;
     }
 
-    private record PriorityPresentation(Object controller, View header, PrioritySectionFrame frame) {}
+    private record PriorityPresentation(
+            Object controller,
+            View header,
+            PrioritySectionFrame frame,
+            View.OnAttachStateChangeListener attachListener,
+            View.OnLayoutChangeListener layoutListener) {}
 
     /**
      * Apple Intelligence-inspired shared bottom Footer inside the merged Priority Notifications

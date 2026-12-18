@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.function.Consumer;
 import io.github.libxposed.api.XposedInterface.CtorInvoker;
 
@@ -37,6 +38,7 @@ final class SystemUiNotificationIcons {
     private Object nativeStore;
     private List<?> rendered = List.of();
     private Set<String> allowedVersions;
+    private final Map<Object[], Object> originalFlows = new WeakHashMap<>();
 
     SystemUiNotificationIcons(ModuleMain module, ClassLoader loader, Consumer<Context> initialize)
             throws ReflectiveOperationException {
@@ -93,6 +95,9 @@ final class SystemUiNotificationIcons {
                 try {
                     synchronized (this) {
                         Object[] inputs = (Object[]) sources.get(result);
+                        if (!originalFlows.containsKey(inputs)) {
+                            originalFlows.put(inputs, inputs[0]);
+                        }
                         if (iconFlow == null) {
                             iconFlow = newFlow.invoke(null, getValue.invoke(inputs[0]));
                             publish();
@@ -114,6 +119,38 @@ final class SystemUiNotificationIcons {
         } catch (ReflectiveOperationException error) {
             DiagnosticLog.w("LocalAiNotif", "Could not apply status bar icon filter", error);
         }
+    }
+
+    synchronized Object captureHotReloadState() {
+        return new Object[]{
+                nativeStore,
+                new ArrayList<>(rendered),
+                allowedVersions == null ? null : new ArrayList<>(allowedVersions)
+        };
+    }
+
+    synchronized void restoreHotReloadState(Object state) {
+        if (!(state instanceof Object[] arr) || arr.length != 3) return;
+        nativeStore = arr[0];
+        if (arr[1] instanceof List<?> list) rendered = new ArrayList<>(list);
+        if (arr[2] instanceof List<?> list) {
+            Set<String> restored = new HashSet<>();
+            for (Object item : list) {
+                if (item instanceof String s) restored.add(s);
+            }
+            allowedVersions = restored;
+        }
+    }
+
+    synchronized void teardown() {
+        for (Map.Entry<Object[], Object> entry : originalFlows.entrySet()) {
+            Object[] inputs = entry.getKey();
+            if (inputs != null && inputs.length > 0 && entry.getValue() != null) {
+                inputs[0] = entry.getValue();
+            }
+        }
+        originalFlows.clear();
+        iconFlow = null;
     }
 
     private void publish() throws ReflectiveOperationException {

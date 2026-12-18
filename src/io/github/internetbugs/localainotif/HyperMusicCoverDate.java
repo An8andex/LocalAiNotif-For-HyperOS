@@ -100,6 +100,18 @@ final class HyperMusicCoverDate {
         unhook(unregisterHook);
     }
 
+    synchronized void shutdown() {
+        stopped = true;
+        registering.clear();
+        try {
+            unbind();
+        } catch (Throwable ignored) {
+        }
+        registration = null;
+        unhook(registerHook);
+        unhook(unregisterHook);
+    }
+
     synchronized void enable() throws ReflectiveOperationException {
         if (enabled || stopped) return;
         enabled = true;

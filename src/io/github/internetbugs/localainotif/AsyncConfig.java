@@ -6,6 +6,7 @@ import android.os.Handler;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.function.Supplier;
 
 /** State is owned by the handler; only the provider query runs on the executor. */
@@ -58,41 +59,57 @@ final class AsyncConfig implements Supplier<Bundle> {
         });
     }
 
+    private boolean disposed;
+
     void refresh() {
+        if (disposed) return;
         handler.removeCallbacks(retry);
         if (loading) {
             dirty = true;
             return;
         }
         loading = true;
-        executor.execute(() -> {
-            Bundle result = null;
-            try {
-                result = query.get();
-            } catch (Exception e) {
-                DiagnosticLog.w(TAG, "Failed to refresh configuration", e);
-            }
-            Bundle value = result;
-            handler.post(() -> {
-                loading = false;
-                if (dirty) {
-                    dirty = false;
-                    refresh();
-                    return;
+        try {
+            executor.execute(() -> {
+                Bundle result = null;
+                try {
+                    result = query.get();
+                } catch (Exception e) {
+                    DiagnosticLog.w(TAG, "Failed to refresh configuration", e);
                 }
-                if (value == null) {
-                    handler.postDelayed(retry, RETRY_DELAYS_MS[retryIndex]);
-                    retryIndex = Math.min(retryIndex + 1, RETRY_DELAYS_MS.length - 1);
-                    return;
-                }
-                retryIndex = 0;
-                Bundle next = new Bundle(value);
-                for (Map.Entry<String, Boolean> local : localOverrides.entrySet()) {
-                    next.putBoolean(local.getKey(), local.getValue());
-                }
-                cached = next;
-                updated.run();
+                Bundle value = result;
+                handler.post(() -> {
+                    loading = false;
+                    if (disposed) return;
+                    if (dirty) {
+                        dirty = false;
+                        refresh();
+                        return;
+                    }
+                    if (value == null) {
+                        handler.postDelayed(retry, RETRY_DELAYS_MS[retryIndex]);
+                        retryIndex = Math.min(retryIndex + 1, RETRY_DELAYS_MS.length - 1);
+                        return;
+                    }
+                    retryIndex = 0;
+                    Bundle next = new Bundle(value);
+                    for (Map.Entry<String, Boolean> local : localOverrides.entrySet()) {
+                        next.putBoolean(local.getKey(), local.getValue());
+                    }
+                    cached = next;
+                    updated.run();
+                });
             });
-        });
+        } catch (RuntimeException rejected) {
+            loading = false;
+        }
+    }
+
+    void shutdown() {
+        disposed = true;
+        handler.removeCallbacks(retry);
+        if (executor instanceof ExecutorService service) {
+            service.shutdownNow();
+        }
     }
 }

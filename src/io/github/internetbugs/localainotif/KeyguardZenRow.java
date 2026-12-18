@@ -52,6 +52,28 @@ final class KeyguardZenRow {
     private static int[] cachedTrioIds;
     private boolean reduceActive;
 
+    void shutdown() {
+        View row = stockRow;
+        stockRow = null;
+        if (row != null) {
+            try {
+                ViewTreeObserver vto = row.getViewTreeObserver();
+                if (vto.isAlive()) vto.removeOnPreDrawListener(stockPreDraw);
+                row.removeOnAttachStateChangeListener(stockAttach);
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            stockPlacement.clearRowOffset();
+        } catch (Throwable ignored) {
+        }
+        try {
+            releaseCount();
+        } catch (Throwable ignored) {
+        }
+        nativeZenRows.clear();
+    }
+
     KeyguardZenRow(ModuleMain module, ClassLoader loader) throws Exception {
         // This optimized collector is shared by several flows. Branch zero is isZenModeEnabled.
         Class<?> collector = loader.loadClass("com.miui.systemui.notification.view.viewbinder."

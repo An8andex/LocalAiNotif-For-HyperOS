@@ -101,13 +101,49 @@ final class SystemUiNotificationRecap {
         RECAP
     }
 
+    private static volatile SystemUiNotificationRecap sInstance;
+
     static void install(ModuleMain module, ClassLoader loader) {
         try {
-            new SystemUiNotificationRecap(module, loader);
+            sInstance = new SystemUiNotificationRecap(module, loader);
             DiagnosticLog.xposed(module, Log.INFO, TAG, "Installed notification recap presentation");
         } catch (Exception exception) {
             DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to install notification recap presentation", exception);
         }
+    }
+
+    static Object captureHotReloadState() {
+        SystemUiNotificationRecap inst = sInstance;
+        if (inst == null) return null;
+        return new java.util.HashMap<>(inst.revealedRecaps);
+    }
+
+    static void onHotReloading() {
+        SystemUiNotificationRecap inst = sInstance;
+        sInstance = null;
+        if (inst == null) return;
+        ModuleMain.runOnMainSync(inst::teardownOnMain);
+    }
+
+    static void restoreAfterHotReload(Object state) {
+        SystemUiNotificationRecap inst = sInstance;
+        if (inst == null || !(state instanceof Map<?, ?> map)) return;
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            if (entry.getKey() instanceof String k && entry.getValue() instanceof String v) {
+                inst.revealedRecaps.put(k, v);
+            }
+        }
+    }
+
+    private void teardownOnMain() {
+        for (RowState state : new ArrayList<>(rowStates.values())) {
+            if (state == null) continue;
+            try {
+                state.clearAll();
+            } catch (Throwable ignored) {
+            }
+        }
+        rowStates.clear();
     }
 
     private SystemUiNotificationRecap(ModuleMain module, ClassLoader loader) throws Exception {

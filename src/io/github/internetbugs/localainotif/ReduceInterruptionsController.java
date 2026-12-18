@@ -31,7 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -86,7 +86,10 @@ final class ReduceInterruptionsController {
     private final PowerManager powerManager;
     private final KeyguardManager keyguardManager;
     private final Handler handler;
-    private final Executor syncExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService syncExecutor = Executors.newSingleThreadExecutor();
+    private final List<BroadcastReceiver> receivers = new ArrayList<>();
+    private KeyguardManager.KeyguardLockedStateListener keyguardListener;
+    private volatile boolean disposed;
     private final Runnable onNeedClassify;
     /** Mirrors local state into the config snapshot; returns a callback releasing that mirror after sync. */
     private final Function<Boolean, Runnable> onLocalStateMirrored;
@@ -436,9 +439,10 @@ final class ReduceInterruptionsController {
     }
 
     private void registerReceivers() {
-        context.registerReceiver(new BroadcastReceiver() {
+        BroadcastReceiver volumeReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context ignored, Intent intent) {
+                if (disposed) return;
                 try {
                     int moduleUid = context.getPackageManager().getApplicationInfo(
                             "io.github.internetbugs.localainotif", 0).uid;
@@ -493,12 +497,15 @@ final class ReduceInterruptionsController {
                     }
                 });
             }
-        }, new IntentFilter(ReduceInterruptions.ACTION_VOLUME_SHORTCUT),
+        };
+        receivers.add(volumeReceiver);
+        context.registerReceiver(volumeReceiver, new IntentFilter(ReduceInterruptions.ACTION_VOLUME_SHORTCUT),
                 null, handler, Context.RECEIVER_EXPORTED);
         // SystemUI (QuietModeTile / volume panel button) requests mode changes with optional countdown.
-        context.registerReceiver(new BroadcastReceiver() {
+        BroadcastReceiver modeReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context ignored, Intent intent) {
+                if (disposed) return;
                 int mode = intent.getIntExtra(ReduceInterruptions.EXTRA_MODE, ReduceInterruptions.MODE_OFF);
                 if (mode == ReduceInterruptions.MODE_QUERY) {
                     broadcastState(safeGetZenMode(), false, false, true);
@@ -507,24 +514,116 @@ final class ReduceInterruptionsController {
                 int duration = intent.getIntExtra(ReduceInterruptions.EXTRA_DURATION_MINUTES, KEEP_DURATION);
                 applyRequestedMode(mode, duration);
             }
-        }, new IntentFilter(ReduceInterruptions.ACTION_REQUEST_MODE),
+        };
+        receivers.add(modeReceiver);
+        context.registerReceiver(modeReceiver, new IntentFilter(ReduceInterruptions.ACTION_REQUEST_MODE),
                 "android.permission.STATUS_BAR_SERVICE", handler, Context.RECEIVER_EXPORTED);
         IntentFilter screen = new IntentFilter(Intent.ACTION_USER_PRESENT);
         screen.addAction(Intent.ACTION_SCREEN_OFF);
         screen.addAction(Intent.ACTION_SCREEN_ON);
-        context.registerReceiver(new BroadcastReceiver() {
+        BroadcastReceiver screenReceiver = new BroadcastReceiver() {
             @Override public void onReceive(Context ignored, Intent intent) {
+                if (disposed) return;
                 if (filterIcons && reduceActive && lockScreenOnly) publishIconFilter(false);
             }
-        }, screen, null, handler, Context.RECEIVER_NOT_EXPORTED);
+        };
+        receivers.add(screenReceiver);
+        context.registerReceiver(screenReceiver, screen, null, handler, Context.RECEIVER_NOT_EXPORTED);
         if (keyguardManager != null) {
             try {
-                keyguardManager.addKeyguardLockedStateListener(handler::post, locked -> {
-                    if (lockScreenOnly) onNotificationListChanged();
-                });
+                KeyguardManager.KeyguardLockedStateListener listener = locked -> {
+                    if (!disposed && lockScreenOnly) onNotificationListChanged();
+                };
+                keyguardManager.addKeyguardLockedStateListener(handler::post, listener);
+                keyguardListener = listener;
             } catch (RuntimeException error) {
                 DiagnosticLog.w(TAG, "Keyguard listener unavailable, using screen broadcasts", error);
             }
+        }
+    }
+
+    Bundle exportHotReloadState() {
+        Bundle state = new Bundle();
+        state.putBoolean("reduce_active", reduceActive);
+        state.putBoolean("lock_screen_only", lockScreenOnly);
+        state.putBoolean("filter_icons", filterIcons);
+        state.putBoolean("normal_sounds", normalSounds);
+        state.putBoolean("config_initialized", configInitialized);
+        state.putLong("reduce_deadline", reduceDeadline);
+        state.putBoolean("volume_shortcut_visible", volumeShortcutVisible);
+        state.putLong("alert_seq_gen", alertSeqGen.get());
+        putStringMap(state, "pre_existing", preExistingFingerprints);
+        putStringMap(state, "resolved", resolvedFingerprints);
+        synchronized (lock) {
+            putStringMap(state, "granted_icons", grantedIconVersions);
+        }
+        return state;
+    }
+
+    void restoreHotReloadState(Bundle state) {
+        if (state == null) return;
+        reduceActive = state.getBoolean("reduce_active", false);
+        lockScreenOnly = state.getBoolean("lock_screen_only", Config.DEFAULT_REDUCE_LOCK_SCREEN_ONLY);
+        filterIcons = state.getBoolean("filter_icons", false);
+        normalSounds = state.getBoolean("normal_sounds", false);
+        configInitialized = state.getBoolean("config_initialized", false);
+        reduceDeadline = state.getLong("reduce_deadline", 0L);
+        volumeShortcutVisible = state.getBoolean("volume_shortcut_visible", Config.DEFAULT_REDUCE_VOLUME_SHORTCUT);
+        long savedSeq = state.getLong("alert_seq_gen", 1L);
+        if (savedSeq > alertSeqGen.get()) alertSeqGen.set(savedSeq);
+        readStringMap(state, "pre_existing", preExistingFingerprints);
+        readStringMap(state, "resolved", resolvedFingerprints);
+        synchronized (lock) {
+            readStringMap(state, "granted_icons", grantedIconVersions);
+        }
+        if (reduceActive && reduceDeadline > 0L) {
+            scheduleReduceDeadline(reduceDeadline);
+        }
+    }
+
+    void shutdown() {
+        disposed = true;
+        handler.removeCallbacks(deadlineExpiryRunnable);
+        for (BroadcastReceiver receiver : receivers) {
+            try {
+                context.unregisterReceiver(receiver);
+            } catch (Throwable ignored) {
+            }
+        }
+        receivers.clear();
+        KeyguardManager.KeyguardLockedStateListener listener = keyguardListener;
+        keyguardListener = null;
+        if (keyguardManager != null && listener != null) {
+            try {
+                keyguardManager.removeKeyguardLockedStateListener(listener);
+            } catch (Throwable ignored) {
+            }
+        }
+        syncExecutor.shutdownNow();
+    }
+
+    private static void putStringMap(Bundle out, String prefix, Map<String, String> map) {
+        if (map.isEmpty()) return;
+        ArrayList<String> keys = new ArrayList<>(map.size());
+        ArrayList<String> values = new ArrayList<>(map.size());
+        for (Map.Entry<String, String> entry : map.entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null) {
+                keys.add(entry.getKey());
+                values.add(entry.getValue());
+            }
+        }
+        if (!keys.isEmpty()) {
+            out.putStringArrayList(prefix + "_keys", keys);
+            out.putStringArrayList(prefix + "_vals", values);
+        }
+    }
+
+    private static void readStringMap(Bundle in, String prefix, Map<String, String> target) {
+        ArrayList<String> keys = in.getStringArrayList(prefix + "_keys");
+        ArrayList<String> values = in.getStringArrayList(prefix + "_vals");
+        if (keys == null || values == null || keys.size() != values.size()) return;
+        for (int i = 0; i < keys.size(); i++) {
+            target.put(keys.get(i), values.get(i));
         }
     }
 

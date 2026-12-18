@@ -13,7 +13,7 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
-import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -257,8 +257,11 @@ final class GlowStyle {
     private static volatile boolean sXiaoAi = Config.isXiaoAiGlow(Config.DEFAULT_GLOW_STYLE);
     private static final AtomicBoolean sSystemUiInitialized = new AtomicBoolean(false);
     private static final Handler sMainHandler = new Handler(Looper.getMainLooper());
-    private static final Executor sIoExecutor = Executors.newSingleThreadExecutor();
+    private static final ExecutorService sIoExecutor = Executors.newSingleThreadExecutor();
     private static final List<WeakReference<Runnable>> sListeners = new ArrayList<>();
+    private static volatile Context sReceiverCtx;
+    private static volatile BroadcastReceiver sReceiver;
+    private static volatile boolean sDisposed;
 
     private GlowStyle() {}
 
@@ -337,36 +340,73 @@ final class GlowStyle {
         Context app = context.getApplicationContext();
         if (app == null) app = context;
         final Context receiverCtx = app;
+        sReceiverCtx = receiverCtx;
         try {
             DiagnosticLog.installDumpReceiverOnce(receiverCtx, "com.android.systemui");
             IntentFilter filter = new IntentFilter(Config.ACTION_GLOW_STYLE_CHANGED);
-            receiverCtx.registerReceiver(new BroadcastReceiver() {
+            BroadcastReceiver receiver = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context ctx, Intent intent) {
-                    if (intent == null) return;
+                    if (sDisposed || intent == null) return;
                     String raw = intent.getStringExtra(Config.KEY_GLOW_STYLE);
                     if (raw != null) {
                         DiagnosticLog.i(TAG, "Live glow style switched to: " + raw);
                         setCurrent(raw);
                     }
                 }
-            }, filter, null, sMainHandler, Context.RECEIVER_EXPORTED);
+            };
+            sReceiver = receiver;
+            receiverCtx.registerReceiver(receiver, filter, null, sMainHandler, Context.RECEIVER_EXPORTED);
         } catch (Throwable t) {
             DiagnosticLog.w(TAG, "Failed to register glow style receiver", t);
         }
 
-        sIoExecutor.execute(() -> {
-            try {
-                Bundle cfg = ModuleMain.callProvider(receiverCtx, "get_config", null);
-                if (cfg != null && cfg.containsKey(Config.KEY_GLOW_STYLE)) {
-                    String raw = cfg.getString(Config.KEY_GLOW_STYLE, Config.DEFAULT_GLOW_STYLE);
-                    DiagnosticLog.i(TAG, "Loaded initial glow style: " + raw);
-                    setCurrent(raw);
+        try {
+            sIoExecutor.execute(() -> {
+                if (sDisposed) return;
+                try {
+                    Bundle cfg = ModuleMain.callProvider(receiverCtx, "get_config", null);
+                    if (!sDisposed && cfg != null && cfg.containsKey(Config.KEY_GLOW_STYLE)) {
+                        String raw = cfg.getString(Config.KEY_GLOW_STYLE, Config.DEFAULT_GLOW_STYLE);
+                        DiagnosticLog.i(TAG, "Loaded initial glow style: " + raw);
+                        setCurrent(raw);
+                    }
+                } catch (Throwable t) {
+                    DiagnosticLog.w(TAG, "Failed to load initial glow style", t);
                 }
-            } catch (Throwable t) {
-                DiagnosticLog.w(TAG, "Failed to load initial glow style", t);
+            });
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    static Object captureHotReloadState() {
+        return new Object[]{sReceiverCtx, Boolean.valueOf(sXiaoAi)};
+    }
+
+    static void onHotReloading() {
+        sDisposed = true;
+        Context ctx = sReceiverCtx;
+        BroadcastReceiver receiver = sReceiver;
+        sReceiver = null;
+        if (ctx != null && receiver != null) {
+            try {
+                ctx.unregisterReceiver(receiver);
+            } catch (Throwable ignored) {
             }
-        });
+        }
+        synchronized (sListeners) {
+            sListeners.clear();
+        }
+        sMainHandler.removeCallbacksAndMessages(null);
+        sIoExecutor.shutdownNow();
+        sSystemUiInitialized.set(false);
+    }
+
+    static void restoreAfterHotReload(Object state) {
+        if (state instanceof Object[] arr && arr.length == 2) {
+            if (arr[1] instanceof Boolean b) sXiaoAi = b;
+            if (arr[0] instanceof Context ctx) initInSystemUi(ctx);
+        }
     }
 
     static RuntimeShader createPriorityCardGlowShader() {

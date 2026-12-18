@@ -313,6 +313,48 @@ final class PriorityGroups {
         return SystemClock.uptimeMillis() - group.requestedAt >= POST_TIMEOUT_MS;
     }
 
+    android.os.Bundle exportHotReloadState() {
+        android.os.Bundle state = new android.os.Bundle();
+        synchronized (lock) {
+            if (!nativeGroups.isEmpty()) {
+                ArrayList<String> keys = new ArrayList<>(nativeGroups.size());
+                ArrayList<String> overrides = new ArrayList<>(nativeGroups.size());
+                for (Map.Entry<String, NativeGroup> entry : nativeGroups.entrySet()) {
+                    if (entry.getValue().override != null) {
+                        keys.add(entry.getKey());
+                        overrides.add(entry.getValue().override);
+                    }
+                }
+                if (!keys.isEmpty()) {
+                    state.putStringArrayList("native_keys", keys);
+                    state.putStringArrayList("native_overrides", overrides);
+                }
+            }
+        }
+        return state;
+    }
+
+    void restoreHotReloadState(android.os.Bundle state) {
+        if (state == null) return;
+        ArrayList<String> keys = state.getStringArrayList("native_keys");
+        ArrayList<String> overrides = state.getStringArrayList("native_overrides");
+        if (keys == null || overrides == null || keys.size() != overrides.size()) return;
+        synchronized (lock) {
+            for (int i = 0; i < keys.size(); i++) {
+                String key = keys.get(i);
+                Object record = recordsByKey.get(key);
+                if (record == null) continue;
+                try {
+                    StatusBarNotification sbn = sbn(record);
+                    if (sbn != null) {
+                        nativeGroups.put(key, new NativeGroup(sbn, overrides.get(i)));
+                    }
+                } catch (ReflectiveOperationException ignored) {
+                }
+            }
+        }
+    }
+
     private record App(int user, String pkg, String groupKey) {
         static App of(StatusBarNotification sbn) {
             return new App(sbn.getUserId(), sbn.getPackageName(), PriorityNotification.groupKey(sbn));

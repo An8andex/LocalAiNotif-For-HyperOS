@@ -41,8 +41,11 @@ final class NotificationSummaries {
             Comparator.comparingLong((Entry entry) -> entry.when)
                     .thenComparing(entry -> entry.sbn.getKey());
     private final ExecutorService executor = Executors.newFixedThreadPool(3);
+    private final HandlerThread workerThread;
     private final Context context;
     private final Handler handler;
+    private final List<BroadcastReceiver> receivers = new ArrayList<>();
+    private volatile boolean disposed;
     private final Object service;
     private final Object lock;
     private final Object listeners;
@@ -156,9 +159,9 @@ final class NotificationSummaries {
             DiagnosticLog.w(TAG, "Failed to set up native priority groups", e);
         }
         priorityGroups = grouping;
-        HandlerThread worker = new HandlerThread("LocalAiNotif-notifications");
-        worker.start();
-        handler = new Handler(worker.getLooper());
+        workerThread = new HandlerThread("LocalAiNotif-notifications");
+        workerThread.start();
+        handler = new Handler(workerThread.getLooper());
         ReduceInterruptionsController reduce = null;
         try {
             reduce = new ReduceInterruptionsController(module, context, service, loader,
@@ -177,9 +180,10 @@ final class NotificationSummaries {
         filter.addAction(android.content.Intent.ACTION_USER_UNLOCKED);
         filter.addAction(Config.ACTION_CONFIG_CHANGED);
         filter.addAction(Config.ACTION_PING_SYSTEM_HOOK);
-        context.registerReceiver(new android.content.BroadcastReceiver() {
+        BroadcastReceiver systemReceiver = new android.content.BroadcastReceiver() {
             @Override
             public void onReceive(Context context, android.content.Intent intent) {
+                if (disposed) return;
                 String action = intent.getAction();
                 if (Config.ACTION_PING_SYSTEM_HOOK.equals(action)) {
                     reportHookActiveAsync();
@@ -193,9 +197,12 @@ final class NotificationSummaries {
                     refresh();
                 }
             }
-        }, filter, null, handler, Context.RECEIVER_EXPORTED);
-        context.registerReceiver(new BroadcastReceiver() {
+        };
+        receivers.add(systemReceiver);
+        context.registerReceiver(systemReceiver, filter, null, handler, Context.RECEIVER_EXPORTED);
+        BroadcastReceiver presentedReceiver = new BroadcastReceiver() {
             @Override public void onReceive(Context ignored, Intent intent) {
+                if (disposed) return;
                 ArrayList<String> keys = intent.getStringArrayListExtra(NotificationPresentation.KEYS);
                 long[] times = intent.getLongArrayExtra(NotificationPresentation.TIMES);
                 if (keys == null || times == null || keys.size() != times.length) return;
@@ -214,26 +221,115 @@ final class NotificationSummaries {
                 }
                 refresh();
             }
-        }, new IntentFilter(NotificationPresentation.ACTION), "android.permission.STATUS_BAR_SERVICE",
+        };
+        receivers.add(presentedReceiver);
+        context.registerReceiver(presentedReceiver, new IntentFilter(NotificationPresentation.ACTION), "android.permission.STATUS_BAR_SERVICE",
                 handler, Context.RECEIVER_EXPORTED);
         handler.post(this.config::refresh);
         reportHookActiveAsync();
     }
 
-    private void reportHookActiveAsync() {
-        executor.execute(() -> {
+    Bundle exportHotReloadState() {
+        Bundle state = new Bundle();
+        synchronized (lock) {
+            if (!presented.isEmpty()) {
+                ArrayList<String> keys = new ArrayList<>(presented.size());
+                long[] times = new long[presented.size()];
+                int idx = 0;
+                for (Map.Entry<String, Long> entry : presented.entrySet()) {
+                    if (entry.getKey() != null && entry.getValue() != null) {
+                        keys.add(entry.getKey());
+                        times[idx++] = entry.getValue();
+                    }
+                }
+                if (idx > 0) {
+                    if (idx < times.length) {
+                        times = java.util.Arrays.copyOf(times, idx);
+                    }
+                    state.putStringArrayList("presented_keys", keys);
+                    state.putLongArray("presented_times", times);
+                }
+            }
+        }
+        if (priorityGroups != null) {
+            state.putBundle("priority_groups", priorityGroups.exportHotReloadState());
+        }
+        if (reduceController != null) {
+            state.putBundle("reduce_controller", reduceController.exportHotReloadState());
+        }
+        return state;
+    }
+
+    void restoreHotReloadState(Bundle state) {
+        if (state == null) return;
+        ArrayList<String> keys = state.getStringArrayList("presented_keys");
+        long[] times = state.getLongArray("presented_times");
+        if (keys != null && times != null && keys.size() == times.length) {
+            synchronized (lock) {
+                for (int i = 0; i < keys.size(); i++) {
+                    presented.put(keys.get(i), times[i]);
+                }
+            }
+        }
+        if (priorityGroups != null) {
+            priorityGroups.restoreHotReloadState(state.getBundle("priority_groups"));
+        }
+        if (reduceController != null) {
+            reduceController.restoreHotReloadState(state.getBundle("reduce_controller"));
+        }
+    }
+
+    void shutdown() {
+        disposed = true;
+        try {
+            scheduler.shutdown();
+        } catch (Throwable ignored) {
+        }
+        if (reduceController != null) {
             try {
-                Bundle info = new Bundle();
-                info.putInt(Config.KEY_SYSTEM_HOOK_VERSION_CODE, Config.MODULE_VERSION_CODE);
-                info.putString(Config.KEY_SYSTEM_HOOK_FRAMEWORK, frameworkSummary);
-                context.getContentResolver().call(
-                        Uri.parse("content://" + Config.AUTHORITY),
-                        Config.METHOD_REPORT_HOOK_ACTIVE,
-                        "system",
-                        info);
+                reduceController.shutdown();
             } catch (Throwable ignored) {
             }
-        });
+        }
+        for (BroadcastReceiver receiver : receivers) {
+            try {
+                context.unregisterReceiver(receiver);
+            } catch (Throwable ignored) {
+            }
+        }
+        receivers.clear();
+        if (keepAliveBound) {
+            keepAliveBound = false;
+            try {
+                context.unbindService(keepAliveConnection);
+            } catch (Throwable ignored) {
+            }
+        }
+        handler.removeCallbacksAndMessages(null);
+        config.shutdown();
+        executor.shutdownNow();
+        workerThread.quitSafely();
+    }
+
+    private void reportHookActiveAsync() {
+        if (disposed) return;
+        try {
+            executor.execute(() -> {
+                if (disposed) return;
+                try {
+                    Bundle info = new Bundle();
+                    info.putInt(Config.KEY_SYSTEM_HOOK_VERSION_CODE, Config.MODULE_VERSION_CODE);
+                    info.putString(Config.KEY_SYSTEM_HOOK_FRAMEWORK, frameworkSummary);
+                    context.getContentResolver().call(
+                            Uri.parse("content://" + Config.AUTHORITY),
+                            Config.METHOD_REPORT_HOOK_ACTIVE,
+                            "system",
+                            info);
+                } catch (Throwable ignored) {
+                }
+            });
+        } catch (RuntimeException ignored) {
+        }
     }
 
     private static String formatFrameworkSummary(ModuleMain module) {
@@ -256,12 +352,13 @@ final class NotificationSummaries {
     }
 
     void refresh() {
+        if (disposed) return;
         listRevision.incrementAndGet();
         if (reduceController != null) reduceController.onNotificationListChanged();
         if (refreshPending.compareAndSet(false, true)) {
             handler.postDelayed(() -> {
                 refreshPending.set(false);
-                schedulerRefresh();
+                if (!disposed) schedulerRefresh();
             }, 150);
         }
     }
@@ -283,7 +380,7 @@ final class NotificationSummaries {
     }
 
     private void schedulerRefresh() {
-        if (!configReady) return;
+        if (disposed || !configReady) return;
         Bundle currentSettings = settings();
         updateModelKeepAlive(shouldKeepModelAlive(currentSettings));
         boolean enabled = currentSettings.getBoolean(Config.KEY_PRIORITY_ENABLED, Config.DEFAULT_PRIORITY_ENABLED);
