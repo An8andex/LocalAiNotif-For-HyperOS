@@ -170,7 +170,7 @@ final class KeyguardRowTrace {
         if (!(root instanceof ViewGroup group)) return null;
         for (int i = 0; i < group.getChildCount(); i++) {
             View child = group.getChildAt(i);
-            if (child.getId() != 0) {
+            if (child.getId() != View.NO_ID && child.getId() != 0) {
                 try {
                     String name = child.getResources().getResourceEntryName(child.getId());
                     boolean zen = name.contains("zen");

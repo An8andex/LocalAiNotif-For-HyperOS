@@ -14,29 +14,12 @@ import java.util.WeakHashMap;
 
 import io.github.libxposed.api.XposedInterface.Invoker;
 
-/** Controls only the DND part of HyperOS's keyguard notification-count row. */
+/** Integrates Reduce Interruptions with the native HyperOS keyguard notification count. */
 final class KeyguardZenRow {
     private static final String TAG = "LocalAiNotif";
     private final KeyguardRowTrace trace = KeyguardRowTrace.ENABLED ? new KeyguardRowTrace() : null;
     private final Invoker<?, Method> render;
     private final Set<Object> nativeZenRows = Collections.newSetFromMap(new WeakHashMap<>());
-    /** Rows carrying the divider-shift detach reset (weak, so recycled rows drop out). */
-    private final Set<View> shiftRows = Collections.newSetFromMap(new WeakHashMap<>());
-    /** A recycled row must not inherit our divider shift: zero it the moment the row detaches. */
-    private final View.OnAttachStateChangeListener dividerDetachReset =
-            new View.OnAttachStateChangeListener() {
-                @Override
-                public void onViewAttachedToWindow(View view) {
-                    // Nothing to do: the next suppressed measure re-zeroes it.
-                }
-
-                @Override
-                public void onViewDetachedFromWindow(View view) {
-                    view.removeOnAttachStateChangeListener(this);
-                    shiftRows.remove(view);
-                    resetDividerShift(view);
-                }
-            };
     private volatile WeakReference<View> rowRef;
     private View stockRow;
     private final LockIslandPlacement stockPlacement = new LockIslandPlacement();
@@ -55,6 +38,7 @@ final class KeyguardZenRow {
     private Method shrinkMethod;
     private boolean shrinkProbed;
     private static volatile boolean collapseInstalled;
+    private static final String[] TRIO_FIELDS = {"zenView", "dividingLine", "notificationCountView"};
     private static int[] cachedTrioIds;
     private boolean reduceActive;
 
@@ -100,9 +84,6 @@ final class KeyguardZenRow {
             return chain.proceed();
         });
         try {
-            // Community-standard measure-time fix: the row hand-measures its three children and
-            // keeps the slot of suppressed (GONE) ones, so collapse the suppressed zen slot
-            // after the origin.
             Class<?> rowClass = loader.loadClass("com.miui.systemui.notification.view"
                     + ".NotificationNumStateView");
             Method onMeasure = rowClass.getDeclaredMethod("onMeasure", int.class, int.class);
@@ -130,8 +111,6 @@ final class KeyguardZenRow {
         if (active == reduceActive) return;
         reduceActive = active;
         if (active) stockPlacement.clearRowOffset();
-        // Reduce off returns the official separator to its own seat.
-        if (!active) resetDividerShift(capturedRow());
         for (Object row : nativeZenRows) {
             try {
                 // Branch zero updates the view, posts its native animation and returns Unit synchronously.
@@ -196,108 +175,54 @@ final class KeyguardZenRow {
         return row == null ? null : findTrio(row)[1];
     }
 
-    /** Zeroes the user-approved divider shift so the official separator seat returns. */
-    private static void resetDividerShift(View row) {
-        if (row == null) return;
-        View divider = findTrio(row)[1];
-        if (divider != null && divider.getTranslationX() != 0f) divider.setTranslationX(0f);
-    }
-
     /** True once the NotificationNumStateView.onMeasure slot-collapse hook is registered. */
     static boolean isCollapseHookInstalled() {
         return collapseInstalled;
     }
 
     /**
-     * Collapses ONLY the suppressed zen slot (trio[0]) to zero width and shrinks the row so
-     * the count closes the DND gap. The divider is never collapsed: its official measure is
-     * what keeps the "减少干扰 ｜ N个通知" separator and its 10dp spacing intact. The count
-     * view is NEVER collapsed either: when hidden its text is empty anyway, and during its
-     * fade-in animation isShown() reads false while the laid-out width stays live - collapsing
-     * that transient state bakes a zero width the origin will not re-measure ("flashes then
-     * vanishes"). The device log (09:21) proves official suppression parks zen in INVISIBLE,
-     * never GONE; when reduce turns off zen flips VISIBLE, the row requests layout and the
-     * next origin onMeasure restores the width naturally - nothing stays baked.
-     * The only writes in this hook are the four user-approved restores of the official divider
-     * (visibility, glyph, alpha/scale and the stale-translation reset on trio[1]) plus the
-     * user-approved count translationX reset on trio[2]; zen stays write-free.
+     * HyperOS measures the invisible zen slot. Collapse it after native measurement,
+     * preserving the divider padding and the count width even during a fade-in.
      */
     private void closeSuppressedSlots(View row) {
-        // A fading or GONE row would get width~0 baked into its measurement and the origin
-        // skips relayouts while its specs stay unchanged, stranding the count at zero width.
         if (!row.isShown()) return;
         View[] trio = findTrio(row);
         View zen = trio[0];
-        View divider = trio[1];
-        View count = trio[2];
-        // Official suppression parks zen in INVISIBLE (device log 09:21). A VISIBLE zen means
-        // the official DND state owns the row, so this hook must not write anything.
         if (zen == null || zen.getVisibility() == View.VISIBLE) return;
-        int removed = 0;
-        if (zen.getMeasuredWidth() > 0) {
-            try {
-                int width = zen.getMeasuredWidth();
-                zen.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.EXACTLY),
-                        View.MeasureSpec.makeMeasureSpec(zen.getMeasuredHeight(),
-                                View.MeasureSpec.EXACTLY));
-                removed = width;
-            } catch (RuntimeException error) {
-                // One hostile child must never crash systemui from inside a hook.
-                DiagnosticLog.w(TAG, "Failed to collapse suppressed slot", error);
-            }
-        }
-        // User-approved exception to the zero-write rule: rather than faking a separator, put
-        // the official divider itself back VISIBLE after the system parked it with zen. Guarded
-        // by the suppressed-zen check above and by the visibility test, so a settled divider
-        // costs no extra call. Reduce off never reaches this method, so the system owns the
-        // divider again.
-        if (divider != null && divider.getVisibility() != View.VISIBLE) {
-            divider.setVisibility(View.VISIBLE);
-        }
-        // Second user-approved divider restore: the system also blanks the glyph while zen is
-        // suppressed (device log 09:41: w=69, text empty, official dividing_line = "|"), which
-        // leaves an empty 69px strip. Own guard, not the visibility one, so a later re-blank is
-        // refilled on the next measure; when "|" is already there this costs one read. Official
-        // glyph, width and padding are inherited untouched; reduce off never reaches this method.
-        if (divider instanceof TextView text && text.getText().toString().trim().isEmpty()) {
-            text.setText("|");
-        }
-        // Third user-approved divider restore: the system parks the separator at alpha 0 /
-        // scale 0.85 (official hidden state per the MiuiSystemUI report), so VISIBLE alone still
-        // draws nothing. Official show target is alpha 0.99 / scale 1.0; wave 18 blocks the hide
-        // path, so aligning the show values is enough. Same suppressed-zen guard; each write is
-        // skipped once the value matches.
-        if (divider != null) {
-            if (divider.getAlpha() != 0.99f) divider.setAlpha(0.99f);
-            if (divider.getScaleX() != 1f) divider.setScaleX(1f);
-            if (divider.getScaleY() != 1f) divider.setScaleY(1f);
-            // Wave-19 offset retracted: the "+5.33dp divider shift" came from a 74/11 px reading
-            // polluted by water-surface glare. Truth source = zoomed 10:28 official sample:
-            // the bar reads balanced because the divider itself carries 10dp (30px) padding per
-            // side, so the official seat needs no shift - this write only clears a stale value.
-            if (divider.getTranslationX() != 0f) divider.setTranslationX(0f);
-            if (shiftRows.add(row)) row.addOnAttachStateChangeListener(dividerDetachReset);
-        }
-        // User-approved count write (translationX only): the official count-only branch parks
-        // count.tx at -count.getLeft()/2 (-34.5px once zen is collapsed to 0), which centres the
-        // count alone. The group centre is our row slide's job, so cancel that leftover every
-        // measure instead of letting it shift the composite left.
+
+        restoreDivider(trio[1]);
+        // The system centres a lone count by translating it left by half its start offset.
+        View count = trio[2];
         if (count != null && count.getTranslationX() != 0f) count.setTranslationX(0f);
-        if (removed <= 0) return;
+
+        int width = zen.getMeasuredWidth();
+        if (width <= 0) return;
         try {
             if (!shrinkProbed) {
-                // Resolved once; a null outcome stays cached (fail-closed probe).
                 shrinkProbed = true;
                 shrinkMethod = ModuleMain.findMethod(row.getClass(), "setMeasuredDimension",
                         int.class, int.class);
             }
-            Method shrink = shrinkMethod;
-            if (shrink == null) return;
-            shrink.invoke(row, Math.max(0, row.getMeasuredWidth() - removed),
-                    row.getMeasuredHeight());
+            if (shrinkMethod == null) return;
+            zen.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(zen.getMeasuredHeight(), View.MeasureSpec.EXACTLY));
+            shrinkMethod.invoke(row, Math.max(0, row.getMeasuredWidth() - width), row.getMeasuredHeight());
         } catch (ReflectiveOperationException | RuntimeException error) {
-            DiagnosticLog.w(TAG, "Could not shrink keyguard DND row slots", error);
+            DiagnosticLog.w(TAG, "Could not collapse the keyguard DND slot", error);
         }
+    }
+
+    private static void restoreDivider(View divider) {
+        if (divider == null) return;
+        // HyperOS can blank the separator and leave it scaled down after hiding zen.
+        if (divider.getVisibility() != View.VISIBLE) divider.setVisibility(View.VISIBLE);
+        if (divider instanceof TextView text && text.getText().toString().trim().isEmpty()) {
+            text.setText("|");
+        }
+        if (divider.getAlpha() != 0.99f) divider.setAlpha(0.99f);
+        if (divider.getScaleX() != 1f) divider.setScaleX(1f);
+        if (divider.getScaleY() != 1f) divider.setScaleY(1f);
+        if (divider.getTranslationX() != 0f) divider.setTranslationX(0f);
     }
 
     private void hookLayoutTrace(ModuleMain module, Class<?> rowClass) {
@@ -351,12 +276,7 @@ final class KeyguardZenRow {
         }
     }
 
-    /**
-     * Loose resolve of animateUpdateViewVisibility(View, ?, float, float, float, boolean,
-     * boolean) - the community-proven 7-arg shape. The reverse-engineering report fixes the
-     * real owner at com.miui.systemui.notification.ext.NumStateViewAnimateExt, tried first;
-     * the older guessed packages stay as harmless fallbacks, then the row's nested classes.
-     */
+    /** ROMs place the animation helper in different packages or inside the count view. */
     private static Method resolveAnimate(ClassLoader loader, Class<?> rowClass) {
         String[] candidates = {
                 "com.miui.systemui.notification.ext.NumStateViewAnimateExt",
@@ -385,7 +305,6 @@ final class KeyguardZenRow {
         return findAnimateShape(rowClass);
     }
 
-    /** Matches by parameter count + the community shape, never by exact class identity. */
     private static Method findAnimateShape(Class<?> cls) {
         Class<?> current = cls;
         while (current != null) {
@@ -426,10 +345,7 @@ final class KeyguardZenRow {
         }
         for (int i = 0; i < trio.length; i++) {
             if (ids[i] != 0) trio[i] = row.findViewById(ids[i]);
-        }
-        String[] fields = {"zenView", "dividingLine", "notificationCountView"};
-        for (int i = 0; i < trio.length; i++) {
-            if (trio[i] == null) trio[i] = byField(row, fields[i]);
+            if (trio[i] == null) trio[i] = byField(row, TRIO_FIELDS[i]);
         }
         // Positional mode identifies only the first two; the count stays null by design.
         if (row instanceof ViewGroup group && (trio[0] == null || trio[1] == null)) {
