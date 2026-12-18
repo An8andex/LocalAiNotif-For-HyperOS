@@ -10,7 +10,11 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.TextUtils;
+import android.view.View;
+import android.view.ViewGroup;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 
 import io.github.libxposed.api.XposedInterface.HookHandle;
@@ -20,6 +24,7 @@ final class HyperMusicCoverDate {
     private static final String ZEN_MODE = "zen_mode";
     private static final Uri ZEN = Settings.Global.getUriFor(ZEN_MODE);
     private static volatile BroadcastReceiver islandScreenReceiver;
+    private static volatile WeakReference<View> existingIsland = new WeakReference<>(null);
     private final ThreadLocal<ContentResolver> dateRead = new ThreadLocal<>();
     private volatile ContentObserver dateObserver;
     private HookHandle onChangeHook;
@@ -36,6 +41,7 @@ final class HyperMusicCoverDate {
                     && filter.hasAction(Intent.ACTION_SCREEN_OFF) && chain.getArg(0) instanceof BroadcastReceiver receiver
                     && receiver != islandScreenReceiver && isMusicCoverObject(receiver)) {
                 islandScreenReceiver = receiver;
+                existingIsland.clear();
                 main.post(SystemUiPrioritySection::requestListInvalidation);
             }
             return result;
@@ -67,7 +73,25 @@ final class HyperMusicCoverDate {
     }
 
     static boolean isModuleLoaded() {
-        return islandScreenReceiver != null;
+        if (islandScreenReceiver != null) return true;
+        View island = existingIsland.get();
+        return island != null && island.isAttachedToWindow();
+    }
+
+    // On a cold boot the island receiver can be registered before settings become
+    // accessible. Recognize the same root child used for placement, even while hidden.
+    static boolean hasIsland(View row) {
+        if (isModuleLoaded()) return true;
+        if (!row.isAttachedToWindow() || !(row.getRootView() instanceof ViewGroup root)) return false;
+        for (int i = 0; i < root.getChildCount(); i++) {
+            View child = root.getChildAt(i);
+            if (TextUtils.equals("锁屏超级岛", child.getContentDescription()) && isMusicCoverObject(child)) {
+                existingIsland = new WeakReference<>(child);
+                row.post(SystemUiPrioritySection::requestListInvalidation);
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isMusicCoverObject(Object callback) {

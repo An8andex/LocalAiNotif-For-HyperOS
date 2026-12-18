@@ -93,7 +93,7 @@ final class SystemUiPrioritySection {
 
     static void install(ModuleMain module, ClassLoader loader) {
         try {
-            new SystemUiPrioritySection(module, loader);
+            sInstance = new SystemUiPrioritySection(module, loader);
             DiagnosticLog.xposed(module, Log.INFO, TAG, "Hooked priority section for lockscreen and notification shade");
         } catch (Exception e) {
             DiagnosticLog.xposed(module, Log.ERROR, TAG, "Failed to hook priority section", e);
@@ -101,7 +101,6 @@ final class SystemUiPrioritySection {
     }
 
     private SystemUiPrioritySection(ModuleMain module, ClassLoader loader) throws Exception {
-        sInstance = this;
         Class<?> builder = loader.loadClass(COLLECTION + "ShadeListBuilder");
         Class<?> pipelineEntry = loader.loadClass(COLLECTION + "PipelineEntry");
         Class<?> section = loader.loadClass(COLLECTION + "listbuilder.NotifSection");
@@ -242,24 +241,30 @@ final class SystemUiPrioritySection {
             DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to hook priority gesture handling", e);
         }
         try {
-            new LockscreenRevealGesture(module, loader);
-        } catch (ReflectiveOperationException e) {
-            DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to hook lockscreen reveal gesture", e);
-        }
-        try {
-            hookIslandQuietFilter(module, loader, builder);
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            DiagnosticLog.xposed(module, Log.WARN, TAG, "Could not connect to the keyguard island filter", e);
-        }
-        try {
             shadeRevealAnimator = new PriorityShadeRevealAnimator(module, loader, stack);
         } catch (ReflectiveOperationException | RuntimeException e) {
             DiagnosticLog.xposed(module, Log.ERROR, TAG, "Failed to hook priority shade reveal animator", e);
         }
     }
 
-    private void hookIslandQuietFilter(ModuleMain module, ClassLoader loader, Class<?> builder)
+    static void installReduceLockscreen(ModuleMain module, ClassLoader loader) {
+        SystemUiPrioritySection section = sInstance;
+        if (section == null) return;
+        try {
+            new LockscreenRevealGesture(module, loader);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to hook lockscreen reveal gesture", e);
+        }
+        try {
+            section.hookIslandQuietFilter(module, loader);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            DiagnosticLog.xposed(module, Log.WARN, TAG, "Could not connect to the keyguard island filter", e);
+        }
+    }
+
+    private void hookIslandQuietFilter(ModuleMain module, ClassLoader loader)
             throws ReflectiveOperationException {
+        Class<?> builder = loader.loadClass(COLLECTION + "ShadeListBuilder");
         Class<?> keyguard = loader.loadClass(COORDINATOR + "KeyguardCoordinator$notifFilter$1");
         Class<?> notifFilter = loader.loadClass(COLLECTION + "listbuilder.pluggable.NotifFilter");
         Field finalizeFilters = requireField(builder, "mNotifFinalizeFilters");

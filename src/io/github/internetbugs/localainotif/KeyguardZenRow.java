@@ -122,7 +122,7 @@ final class KeyguardZenRow {
     }
 
     private void watchStockRow(View row) {
-        if (stockRow == row || !HyperMusicCoverDate.isModuleLoaded()) return;
+        if (stockRow == row || !HyperMusicCoverDate.hasIsland(row)) return;
         if (stockRow != null) {
             stockRow.getViewTreeObserver().removeOnPreDrawListener(stockPreDraw);
             stockRow.removeOnAttachStateChangeListener(stockAttach);
