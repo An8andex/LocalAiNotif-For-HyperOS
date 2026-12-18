@@ -57,6 +57,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     private HyperSettingsUi.SwitchRowParts mReduceSoundsRow;
     private HyperSettingsUi.SwitchRowParts mReduceVolumeRow;
     private HyperSettingsUi.NavRowParts mReduceTileRow;
+    private HyperSettingsUi.SwitchRowParts mDisableReduceLockscreenRow;
     private HyperSettingsUi.NavRowParts mMnnBackendRow;
     private View mMnnBackendDivider;
     private HyperSettingsUi.NavRowParts mModelRow;
@@ -242,6 +243,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         saveSwitchState(outState, Config.KEY_REDUCE_FILTER_ICONS, mReduceIconsRow);
         saveSwitchState(outState, Config.KEY_REDUCE_NORMAL_SOUNDS, mReduceSoundsRow);
         saveSwitchState(outState, Config.KEY_REDUCE_VOLUME_SHORTCUT, mReduceVolumeRow);
+        saveSwitchState(outState, Config.KEY_DISABLE_REDUCE_LOCKSCREEN, mDisableReduceLockscreenRow);
         outState.putString(STATE_GLOW_STYLE, mGlowStyle);
     }
 
@@ -343,7 +345,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         // 3. Section: 减少干扰 (preview + master toggle + lock-screen-only + QS tile shortcut)
         content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "减少干扰", 20));
 
-        LinearLayout reduceCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
+        LinearLayout reduceCard = HyperSettingsUi.createGroupCard(this, mPalette, 12);
 
         boolean initialReduce = state.getBoolean(STATE_REDUCE_ENABLED, Config.DEFAULT_REDUCE_ENABLED);
         mReducePreview = new HyperSettingsUi.ReducePreviewView(this, mPalette);
@@ -412,6 +414,16 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         mReduceTileRow.row.setOnClickListener(v -> requestAddReduceTile());
         reduceCard.addView(mReduceTileRow.row);
         content.addView(reduceCard);
+
+        LinearLayout lockscreenCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
+        mDisableReduceLockscreenRow = HyperSettingsUi.createSwitchRow(this, mPalette,
+                "关闭锁屏修改",
+                "锁屏 Hook 逻辑较复杂，容易与其他模块冲突。开启后将关闭「减少干扰」的锁屏修改，重启系统界面后生效。",
+                state.getBoolean(Config.KEY_DISABLE_REDUCE_LOCKSCREEN, Config.DEFAULT_DISABLE_REDUCE_LOCKSCREEN),
+                true, true);
+        bindSwitchOption(mDisableReduceLockscreenRow, Config.KEY_DISABLE_REDUCE_LOCKSCREEN);
+        lockscreenCard.addView(mDisableReduceLockscreenRow.row);
+        content.addView(lockscreenCard);
 
         // 4. Section: 本地模型
         content.addView(HyperSettingsUi.createSmallTitle(
@@ -1010,6 +1022,9 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                             mLastConfig = result;
                             visual.update(result.getBoolean(key, target), true);
                         }
+                        if (row == mDisableReduceLockscreenRow && result.getBoolean(key, !target) == target) {
+                            showSystemUiRestartDialog();
+                        }
                     },
                     () -> {
                         row.setBusy(false);
@@ -1017,6 +1032,34 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                     },
                     errorToast);
         });
+    }
+
+    private void showSystemUiRestartDialog() {
+        HyperSettingsUi.showMessageSheet(this, mPalette, "重启系统界面？",
+                "设置已保存，重启系统界面后生效。重启时状态栏和导航栏会短暂消失。",
+                true, "稍后重启", "立即重启系统界面", HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE,
+                this::requestSystemUiRestart);
+    }
+
+    private void requestSystemUiRestart() {
+        Intent restart = new Intent(Config.ACTION_RESTART_SYSTEM_UI)
+                .setPackage("com.android.systemui")
+                .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_FOREGROUND);
+        Bundle options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle();
+        try {
+            sendOrderedBroadcast(restart, null, options, new BroadcastReceiver() {
+                @Override public void onReceive(Context context, Intent intent) {
+                    if (getResultCode() != RESULT_OK) showRestartFailure();
+                }
+            }, mMainHandler, RESULT_CANCELED, null, null);
+        } catch (RuntimeException error) {
+            showRestartFailure();
+        }
+    }
+
+    private void showRestartFailure() {
+        if (isFinishing() || isDestroyed()) return;
+        Toast.makeText(this, "设置已保存，请手动重启系统界面或手机", Toast.LENGTH_LONG).show();
     }
 
     private void saveRecapMinLength(int target, int previous) {
@@ -1142,6 +1185,10 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         if (!mReduceVolumeBusy) {
             mReduceVolumeRow.toggle.setChecked(config.getBoolean(
                     Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT), animate);
+        }
+        if (!mDisableReduceLockscreenRow.isBusy()) {
+            mDisableReduceLockscreenRow.toggle.setChecked(config.getBoolean(
+                    Config.KEY_DISABLE_REDUCE_LOCKSCREEN, Config.DEFAULT_DISABLE_REDUCE_LOCKSCREEN), animate);
         }
         if (!mAlwaysLoadRow.isBusy()) {
             setAlwaysLoadVisual(alwaysLoad, animate);
