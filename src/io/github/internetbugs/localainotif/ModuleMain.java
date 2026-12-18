@@ -9,6 +9,7 @@ import android.util.Log;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
@@ -23,6 +24,20 @@ import io.github.libxposed.api.XposedModule;
 
 public final class ModuleMain extends XposedModule {
     private static final String TAG = "LocalAiNotif";
+
+    /**
+     * Packages whose hooks can be torn down and replayed in place. All other
+     * scope targets (system_server / SystemUI / aiservice) hold module state in
+     * system objects that is not reclaimable yet, so they veto hot reload there
+     * and keep the old hooks until the process restarts.
+     */
+    private static final Set<String> HOT_RELOAD_PACKAGES = Set.of(
+            "com.miui.notification",
+            "com.android.settings",
+            "io.github.internetbugs.localainotif");
+
+    private volatile String mHotReloadPkg;
+    private volatile ClassLoader mHotReloadCl;
     private static volatile Object sHyperNotifService;
     private static volatile Object sNotificationService;
     private static volatile NotificationSummaries sSummaries;
@@ -43,23 +58,93 @@ public final class ModuleMain extends XposedModule {
     public void onPackageLoaded(PackageLoadedParam param) {
         if (!param.isFirstPackage()) return;
         String pkg = param.getPackageName();
+        ClassLoader cl = param.getDefaultClassLoader();
+        if (HOT_RELOAD_PACKAGES.contains(pkg)) {
+            mHotReloadPkg = pkg;
+            mHotReloadCl = cl;
+        }
+        installPackageHooks(pkg, cl);
+    }
+
+    @Override
+    public boolean onHotReloading(HotReloadingParam param) {
+        String pkg = mHotReloadPkg;
+        ClassLoader cl = mHotReloadCl;
+        if (pkg == null || cl == null) {
+            DiagnosticLog.xposed(this, Log.INFO, TAG,
+                    "Hot reload rejected: hooks in this process need a restart");
+            return false;
+        }
+        DiagnosticLog.xposed(this, Log.INFO, TAG, "Accepting hot reload in " + pkg);
+        Object entryState = null;
+        if ("com.android.settings".equals(pkg)) {
+            entryState = SettingsEntryHook.captureHotReloadState();
+            SettingsEntryHook.onHotReloading();
+        }
+        DiagnosticLog.onHotReloading();
+        PROVIDER_IPC_EXECUTOR.shutdownNow();
+        // Host app classloader plus optional host-side fragment state; neither is
+        // module-created, so both survive code replacement.
+        param.setSavedInstanceState(new Object[]{cl, entryState});
+        return true;
+    }
+
+    @Override
+    public void onHotReloaded(HotReloadedParam param) {
+        DiagnosticLog.initProcess(param.getProcessName());
+        for (var handle : param.getOldHookHandles()) {
+            handle.unhook();
+        }
+        Object state = param.getSavedInstanceState();
+        ClassLoader cl;
+        Object entryState = null;
+        if (state instanceof ClassLoader) {
+            cl = (ClassLoader) state;
+        } else if (state instanceof Object[] arr && arr.length == 2 && arr[0] instanceof ClassLoader) {
+            cl = (ClassLoader) arr[0];
+            entryState = arr[1];
+        } else {
+            DiagnosticLog.xposed(this, Log.ERROR, TAG,
+                    "Hot reload finished without saved class loader; hooks not reinstalled");
+            return;
+        }
+        String processName = param.getProcessName();
+        int colon = processName.indexOf(':');
+        String pkg = colon >= 0 ? processName.substring(0, colon) : processName;
+        if (!HOT_RELOAD_PACKAGES.contains(pkg)) {
+            DiagnosticLog.xposed(this, Log.ERROR, TAG,
+                    "Hot reload replay skipped: process " + processName + " is not hot-reloadable");
+            return;
+        }
+        DiagnosticLog.xposed(this, Log.INFO, TAG,
+                "Hot reload applied in " + processName + "; reinstalling hooks");
+        mHotReloadPkg = pkg;
+        mHotReloadCl = cl;
+        installPackageHooks(pkg, cl);
+        if (entryState instanceof Object[] entry && entry.length == 2
+                && entry[0] != null && entry[1] instanceof Boolean) {
+            SettingsEntryHook.restoreAfterHotReload(cl, entry[0], (Boolean) entry[1]);
+        }
+    }
+
+    private void installPackageHooks(String pkg, ClassLoader cl) {
         if ("com.miui.notification".equals(pkg)) {
-            hookMiuiNotification(param.getDefaultClassLoader());
+            hookMiuiNotification(cl);
         } else if ("com.android.systemui".equals(pkg)) {
-            SystemUiGroupText.install(this, param.getDefaultClassLoader());
-            SystemUiNotificationRecap.install(this, param.getDefaultClassLoader());
-            SystemUiPrioritySection.install(this, param.getDefaultClassLoader());
-            SystemUiPromotions.install(this, param.getDefaultClassLoader());
-            SystemUiReduceInterruptions.install(this, param.getDefaultClassLoader());
-            SystemUiReduceIsland.install(this, param.getDefaultClassLoader());
+            SystemUiGroupText.install(this, cl);
+            SystemUiNotificationRecap.install(this, cl);
+            SystemUiPrioritySection.install(this, cl);
+            SystemUiPromotions.install(this, cl);
+            SystemUiReduceInterruptions.install(this, cl);
+            SystemUiReduceIsland.install(this, cl);
         } else if ("com.android.settings".equals(pkg)) {
-            hookSettings(param.getDefaultClassLoader());
-            SettingsEntryHook.install(this, param.getDefaultClassLoader());
+            hookSettings(cl);
+            SettingsEntryHook.install(this, cl);
         } else if ("io.github.internetbugs.localainotif".equals(pkg)) {
-            hookSelfStatus(param.getDefaultClassLoader());
+            hookSelfStatus(cl);
         } else if (MiMoProtocol.AI_SERVICE_PACKAGE.equals(pkg)) {
-            F1CreationHook.install(this, param.getDefaultClassLoader());
-            MiMoWorker.install(param.getDefaultClassLoader());
+            F1CreationHook.install(this, cl);
+            MiMoWorker.install(cl);
         }
     }
 

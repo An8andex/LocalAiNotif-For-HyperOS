@@ -93,6 +93,8 @@ final class DiagnosticLog {
 
     private static final Object DUMP_LOCK = new Object();
     private static boolean sDumpReceiverInstalled;
+    private static BroadcastReceiver sDumpReceiver;
+    private static Context sDumpReceiverCtx;
     private static long sLastDumpElapsedMs = -DUMP_COOLDOWN_MS;
     private static ExecutorService sDumpExecutor;
 
@@ -270,16 +272,41 @@ final class DiagnosticLog {
             final Context receiverCtx = appCtx;
             try {
                 IntentFilter filter = new IntentFilter(Config.ACTION_DUMP_LOGS);
-                receiverCtx.registerReceiver(new BroadcastReceiver() {
+                BroadcastReceiver receiver = new BroadcastReceiver() {
                     @Override
                     public void onReceive(Context ctx, Intent intent) {
                         handleDumpBroadcast(receiverCtx, intent, processLabel);
                     }
-                }, filter, Context.RECEIVER_EXPORTED);
+                };
+                receiverCtx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+                sDumpReceiver = receiver;
+                sDumpReceiverCtx = receiverCtx;
                 sDumpReceiverInstalled = true;
                 return true;
             } catch (Throwable ignored) {
                 return false;
+            }
+        }
+    }
+
+    /**
+     * Hot-reload teardown: unregister the dump receiver so the system no longer
+     * holds a reference into the old module code, and stop the dump worker.
+     */
+    static void onHotReloading() {
+        synchronized (DUMP_LOCK) {
+            if (sDumpReceiver != null && sDumpReceiverCtx != null) {
+                try {
+                    sDumpReceiverCtx.unregisterReceiver(sDumpReceiver);
+                } catch (Throwable ignored) {
+                }
+            }
+            sDumpReceiver = null;
+            sDumpReceiverCtx = null;
+            sDumpReceiverInstalled = false;
+            if (sDumpExecutor != null) {
+                sDumpExecutor.shutdownNow();
+                sDumpExecutor = null;
             }
         }
     }
