@@ -31,14 +31,6 @@ final class LockIslandPlacement {
                 && view.getWidth() > 1 && view.getHeight() > 1;
     }
 
-    static boolean hasIsland(View host) {
-        if (!(host.getRootView() instanceof ViewGroup root)) return false;
-        for (int i = 0; i < root.getChildCount(); i++) {
-            if (isIsland(root.getChildAt(i))) return true;
-        }
-        return false;
-    }
-
     float safeTop(ViewGroup host, float left, float right, float y, float height) {
         if (!(host.getRootView() instanceof ViewGroup root)) return y;
         // Primary and secondary islands are direct window children. Recheck earlier siblings

@@ -58,6 +58,9 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         textPaint.setColor(0xF2FFFFFF);
         textPaint.setShadowLayer(1.6f * density, 0f, 0.6f * density, 0x50000000);
         logoPaint.setColor(textPaint.getColor());
+        // drawAppleIntelMono scales its 24-unit path to logoSize.
+        float logoDp = 24f * density / logoSize;
+        logoPaint.setShadowLayer(1.6f * logoDp, 0f, 0.6f * logoDp, 0x60000000);
 
         setClickable(false);
         setFocusable(false);
@@ -175,12 +178,10 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
     private boolean placeByCount(ViewGroup stack, ViewGroup stackHost, View player,
             PrioritySectionFrame frame) {
         View captured = SystemUiReduceInterruptions.keyguardZenRowInstance();
-        // With an island, even an empty row marks the shortcut position in full-screen AOD.
-        boolean allowEmptyRow = LockIslandPlacement.hasIsland(stackHost);
-        boolean zenRowCaptured = usableRow(captured, allowEmptyRow)
+        boolean zenRowCaptured = usableRow(captured)
                 && captured.getWindowToken() != null
                 && captured.getWindowToken().equals(stackHost.getWindowToken());
-        View row = zenRowCaptured ? captured : findFallbackRow(allowEmptyRow);
+        View row = zenRowCaptured ? captured : findFallbackRow();
         if (row == null || !(row.getParent() instanceof ViewGroup host)) return false;
 
         // HyperOS scales the count's parent independently of the stack in full-screen AOD.
@@ -227,7 +228,8 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         }
         x = Math.max(x, dp(getContext(), 12));
         float groupRight = withCount ? Math.max(x + getWidth(), rowRight + shift) : x + getWidth();
-        if (cachedOfficialGap < 0f && zenRowCaptured && player != null && rowTop >= mediaBounds.bottom) {
+        if (cachedOfficialGap < 0f && zenRowCaptured && row.getWidth() > 0
+                && player != null && rowTop >= mediaBounds.bottom) {
             // Save the gap in stack host coordinates for frames without a count row.
             islands.map(host, stackHost, rowLeft, mediaBounds.bottom, rowRight, rowTop);
             cachedOfficialGap = placement.height();
@@ -280,29 +282,31 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         return null;
     }
 
-    private static boolean usableRow(View row, boolean allowEmpty) {
+    private static boolean usableRow(View row) {
+        // HyperOS centres the empty row between the shortcuts. Anchoring directly below
+        // a large clock or player can put the label inside the fingerprint touch window.
         return row != null && row.isShown() && row.getHeight() > 0
-                && (row.getWidth() > 0 || allowEmpty);
+                && (row.getWidth() > 0 || row.getLeft() > 0);
     }
 
-    private View findFallbackRow(boolean allowEmpty) {
+    private View findFallbackRow() {
         View root = getRootView();
-        if (usableRow(dndSlotRow, allowEmpty) && dndSlotRow.getRootView() == root) return dndSlotRow;
+        if (usableRow(dndSlotRow) && dndSlotRow.getRootView() == root) return dndSlotRow;
         // Throttle full-tree searches on ROMs without a matching count row.
         long now = SystemClock.uptimeMillis();
         if (dndMissAt != 0L && now - dndMissAt < 500L) return null;
-        dndSlotRow = findDndSlot(root, allowEmpty);
+        dndSlotRow = findDndSlot(root);
         dndMissAt = dndSlotRow == null ? now : 0L;
         return dndSlotRow;
     }
 
-    private static View findDndSlot(View view, boolean allowEmptyRow) {
+    private static View findDndSlot(View view) {
         if (view.getClass().getName().contains("NotificationNumState")) {
-            return usableRow(view, allowEmptyRow) ? view : null;
+            return usableRow(view) ? view : null;
         }
         if (view instanceof ViewGroup group) {
             for (int i = 0; i < group.getChildCount(); i++) {
-                View found = findDndSlot(group.getChildAt(i), allowEmptyRow);
+                View found = findDndSlot(group.getChildAt(i));
                 if (found != null) return found;
             }
         }
