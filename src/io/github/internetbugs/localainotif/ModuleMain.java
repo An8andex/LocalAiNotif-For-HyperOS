@@ -9,6 +9,8 @@ import android.util.Log;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -20,18 +22,14 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import io.github.libxposed.api.XposedModule;
 
 public final class ModuleMain extends XposedModule {
     private static final String TAG = "LocalAiNotif";
 
-    /**
-     * Packages whose hooks can be torn down and replayed in place. All other
-     * scope targets (system_server / SystemUI / aiservice) hold module state in
-     * system objects that is not reclaimable yet, so they veto hot reload there
-     * and keep the old hooks until the process restarts.
-     */
+    // system_server uses its own service handoff in onHotReloading.
     private static final Set<String> HOT_RELOAD_PACKAGES = Set.of(
             "com.miui.notification",
             "com.android.settings",
@@ -111,7 +109,9 @@ public final class ModuleMain extends XposedModule {
         } else if (MiMoProtocol.AI_SERVICE_PACKAGE.equals(pkg)) {
             MiMoWorker.onHotReloading();
         } else if ("com.android.systemui".equals(pkg)) {
-            pkgState = new Object[]{
+            // The view maps and reveal caches are mutated by SystemUI on the main thread.
+            AtomicReference<Object[]> snapshot = new AtomicReference<>();
+            runOnMainSync(() -> snapshot.set(new Object[]{
                     GlowStyle.captureHotReloadState(),
                     SystemUiGroupText.captureHotReloadState(),
                     SystemUiNotificationRecap.captureHotReloadState(),
@@ -119,13 +119,18 @@ public final class ModuleMain extends XposedModule {
                     SystemUiPromotions.captureHotReloadState(),
                     SystemUiReduceInterruptions.captureHotReloadState(),
                     SystemUiReduceIsland.captureHotReloadState()
-            };
+            }));
+            pkgState = snapshot.get();
+            if (pkgState == null) {
+                DiagnosticLog.w(TAG, "SystemUI snapshot unavailable, keeping current hooks");
+                return false;
+            }
+            SystemUiGroupText.onHotReloading();
+            SystemUiNotificationRecap.onHotReloading();
             SystemUiReduceIsland.onHotReloading();
             SystemUiReduceInterruptions.onHotReloading();
             SystemUiPromotions.onHotReloading();
             SystemUiPrioritySection.onHotReloading();
-            SystemUiNotificationRecap.onHotReloading();
-            SystemUiGroupText.onHotReloading();
             GlowStyle.onHotReloading();
         }
         DiagnosticLog.onHotReloading();
@@ -191,13 +196,34 @@ public final class ModuleMain extends XposedModule {
         } else if ("com.android.systemui".equals(pkg)
                 && pkgState instanceof Object[] ui && ui.length == 7) {
             GlowStyle.restoreAfterHotReload(ui[0]);
-            SystemUiGroupText.restoreAfterHotReload(ui[1]);
-            SystemUiNotificationRecap.restoreAfterHotReload(ui[2]);
             SystemUiPromotions.restoreAfterHotReload(ui[4]);
             SystemUiReduceInterruptions.restoreAfterHotReload(this, ui[5]);
             SystemUiReduceIsland.restoreAfterHotReload(this, cl, ui[6]);
-            SystemUiPrioritySection.restoreAfterHotReload(ui[3]);
+            runOnMainSync(() -> {
+                SystemUiGroupText.restoreAfterHotReload(ui[1]);
+                SystemUiNotificationRecap.restoreAfterHotReload(ui[2]);
+                SystemUiPrioritySection.restoreAfterHotReload(ui[3]);
+            });
         }
+    }
+
+    // Older versions handed off only the reveal cache. New versions also supply
+    // the live SystemUI views so their content can be rebound immediately.
+    static List<?> restoreRevealCache(Object state, Map<String, String> target) {
+        Object cache = state;
+        List<?> views = List.of();
+        if (state instanceof Object[] saved && saved.length == 2) {
+            cache = saved[0];
+            if (saved[1] instanceof List<?> list) views = list;
+        }
+        if (cache instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() instanceof String key && entry.getValue() instanceof String token) {
+                    target.put(key, token);
+                }
+            }
+        }
+        return views;
     }
 
     static void runOnMainSync(Runnable action) {

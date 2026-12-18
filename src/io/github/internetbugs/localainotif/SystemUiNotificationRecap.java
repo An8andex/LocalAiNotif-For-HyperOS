@@ -87,6 +87,7 @@ final class SystemUiNotificationRecap {
     private final SlotAccessor expanded;
 
     private final WeakHashMap<View, RowState> rowStates = new WeakHashMap<>();
+    private volatile boolean disposed;
     private final Runnable glowStyleListener = this::onGlowStyleChanged;
     private final Map<String, String> revealedRecaps = new LinkedHashMap<>(32, 0.75f, true) {
         @Override
@@ -115,22 +116,32 @@ final class SystemUiNotificationRecap {
     static Object captureHotReloadState() {
         SystemUiNotificationRecap inst = sInstance;
         if (inst == null) return null;
-        return new java.util.HashMap<>(inst.revealedRecaps);
+        return new Object[]{
+                new LinkedHashMap<>(inst.revealedRecaps),
+                new ArrayList<>(inst.rowStates.keySet())
+        };
     }
 
     static void onHotReloading() {
         SystemUiNotificationRecap inst = sInstance;
         sInstance = null;
         if (inst == null) return;
+        inst.disposed = true;
         ModuleMain.runOnMainSync(inst::teardownOnMain);
     }
 
     static void restoreAfterHotReload(Object state) {
         SystemUiNotificationRecap inst = sInstance;
-        if (inst == null || !(state instanceof Map<?, ?> map)) return;
-        for (Map.Entry<?, ?> entry : map.entrySet()) {
-            if (entry.getKey() instanceof String k && entry.getValue() instanceof String v) {
-                inst.revealedRecaps.put(k, v);
+        if (inst == null || inst.disposed) return;
+        for (Object item : ModuleMain.restoreRevealCache(state, inst.revealedRecaps)) {
+            if (!(item instanceof View row)) continue;
+            try {
+                if (inst.getEntry.invoke(row) == null) continue;
+                inst.update(row);
+                row.requestLayout();
+                row.invalidate();
+            } catch (Exception e) {
+                DiagnosticLog.w(TAG, "Failed to restore notification recap after hot reload", e);
             }
         }
     }
@@ -190,6 +201,7 @@ final class SystemUiNotificationRecap {
     }
 
     private void onGlowStyleChanged() {
+        if (disposed) return;
         List<View> snapshot = new ArrayList<>(rowStates.keySet());
         for (View row : snapshot) {
             RowState state = rowStates.get(row);
@@ -205,7 +217,7 @@ final class SystemUiNotificationRecap {
     }
 
     private void update(View row) throws ReflectiveOperationException {
-        if (row == null) return;
+        if (disposed || row == null) return;
         GlowStyle.initInSystemUi(row.getContext());
 
         Object entry = getEntry.invoke(row);
@@ -416,7 +428,7 @@ final class SystemUiNotificationRecap {
 
     private void onRowPreDraw(RowState state) {
         View row = state.rowRef.get();
-        if (row == null || state.mode == Mode.NONE) return;
+        if (disposed || row == null || state.mode == Mode.NONE) return;
         boolean visibleNow = isRowDisplayVisible(row);
 
         if (state.mode == Mode.THINKING) {

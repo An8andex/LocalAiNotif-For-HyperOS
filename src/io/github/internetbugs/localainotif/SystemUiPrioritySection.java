@@ -58,6 +58,8 @@ final class SystemUiPrioritySection {
     private final Map<Object, PriorityPresentation> headers = new WeakHashMap<>();
     private final Map<ViewGroup, PrioritySectionFrame> activeFrames = new WeakHashMap<>();
     private final Set<View> touchedStacks = Collections.newSetFromMap(new WeakHashMap<>());
+    private View.OnAttachStateChangeListener touchLifetime;
+    private final Set<ViewGroup> knownStacks = Collections.newSetFromMap(new WeakHashMap<>());
     private volatile boolean disposed;
     private final NotificationPresentation presentation = new NotificationPresentation();
     private PriorityShadeRevealAnimator shadeRevealAnimator;
@@ -110,7 +112,7 @@ final class SystemUiPrioritySection {
                 new ArrayList<>(inst.promoters),
                 inst.stabilityManager,
                 inst.deferredStabilityManager,
-                new ArrayList<>(inst.touchedStacks),
+                new ArrayList<>(inst.knownStacks),
                 Integer.valueOf(inst.islandQuietCount)
         };
     }
@@ -127,15 +129,20 @@ final class SystemUiPrioritySection {
         if (inst == null || !(state instanceof Object[] arr) || arr.length != 6) return;
         if (arr[0] instanceof List<?> list) inst.sectioners.addAll(list);
         if (arr[1] instanceof List<?> list) inst.promoters.addAll(list);
-        if (arr[2] != null) inst.stabilityManager = arr[2];
-        if (arr[3] != null) inst.deferredStabilityManager = arr[3];
+        // A gesture can finish between hook generations. Flush its deferred changes
+        // now instead of waiting for an ACTION_UP the new hooks may never receive.
+        inst.stabilityManager = arr[2] != null ? arr[2] : arr[3];
         if (arr[4] instanceof List<?> list) {
             for (Object item : list) {
-                if (item instanceof View v) inst.touchedStacks.add(v);
+                if (item instanceof ViewGroup vg) inst.knownStacks.add(vg);
             }
         }
         if (arr[5] instanceof Integer i) inst.islandQuietCount = i;
-        ModuleMain.runOnMainSync(SystemUiPrioritySection::requestListInvalidation);
+        requestListInvalidation();
+        for (ViewGroup stack : new ArrayList<>(inst.knownStacks)) {
+            stack.requestLayout();
+            stack.invalidate();
+        }
     }
 
     private void teardownOnMain() {
@@ -175,7 +182,11 @@ final class SystemUiPrioritySection {
         reducePills.clear();
         sectioners.clear();
         promoters.clear();
+        for (View stack : new ArrayList<>(touchedStacks)) {
+            stack.removeOnAttachStateChangeListener(touchLifetime);
+        }
         touchedStacks.clear();
+        knownStacks.clear();
     }
 
     private SystemUiPrioritySection(ModuleMain module, ClassLoader loader) throws Exception {
@@ -239,6 +250,7 @@ final class SystemUiPrioritySection {
         hookMergedCardLayout(module, loader);
         hookNativeChildrenUpdate(module, loader);
         module.hook(drawChild).intercept(chain -> {
+            if (disposed) return chain.proceed();
             PrioritySectionFrame frame = activeFrames.get(chain.getThisObject());
             if (frame == null) return chain.proceed();
             if (!frame.isFooter(chain.getArg(1))) return chain.proceed();
@@ -253,6 +265,7 @@ final class SystemUiPrioritySection {
             }
         });
         module.hook(dispatchDraw).intercept(chain -> {
+            if (disposed) return chain.proceed();
             PrioritySectionFrame frame = activeFrames.get(chain.getThisObject());
             if (frame == null) return chain.proceed();
             Canvas canvas = (Canvas) chain.getArg(0);
@@ -262,6 +275,7 @@ final class SystemUiPrioritySection {
             return result;
         });
         module.hook(buildNodeSpec).intercept(chain -> {
+            if (disposed) return chain.proceed();
             Object nodeBuilder = chain.getThisObject();
             List<?> entries = (List<?>) chain.getArg(1);
             List<?> visible = entries;
@@ -442,13 +456,14 @@ final class SystemUiPrioritySection {
         Method childMove = requireMethod(stability, "isParentChangeAllowed", entryType);
         Method groupMove = requireMethod(stability, "isParentChangeAllowed", groupType);
         Method prune = requireMethod(stability, "isGroupPruneAllowed", groupType);
-        View.OnAttachStateChangeListener touchLifetime = new View.OnAttachStateChangeListener() {
+        touchLifetime = new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View view) {}
             @Override public void onViewDetachedFromWindow(View view) {
                 endTouch(view, this, invalidate);
             }
         };
         module.hook(dispatch).intercept(chain -> {
+            if (disposed) return chain.proceed();
             View view = (View) chain.getThisObject();
             MotionEvent event = (MotionEvent) chain.getArg(0);
             int action = event.getActionMasked();
@@ -812,7 +827,10 @@ final class SystemUiPrioritySection {
             Method update = requireMethod(injector, "access$performChildrenUpdate", injector);
             module.hook(update).intercept(chain -> {
                 Object result = chain.proceed();
-                PrioritySectionFrame frame = activeFrames.get(layout.get(chain.getArg(0)));
+                if (disposed) return result;
+                Object stackObj = layout.get(chain.getArg(0));
+                if (stackObj instanceof ViewGroup vg) knownStacks.add(vg);
+                PrioritySectionFrame frame = activeFrames.get(stackObj);
                 if (frame != null) frame.afterNativeChildrenUpdate();
                 return result;
             });
@@ -1535,6 +1553,7 @@ final class SystemUiPrioritySection {
             public void onViewAttachedToWindow(View view) {
                 if (disposed) return;
                 if (view.getParent() instanceof ViewGroup stack) {
+                    knownStacks.add(stack);
                     frame.attach(stack);
                     activeFrames.put(stack, frame);
                 }
