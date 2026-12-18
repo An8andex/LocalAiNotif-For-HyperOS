@@ -602,7 +602,7 @@ final class ReduceInterruptionsController {
         syncExecutor.shutdownNow();
     }
 
-    private static void putStringMap(Bundle out, String prefix, Map<String, String> map) {
+    static void putStringMap(Bundle out, String prefix, Map<String, String> map) {
         if (map.isEmpty()) return;
         ArrayList<String> keys = new ArrayList<>(map.size());
         ArrayList<String> values = new ArrayList<>(map.size());
@@ -618,7 +618,7 @@ final class ReduceInterruptionsController {
         }
     }
 
-    private static void readStringMap(Bundle in, String prefix, Map<String, String> target) {
+    static void readStringMap(Bundle in, String prefix, Map<String, String> target) {
         ArrayList<String> keys = in.getStringArrayList(prefix + "_keys");
         ArrayList<String> values = in.getStringArrayList(prefix + "_vals");
         if (keys == null || values == null || keys.size() != values.size()) return;

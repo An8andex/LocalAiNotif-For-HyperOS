@@ -27,8 +27,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
@@ -138,7 +142,7 @@ final class NotificationSummaries {
     };
 
     NotificationSummaries(ModuleMain module, Context context, Object service,
-            ClassLoader loader, Supplier<Bundle> config) throws Exception {
+            ClassLoader loader, Supplier<Bundle> config, Bundle restoredState) throws Exception {
         this.context = context;
         this.service = service;
         this.frameworkSummary = formatFrameworkSummary(module);
@@ -174,6 +178,8 @@ final class NotificationSummaries {
         this.config = new AsyncConfig(handler, Executors.newSingleThreadExecutor(), config,
                 this::onAsyncConfigUpdated);
         scheduler = new SummaryScheduler(context, handler, this.config, this::prepareDispatch);
+        // Restore before a broadcast or the first config fetch can trigger a scan.
+        if (restoredState != null) restoreHotReloadState(restoredState);
         android.content.IntentFilter filter = new android.content.IntentFilter();
         filter.addAction(android.content.Intent.ACTION_SCREEN_ON);
         filter.addAction(android.content.Intent.ACTION_SCREEN_OFF);
@@ -230,25 +236,23 @@ final class NotificationSummaries {
     }
 
     Bundle exportHotReloadState() {
+        // Only the notification handler may iterate the dispatcher's mutable caches.
         Bundle state = new Bundle();
-        synchronized (lock) {
-            if (!presented.isEmpty()) {
-                ArrayList<String> keys = new ArrayList<>(presented.size());
-                long[] times = new long[presented.size()];
-                int idx = 0;
-                for (Map.Entry<String, Long> entry : presented.entrySet()) {
-                    if (entry.getKey() != null && entry.getValue() != null) {
-                        keys.add(entry.getKey());
-                        times[idx++] = entry.getValue();
-                    }
-                }
-                if (idx > 0) {
-                    if (idx < times.length) {
-                        times = java.util.Arrays.copyOf(times, idx);
-                    }
-                    state.putStringArrayList("presented_keys", keys);
-                    state.putLongArray("presented_times", times);
-                }
+        FutureTask<Bundle> snapshot = new FutureTask<>(this::snapshotResults);
+        if (handler.getLooper().isCurrentThread()) {
+            snapshot.run();
+        } else if (!handler.postAtFrontOfQueue(snapshot)) {
+            snapshot.cancel(false);
+        }
+        if (!snapshot.isCancelled()) {
+            try {
+                state = snapshot.get(500, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (ExecutionException | TimeoutException e) {
+                DiagnosticLog.w(TAG, "Could not snapshot notification results for hot reload", e);
+            } finally {
+                snapshot.cancel(false);
             }
         }
         if (priorityGroups != null) {
@@ -260,14 +264,120 @@ final class NotificationSummaries {
         return state;
     }
 
-    void restoreHotReloadState(Bundle state) {
-        if (state == null) return;
-        ArrayList<String> keys = state.getStringArrayList("presented_keys");
-        long[] times = state.getLongArray("presented_times");
-        if (keys != null && times != null && keys.size() == times.length) {
-            synchronized (lock) {
-                for (int i = 0; i < keys.size(); i++) {
-                    presented.put(keys.get(i), times[i]);
+    private Bundle snapshotResults() {
+        Bundle state = new Bundle();
+        state.putBoolean("priority_enabled", priorityEnabled);
+        state.putBoolean("model_ready", modelReady);
+        state.putBoolean("promotion_enabled", promotionEnabled);
+        putTimes(state, "presented", presented);
+
+        // An interrupted request has no worker in the next generation. It must be eligible
+        // for dispatch again, including requests waiting for a transient retry.
+        Map<String, String> completed = new HashMap<>(attempted);
+        completed.keySet().removeAll(inFlight);
+        retriedTransientBatches.forEach(completed::remove);
+        ReduceInterruptionsController.putStringMap(state, "attempted", completed);
+
+        ArrayList<String> keys = new ArrayList<>();
+        ArrayList<String> fingerprints = new ArrayList<>();
+        ArrayList<String> channels = new ArrayList<>();
+        boolean[] important = new boolean[priorityDecisions.size()];
+        boolean[] promotions = new boolean[priorityDecisions.size()];
+        for (Map.Entry<String, PriorityDecision> entry : priorityDecisions.entrySet()) {
+            PriorityDecision decision = entry.getValue();
+            int index = keys.size();
+            keys.add(entry.getKey());
+            fingerprints.add(decision.fingerprint());
+            channels.add(decision.channelId());
+            important[index] = decision.important();
+            promotions[index] = decision.promotion();
+        }
+        state.putStringArrayList("pd_keys", keys);
+        state.putStringArrayList("pd_fps", fingerprints);
+        state.putStringArrayList("pd_channels", channels);
+        state.putBooleanArray("pd_important", important);
+        state.putBooleanArray("pd_promotion", promotions);
+
+        ArrayList<String> ids = new ArrayList<>();
+        ArrayList<String> groupFingerprints = new ArrayList<>();
+        ArrayList<String> summaries = new ArrayList<>();
+        boolean[] pending = new boolean[cachedGroups.size()];
+        for (Map.Entry<String, CachedGroup> entry : cachedGroups.entrySet()) {
+            CachedGroup group = entry.getValue();
+            pending[ids.size()] = group.pendingPresentation;
+            ids.add(entry.getKey());
+            groupFingerprints.add(group.fingerprint);
+            summaries.add(group.summary);
+        }
+        state.putStringArrayList("cg_ids", ids);
+        state.putStringArrayList("cg_fps", groupFingerprints);
+        state.putStringArrayList("cg_sums", summaries);
+        state.putBooleanArray("cg_pending", pending);
+
+        state.putString("recap_model", recapModelPath);
+        Map<String, Long> recaps = new HashMap<>();
+        synchronized (lock) {
+            for (Map.Entry<String, Object> entry : recapAttempts.entrySet()) {
+                String key = entry.getKey();
+                Object record = entry.getValue();
+                if (record != recordsByKey.get(key) || record == recapInFlightRecord
+                        || record == retriedTransientRecaps.get(key)) continue;
+                Entry current = entriesByKey.get(key);
+                if (current != null && current.record == record) recaps.put(key, current.sbn.getPostTime());
+            }
+        }
+        putTimes(state, "recap", recaps);
+        return state;
+    }
+
+    private void restoreHotReloadState(Bundle state) {
+        readTimes(state, "presented", presented);
+        priorityEnabled = state.getBoolean("priority_enabled", Config.DEFAULT_PRIORITY_ENABLED);
+        modelReady = state.getBoolean("model_ready", false);
+        promotionEnabled = state.getBoolean("promotion_enabled", false);
+        ReduceInterruptionsController.readStringMap(state, "attempted", attempted);
+        ArrayList<String> pdKeys = state.getStringArrayList("pd_keys");
+        ArrayList<String> pdFps = state.getStringArrayList("pd_fps");
+        ArrayList<String> pdChannels = state.getStringArrayList("pd_channels");
+        boolean[] pdImp = state.getBooleanArray("pd_important");
+        boolean[] pdPromo = state.getBooleanArray("pd_promotion");
+        if (pdKeys != null && pdFps != null && pdChannels != null && pdImp != null && pdPromo != null
+                && pdKeys.size() == pdFps.size() && pdKeys.size() == pdChannels.size()
+                && pdKeys.size() == pdImp.length && pdKeys.size() == pdPromo.length) {
+            for (int i = 0; i < pdKeys.size(); i++) {
+                String ch = "\0".equals(pdChannels.get(i)) ? null : pdChannels.get(i);
+                String key = pdKeys.get(i);
+                priorityDecisions.put(key, new PriorityDecision(pdFps.get(i), ch, pdImp[i], pdPromo[i]));
+                submittedItems.put(key, pdFps.get(i));
+            }
+        }
+        ArrayList<String> cgIds = state.getStringArrayList("cg_ids");
+        ArrayList<String> cgFps = state.getStringArrayList("cg_fps");
+        ArrayList<String> cgSums = state.getStringArrayList("cg_sums");
+        boolean[] cgPending = state.getBooleanArray("cg_pending");
+        if (cgIds != null && cgFps != null && cgSums != null && cgPending != null
+                && cgIds.size() == cgFps.size() && cgIds.size() == cgSums.size()
+                && cgIds.size() == cgPending.length) {
+            for (int i = 0; i < cgIds.size(); i++) {
+                CachedGroup g = new CachedGroup(cgFps.get(i), cgSums.get(i));
+                g.pendingPresentation = cgPending[i];
+                cachedGroups.put(cgIds.get(i), g);
+            }
+        }
+        recapModelPath = state.getString("recap_model");
+        Map<String, Long> recaps = new HashMap<>();
+        readTimes(state, "recap", recaps);
+        synchronized (lock) {
+            for (Map.Entry<String, Long> entry : recaps.entrySet()) {
+                Object record = recordsByKey.get(entry.getKey());
+                if (record == null) continue;
+                try {
+                    StatusBarNotification sbn = (StatusBarNotification) getSbn.invoke(record);
+                    if (sbn != null && sbn.getPostTime() == entry.getValue()) {
+                        recapAttempts.put(entry.getKey(), record);
+                    }
+                } catch (ReflectiveOperationException e) {
+                    DiagnosticLog.w(TAG, "Failed to match notification recap after hot reload", e);
                 }
             }
         }
@@ -277,6 +387,21 @@ final class NotificationSummaries {
         if (reduceController != null) {
             reduceController.restoreHotReloadState(state.getBundle("reduce_controller"));
         }
+    }
+
+    private static void putTimes(Bundle state, String prefix, Map<String, Long> times) {
+        ArrayList<String> keys = new ArrayList<>(times.keySet());
+        long[] values = new long[keys.size()];
+        for (int i = 0; i < keys.size(); i++) values[i] = times.get(keys.get(i));
+        state.putStringArrayList(prefix + "_keys", keys);
+        state.putLongArray(prefix + "_times", values);
+    }
+
+    private static void readTimes(Bundle state, String prefix, Map<String, Long> times) {
+        ArrayList<String> keys = state.getStringArrayList(prefix + "_keys");
+        long[] values = state.getLongArray(prefix + "_times");
+        if (keys == null || values == null || keys.size() != values.length) return;
+        for (int i = 0; i < keys.size(); i++) times.put(keys.get(i), values[i]);
     }
 
     void shutdown() {

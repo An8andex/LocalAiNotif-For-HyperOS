@@ -394,10 +394,7 @@ public final class ModuleMain extends XposedModule {
                     .get(sNotificationService);
             DiagnosticLog.installDumpReceiverOnce(context, "system_server");
             NotificationSummaries summaries = new NotificationSummaries(this, context, sNotificationService,
-                    cl, () -> queryModuleConfig(context));
-            if (restoredState != null) {
-                summaries.restoreHotReloadState(restoredState);
-            }
+                    cl, () -> queryModuleConfig(context), restoredState);
             sSummaries = summaries;
             DiagnosticLog.xposed(this, Log.INFO, TAG, "Notification summary controller ready");
             if (restoredState != null) {
