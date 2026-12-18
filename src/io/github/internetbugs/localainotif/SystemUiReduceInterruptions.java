@@ -341,10 +341,9 @@ final class SystemUiReduceInterruptions {
         }
     }
 
-    /** Live keyguard DND row instance for label anchoring; null when the hook never fired. */
-    static View keyguardZenRowInstance() {
+    static KeyguardZenRow keyguardZenRow() {
         SystemUiReduceInterruptions host = sInstance;
-        return host == null || host.keyguardZenRow == null ? null : host.keyguardZenRow.getRow();
+        return host == null ? null : host.keyguardZenRow;
     }
 
     private static final class ZenSlot {
@@ -873,6 +872,7 @@ final class SystemUiReduceInterruptions {
         boolean was = keyguardShowing;
         if (was == showing) return;
         keyguardShowing = showing;
+        if (!showing && keyguardZenRow != null) keyguardZenRow.releaseCount();
         updateStatusIndicators();
         if (reduceActive && !lockscreenEnabled) refreshZenIcons();
         if (hyperMusicCoverDate != null) hyperMusicCoverDate.refresh();
@@ -947,7 +947,9 @@ final class SystemUiReduceInterruptions {
 
     static void setLockQuietCount(int count) {
         SystemUiReduceInterruptions self = sInstance;
-        if (self != null) self.lockQuietCount = count;
+        if (self == null) return;
+        self.lockQuietCount = count;
+        if (count <= 0 && self.keyguardZenRow != null) self.keyguardZenRow.releaseCount();
     }
 
     /** Swipe-up on keyguard: reveal the muted notifications for this lock session. */
@@ -955,6 +957,7 @@ final class SystemUiReduceInterruptions {
         SystemUiReduceInterruptions self = sInstance;
         if (self == null || !self.lockscreenEnabled || !self.reduceActive || !self.keyguardShowing || self.lockRevealed) return;
         self.lockRevealed = true;
+        if (self.keyguardZenRow != null) self.keyguardZenRow.releaseCount();
         DiagnosticLog.i(TAG, "Lockscreen reveal: showing reduce-muted notifications");
         SystemUiPrioritySection.requestListInvalidation();
     }

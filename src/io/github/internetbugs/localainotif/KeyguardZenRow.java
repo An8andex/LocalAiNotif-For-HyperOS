@@ -1,5 +1,8 @@
 package io.github.internetbugs.localainotif;
 
+import android.content.Context;
+import android.hardware.display.DisplayManager;
+import android.view.Display;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -37,8 +40,15 @@ final class KeyguardZenRow {
     };
     private Method shrinkMethod;
     private boolean shrinkProbed;
-    private static volatile boolean collapseInstalled;
+    private boolean collapseInstalled;
     private static final String[] TRIO_FIELDS = {"zenView", "dividingLine", "notificationCountView"};
+    private KeyguardCount activeCount;
+    private final View.OnAttachStateChangeListener countAttach = new View.OnAttachStateChangeListener() {
+        @Override public void onViewAttachedToWindow(View view) {}
+        @Override public void onViewDetachedFromWindow(View view) {
+            if (activeCount != null && activeCount.row == view) releaseCount();
+        }
+    };
     private static int[] cachedTrioIds;
     private boolean reduceActive;
 
@@ -65,6 +75,7 @@ final class KeyguardZenRow {
             if (viewField != null) {
                 try {
                     if (viewField.get(row) instanceof View view && view != capturedRow()) {
+                        releaseCount();
                         rowRef = new WeakReference<>(view);
                     }
                 } catch (ReflectiveOperationException | RuntimeException stale) {
@@ -91,9 +102,9 @@ final class KeyguardZenRow {
                 Object result = chain.proceed();
                 if (chain.getThisObject() instanceof View measured) {
                     watchStockRow(measured);
-                    if (reduceActive) {
+                    if (activeCount != null && measured == activeCount.row) {
                         closeSuppressedSlots(measured);
-                    } else if (trace != null) {
+                    } else if (trace != null && !reduceActive) {
                         trace.traceMeasure(measured, chain.getArg(0), chain.getArg(1));
                     }
                 }
@@ -111,6 +122,7 @@ final class KeyguardZenRow {
         if (active == reduceActive) return;
         reduceActive = active;
         if (active) stockPlacement.clearRowOffset();
+        else releaseCount();
         for (Object row : nativeZenRows) {
             try {
                 // Branch zero updates the view, posts its native animation and returns Unit synchronously.
@@ -169,15 +181,50 @@ final class KeyguardZenRow {
         return ref == null ? null : ref.get();
     }
 
-    /** The divider (trio[1]) of the captured row; null when the row is gone, so never block. */
-    private View dividerRef() {
-        View row = capturedRow();
-        return row == null ? null : findTrio(row)[1];
+    boolean isCollapseHookInstalled() {
+        return collapseInstalled;
     }
 
-    /** True once the NotificationNumStateView.onMeasure slot-collapse hook is registered. */
-    static boolean isCollapseHookInstalled() {
-        return collapseInstalled;
+    void updateCount(View owner, View row, View[] trio) {
+        int value = SystemUiReduceInterruptions.lockQuietCount();
+        if (!collapseInstalled || !reduceActive || !SystemUiReduceInterruptions.lockQuietHiddenActive()
+                || value <= 0 || !(trio[2] instanceof TextView count)) {
+            releaseCount(owner);
+            return;
+        }
+        if (activeCount == null || activeCount.owner != owner || activeCount.row != row
+                || activeCount.count != count || activeCount.divider != trio[1]) {
+            releaseCount();
+            activeCount = new KeyguardCount(owner, row, count, trio[1]);
+            row.addOnAttachStateChangeListener(countAttach);
+            row.requestLayout();
+        }
+        activeCount.show(value, isAod(row));
+    }
+
+    void releaseCount(View owner) {
+        if (activeCount != null && activeCount.owner == owner) releaseCount();
+    }
+
+    void releaseCount() {
+        KeyguardCount previous = activeCount;
+        if (previous == null) return;
+        activeCount = null;
+        previous.row.removeOnAttachStateChangeListener(countAttach);
+        previous.restore();
+        previous.row.requestLayout();
+    }
+
+    private static boolean isAod(View row) {
+        Display display = row.getDisplay();
+        if (display == null) {
+            DisplayManager manager = (DisplayManager) row.getContext()
+                    .getSystemService(Context.DISPLAY_SERVICE);
+            if (manager != null) display = manager.getDisplay(Display.DEFAULT_DISPLAY);
+        }
+        if (display == null) return false;
+        int state = display.getState();
+        return state == Display.STATE_DOZE || state == Display.STATE_DOZE_SUSPEND;
     }
 
     /**
@@ -190,13 +237,13 @@ final class KeyguardZenRow {
         View zen = trio[0];
         if (zen == null || zen.getVisibility() == View.VISIBLE) return;
 
-        restoreDivider(trio[1]);
-        // The system centres a lone count by translating it left by half its start offset.
-        View count = trio[2];
-        if (count != null && count.getTranslationX() != 0f) count.setTranslationX(0f);
-
+        if (trio[2] != activeCount.count || trio[1] != activeCount.divider) {
+            releaseCount();
+            return;
+        }
         int width = zen.getMeasuredWidth();
-        if (width <= 0) return;
+        int dividerWidth = measureCollapsedDivider(trio[1]);
+        if (width <= 0 && dividerWidth <= 0) return;
         try {
             if (!shrinkProbed) {
                 shrinkProbed = true;
@@ -206,23 +253,30 @@ final class KeyguardZenRow {
             if (shrinkMethod == null) return;
             zen.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(zen.getMeasuredHeight(), View.MeasureSpec.EXACTLY));
-            shrinkMethod.invoke(row, Math.max(0, row.getMeasuredWidth() - width), row.getMeasuredHeight());
+            int rowWidth = Math.max(0, row.getMeasuredWidth() - Math.max(0, width)) + dividerWidth;
+            shrinkMethod.invoke(row, rowWidth, row.getMeasuredHeight());
         } catch (ReflectiveOperationException | RuntimeException error) {
             DiagnosticLog.w(TAG, "Could not collapse the keyguard DND slot", error);
         }
     }
 
-    private static void restoreDivider(View divider) {
-        if (divider == null) return;
-        // HyperOS can blank the separator and leave it scaled down after hiding zen.
-        if (divider.getVisibility() != View.VISIBLE) divider.setVisibility(View.VISIBLE);
-        if (divider instanceof TextView text && text.getText().toString().trim().isEmpty()) {
-            text.setText("|");
+    // A collapsed TextView still knows its glyph and padding. Measure those in place,
+    // leaving the ROM's layout params (including zero and both negative constants) intact.
+    private static int measureCollapsedDivider(View divider) {
+        if (divider == null || divider.getMeasuredWidth() > 0) return 0;
+        ViewGroup.LayoutParams params = divider.getLayoutParams();
+        int width = params == null ? 0 : Math.max(0, params.width);
+        int height = Math.max(divider.getMeasuredHeight(), divider.getHeight());
+        int heightSpec = View.MeasureSpec.makeMeasureSpec(height,
+                height > 0 ? View.MeasureSpec.EXACTLY : View.MeasureSpec.UNSPECIFIED);
+        divider.measure(View.MeasureSpec.makeMeasureSpec(width,
+                width > 0 ? View.MeasureSpec.EXACTLY : View.MeasureSpec.UNSPECIFIED), heightSpec);
+        if (divider.getMeasuredWidth() == 0) {
+            int stroke = Math.max(1, Math.round(divider.getResources().getDisplayMetrics().density));
+            int padded = divider.getPaddingLeft() + stroke + divider.getPaddingRight();
+            divider.measure(View.MeasureSpec.makeMeasureSpec(padded, View.MeasureSpec.EXACTLY), heightSpec);
         }
-        if (divider.getAlpha() != 0.99f) divider.setAlpha(0.99f);
-        if (divider.getScaleX() != 1f) divider.setScaleX(1f);
-        if (divider.getScaleY() != 1f) divider.setScaleY(1f);
-        if (divider.getTranslationX() != 0f) divider.setTranslationX(0f);
+        return divider.getMeasuredWidth();
     }
 
     private void hookLayoutTrace(ModuleMain module, Class<?> rowClass) {
@@ -258,8 +312,8 @@ final class KeyguardZenRow {
             module.hook(animate).intercept(chain -> {
                 Object target = chain.getArg(0);
                 Object show = chain.getArg(5);
-                if (reduceActive && target instanceof View && Boolean.FALSE.equals(show)
-                        && target == dividerRef()) {
+                if (activeCount != null && target instanceof View && target == activeCount.divider
+                        && Boolean.FALSE.equals(show)) {
                     if (trace != null) trace.traceDividerShown();
                     return chain.proceed(new Object[]{target, chain.getArg(1), chain.getArg(2),
                             chain.getArg(3), chain.getArg(4), Boolean.TRUE, chain.getArg(6)});

@@ -75,16 +75,22 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
     @Override protected void onDetachedFromWindow() {
         if (header != null) getViewTreeObserver().removeOnPreDrawListener(this);
         removeFloatingLabel();
-        islands.clearRowOffset();
+        clearPlacement();
         dndSlotRow = null;
         dndMissAt = 0L;
         cachedOfficialGap = -1f;
         super.onDetachedFromWindow();
     }
 
+    private void clearPlacement() {
+        islands.clearRowOffset();
+        KeyguardZenRow zenRow = SystemUiReduceInterruptions.keyguardZenRow();
+        if (zenRow != null) zenRow.releaseCount(this);
+    }
+
     @Override public boolean onPreDraw() {
         if (!SystemUiReduceInterruptions.lockPillShowing()) {
-            islands.clearRowOffset();
+            clearPlacement();
             detachFloatingLabel();
             // The stack can retain the injected header until its next list rebuild.
             setSeatCollapsed(true);
@@ -93,7 +99,7 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         if (getWidth() == 0 || getHeight() == 0
                 || !(header.getParent() instanceof ViewGroup stack)
                 || !(stack.getParent() instanceof ViewGroup host)) {
-            islands.clearRowOffset();
+            clearPlacement();
             removeFloatingLabel();
             return true;
         }
@@ -101,7 +107,7 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         View player = findMediaCard(stack);
         PrioritySectionFrame frame = SystemUiPrioritySection.frameFor(stack);
         if (!placeByCount(stack, host, player, frame)) {
-            islands.clearRowOffset();
+            clearPlacement();
             placeInStack(stack, host, player, frame);
         }
         return true;
@@ -177,10 +183,12 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
 
     private boolean placeByCount(ViewGroup stack, ViewGroup stackHost, View player,
             PrioritySectionFrame frame) {
-        View captured = SystemUiReduceInterruptions.keyguardZenRowInstance();
+        KeyguardZenRow zenRow = SystemUiReduceInterruptions.keyguardZenRow();
+        View captured = zenRow == null ? null : zenRow.getRow();
         boolean zenRowCaptured = usableRow(captured)
                 && captured.getWindowToken() != null
                 && captured.getWindowToken().equals(stackHost.getWindowToken());
+        if (!zenRowCaptured && zenRow != null) zenRow.releaseCount(this);
         View row = zenRowCaptured ? captured : findFallbackRow();
         if (row == null || !(row.getParent() instanceof ViewGroup host)) return false;
 
@@ -200,17 +208,18 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         View zen = trio[0];
         View divider = trio[1];
         View count = trio[2];
-        boolean withCount = zenRowCaptured && KeyguardZenRow.isCollapseHookInstalled()
-                && count != null && count.isShown() && count.getWidth() > 0
+        if (zenRowCaptured) zenRow.updateCount(this, row, trio);
+        boolean countVisible = count != null && count.isShown() && count.getWidth() > 0
                 && count.getAlpha() > 0f && count.getTransitionAlpha() > 0f
                 && (!(count instanceof TextView text) || text.length() > 0);
+        boolean withCount = zenRowCaptured && zenRow.isCollapseHookInstalled() && countVisible;
+        // Keep HyperOS's native divider and count, including in full-screen AOD. This label
+        // only supplies the Reduce Interruptions name and never draws a second count.
         float x = (rowLeft + rowRight - getWidth()) / 2f;
         float shift = 0f;
         float gap = -1f;
         String seat = "slotCentre";
         if (withCount) {
-            // HyperOS reapplies its count-only centring offset after onMeasure.
-            if (count.getTranslationX() != 0f) count.setTranslationX(0f);
             boolean hasDivider = divider != null && divider.isShown() && divider.getWidth() > 0;
             // The stock divider already includes 10dp of padding on each side.
             gap = hasDivider ? 0f : countGap(zen, count);
