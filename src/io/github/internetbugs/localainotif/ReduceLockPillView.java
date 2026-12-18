@@ -1,5 +1,6 @@
 package io.github.internetbugs.localainotif;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -21,7 +22,7 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
     private final View header;
     private final LockIslandPlacement islands = new LockIslandPlacement();
     private final RectF placement = islands.bounds;
-    private View mediaHeader;
+    private final RectF mediaBounds = new RectF();
     private View dndSlotRow;
     private long dndMissAt;
     private float cachedOfficialGap = -1f;
@@ -75,7 +76,6 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         if (header != null) getViewTreeObserver().removeOnPreDrawListener(this);
         removeFloatingLabel();
         islands.clearRowOffset();
-        mediaHeader = null;
         dndSlotRow = null;
         dndMissAt = 0L;
         cachedOfficialGap = -1f;
@@ -90,152 +90,113 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
             setSeatCollapsed(true);
             return true;
         }
-        if (placeOwnPillOnDndSlot()) return true;
-        islands.clearRowOffset();
-        if (getWidth() == 0
+        if (getWidth() == 0 || getHeight() == 0
                 || !(header.getParent() instanceof ViewGroup stack)
                 || !(stack.getParent() instanceof ViewGroup host)) {
+            islands.clearRowOffset();
             removeFloatingLabel();
             return true;
         }
-        islands.map(this, host, 0f, 0f, getWidth(), getHeight());
-        float x = placement.left;
-        float y = placement.top;
-        float originalY = y;
-        float labelAlpha = header.getAlpha() * stack.getAlpha();
-        boolean belowMedia = false;
-        float mediaTop = 0f;
-        float mediaBottom = 0f;
-        // Copy-the-official [4]: with no row on the device the official group is GONE and
-        // its seat is under the media card, so the pill takes that same seat. It must not
-        // depend on the optional HyperMusicCover module being installed - gating it there
-        // made this path dead on every other device.
-        if (mediaHeader == null || mediaHeader.getParent() != stack) {
-            mediaHeader = null;
-            for (int i = 0; i < stack.getChildCount(); i++) {
-                View child = stack.getChildAt(i);
-                if (child.getClass().getName().endsWith(".MiuiMediaHeaderView")) {
-                    mediaHeader = child;
-                    break;
-                }
-            }
-        }
-        if (mediaHeader != null && mediaHeader.isShown() && mediaHeader.getAlpha() > 0f
-                && mediaHeader.getHeight() > 0 && stack.getAlpha() > 0f) {
-            // Map the card's bottom edge into host space; the offset self-calibrates from
-            // the official row/card gap (:1857 sample), dp(8) only seeds before that.
-            islands.map(mediaHeader, host, 0f, 0f, mediaHeader.getWidth(),
-                    mediaHeader.getHeight());
-            mediaTop = placement.top;
-            mediaBottom = placement.bottom;
-            x = placement.centerX() - getWidth() / 2f;
-            y = mediaBottom + (cachedOfficialGap >= 0f
-                    ? cachedOfficialGap : dp(getContext(), 8));
-            labelAlpha = mediaHeader.getAlpha() * stack.getAlpha();
-            belowMedia = true;
-        }
 
+        View player = findMediaCard(stack);
         PrioritySectionFrame frame = SystemUiPrioritySection.frameFor(stack);
-        float cardTop = frame == null ? Float.POSITIVE_INFINITY : frame.firstVisiblePriorityTop();
-        if (Float.isFinite(cardTop) && header.isShown()) {
-            // Full-screen AOD scales the stack and offsets it for burn-in protection.
-            islands.map(stack, host, 0f, cardTop, stack.getWidth(), cardTop);
-            float maxY = placement.top - dp(getContext(), 4) - getHeight() + padBottom;
-            y = Math.min(y, maxY);
-        }
-        if (belowMedia && y < mediaBottom) {
-            y = mediaTop - dp(getContext(), 4) - getHeight() + padBottom;
-            // Jump directly across an occupied card instead of sliding through its controls.
-            if (hasShownPos && shownY + getHeight() - padBottom > mediaTop) hasShownPos = false;
-        }
-        float safeY = islands.safeTop(host, x, x + getWidth(), y, getHeight());
-        if (safeY < y) hasShownPos = false;
-        y = safeY;
-        if (belowMedia || y < originalY - 0.5f) {
-            // The notification stack clips content outside the injected header's bounds.
-            showFloatingLabel(host, x, y, labelAlpha, 1f, 1f);
-            if (belowMedia && diagDue()) {
-                diagDump("belowMedia", null, mediaHeader, host, x, y, -1f);
-            }
-        } else {
-            removeFloatingLabel();
+        if (!placeByCount(stack, host, player, frame)) {
+            islands.clearRowOffset();
+            placeInStack(stack, host, player, frame);
         }
         return true;
     }
 
-    /**
-     * Matches the keyguard's DND / notification-count row across HyperOS builds instead of one
-     * exact class name: shipped names differ (and are obfuscated on some ROMs), so the simple
-     * name is checked for the stable part only. Missing it simply falls back to the media-card
-     * placement, which is why this is a lookup and not a hard dependency.
-     */
-    private static boolean isDndRow(View view) {
-        String name = view.getClass().getName();
-        return name.contains("NotificationNumState");
+    private void placeInStack(ViewGroup stack, ViewGroup host, View player, PrioritySectionFrame frame) {
+        islands.map(this, host, 0f, 0f, getWidth(), getHeight());
+        float originalY = placement.top;
+        float x = placement.left;
+        float y = originalY;
+        float alpha = header.getAlpha() * stack.getAlpha();
+        mapMedia(player, host);
+        if (player != null) {
+            x = mediaBounds.centerX() - getWidth() / 2f;
+            y = mediaBounds.bottom + (cachedOfficialGap >= 0f ? cachedOfficialGap : dp(getContext(), 8));
+            alpha = player.getAlpha() * stack.getAlpha();
+        }
+
+        if (frame != null && header.isShown()) {
+            y = Math.min(y, abovePriorityCards(frame, stack, host, padBottom));
+        }
+        float safeY = avoidMediaAndIslands(host, x, x + getWidth(), y, padBottom);
+        if (player == null && safeY >= originalY - 0.5f) {
+            removeFloatingLabel();
+            return;
+        }
+        // The stack clips content outside the injected header's bounds.
+        if (safeY < y || y < originalY) hasShownPos = false;
+        showFloatingLabel(host, x, safeY, alpha, 1f, 1f);
+        if (player != null && diagDue()) {
+            diagDump("belowMedia", null, player, host, x, safeY, -1f);
+        }
     }
 
-    /** Places this module's pill on the official zen item's seat inside the collapsed
-     *  [zen][divider][count] row; only with that proven, else the slot's centre. */
-    private boolean placeOwnPillOnDndSlot() {
-        if (!(header.getParent() instanceof ViewGroup stack)
-                || !(stack.getParent() instanceof ViewGroup stackHost)) return false;
-        // A 0-sized pill would pin a 0x0 floating label to the host that never gets rebuilt.
-        if (getWidth() == 0 || getHeight() == 0) return false;
-        // Preferred source: the live row KeyguardZenRow captured from its own collector hook.
-        // The tree-scan cache stays as the cross-ROM fallback for builds where it never fired.
+    private void mapMedia(View player, ViewGroup host) {
+        if (player == null) {
+            mediaBounds.setEmpty();
+            return;
+        }
+        islands.map(player, host, 0f, 0f, player.getWidth(), player.getHeight());
+        mediaBounds.set(placement);
+    }
+
+    private float abovePriorityCards(PrioritySectionFrame frame, ViewGroup stack, ViewGroup host,
+            float bottomPadding) {
+        float top = frame.firstVisiblePriorityTop();
+        if (!Float.isFinite(top)) return Float.POSITIVE_INFINITY;
+        islands.map(stack, host, 0f, top, stack.getWidth(), top);
+        return placement.top - dp(getContext(), 4) - getHeight() + bottomPadding;
+    }
+
+    private float avoidMediaAndIslands(ViewGroup host, float left, float right, float y,
+            float bottomPadding) {
+        float top = islands.safeTop(host, left, right, y, getHeight());
+        // Lifting above a lower island can put the label inside the player. Once above
+        // the player, only higher islands can still obstruct it.
+        if (!mediaBounds.isEmpty() && top < mediaBounds.bottom
+                && top + getHeight() - bottomPadding > mediaBounds.top) {
+            float above = mediaBounds.top - dp(getContext(), 4) - getHeight() + bottomPadding;
+            top = islands.safeTop(host, left, right, above, getHeight());
+        }
+        return top;
+    }
+
+    private boolean overlapsPriorityCard(PrioritySectionFrame frame, ViewGroup stack, ViewGroup host,
+            float left, float right, float y) {
+        if (frame == null) return false;
+        float margin = dp(getContext(), 4);
+        islands.map(host, stack, left, y - margin, right, y + getHeight() + margin);
+        return frame.overlapsVisiblePriorityRow(placement.top, placement.bottom);
+    }
+
+    private boolean placeByCount(ViewGroup stack, ViewGroup stackHost, View player,
+            PrioritySectionFrame frame) {
         View captured = SystemUiReduceInterruptions.keyguardZenRowInstance();
-        // Same-window guard: a captured row from a previous keyguard window must not anchor
-        // the trio path across unrelated view roots.
-        // With an island and no count, HyperOS lays out a zero-width row at its real
-        // centre. Its Y is still the shortcut row, even when the clock takes the full screen.
+        // With an island, even an empty row marks the shortcut position in full-screen AOD.
         boolean allowEmptyRow = LockIslandPlacement.hasIsland(stackHost);
-        boolean zenRowCaptured = captured != null && captured.isShown()
-                && (captured.getWidth() > 0 || allowEmptyRow) && captured.getHeight() > 0
+        boolean zenRowCaptured = usableRow(captured, allowEmptyRow)
                 && captured.getWindowToken() != null
                 && captured.getWindowToken().equals(stackHost.getWindowToken());
-        View row = zenRowCaptured ? captured : null;
-        if (row == null) {
-            View windowRoot = this;
-            while (windowRoot.getParent() instanceof View ancestor) windowRoot = ancestor;
-            // The matched row rarely changes: re-run the full-tree DFS only after it goes stale
-            // (detached, hidden or zeroed by a GONE relayout, or moved to another window root).
-            // Misses are throttled so ROMs without the row skip the DFS for 500ms after a miss.
-            row = dndSlotRow;
-            if (row == null || !row.isAttachedToWindow() || !row.isShown()
-                    || (row.getWidth() <= 0 && !allowEmptyRow)
-                    || row.getHeight() <= 0 || !isDescendantOf(row, windowRoot)) {
-                long now = SystemClock.uptimeMillis();
-                if (dndMissAt != 0L && now - dndMissAt < 500L) return false;
-                row = findDndSlot(windowRoot, allowEmptyRow);
-                dndSlotRow = row;
-                dndMissAt = row == null ? now : 0L;
-            }
-            if (row == null) return false;
-        }
-        // Compute the whole group in the count's local space. HyperOS animates this
-        // parent independently of the notification stack in full-screen AOD.
-        if (!(row.getParent() instanceof ViewGroup host)) return false;
+        View row = zenRowCaptured ? captured : findFallbackRow(allowEmptyRow);
+        if (row == null || !(row.getParent() instanceof ViewGroup host)) return false;
+
+        // HyperOS scales the count's parent independently of the stack in full-screen AOD.
+        mapMedia(player, host);
         islands.mapNativeRow(row, host);
-        float labelCenterY = placement.centerY();
-        View player = findMediaCard(stack);
-        if (player != null && player.isShown() && player.getAlpha() > 0f && player.getHeight() > 0) {
-            islands.map(player, host, 0f, 0f, player.getWidth(), player.getHeight());
-            float labelTop = labelCenterY - getHeight() / 2f;
-            if (labelTop + getHeight() - padBottom > placement.top
-                    && labelTop + padTop < placement.bottom) return false;
-            islands.mapNativeRow(row, host);
-        }
-        // A native count row may legitimately sit BELOW the notification cards. Fall
-        // back to the existing collision avoidance only when the label would cover one.
-        PrioritySectionFrame frame = SystemUiPrioritySection.frameFor(stack);
-        if (frame != null) {
-            float centre = placement.centerY();
-            float halfHeight = getHeight() / 2f + dp(getContext(), 4);
-            islands.map(host, stack, placement.left, centre - halfHeight,
-                    placement.right, centre + halfHeight);
-            if (frame.overlapsVisiblePriorityRow(placement.top, placement.bottom)) return false;
-            islands.mapNativeRow(row, host);
-        }
+        float y = placement.centerY() - getHeight() / 2f;
+        float rowTop = placement.top;
+        float rowLeft = placement.left;
+        float rowRight = placement.right;
+        if (!mediaBounds.isEmpty() && y + getHeight() - padBottom > mediaBounds.top
+                && y + padTop < mediaBounds.bottom) return false;
+        // A native row can sit below the notifications. Only leave it if a card covers it.
+        if (overlapsPriorityCard(frame, stack, host, rowLeft, rowRight, y)) return false;
+
         View[] trio = KeyguardZenRow.findTrio(row);
         View zen = trio[0];
         View divider = trio[1];
@@ -244,7 +205,7 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
                 && count != null && count.isShown() && count.getWidth() > 0
                 && count.getAlpha() > 0f && count.getTransitionAlpha() > 0f
                 && (!(count instanceof TextView text) || text.length() > 0);
-        float x = placement.centerX() - getWidth() / 2f;
+        float x = (rowLeft + rowRight - getWidth()) / 2f;
         float shift = 0f;
         float gap = -1f;
         String seat = "slotCentre";
@@ -257,36 +218,29 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
             shift = (getWidth() + gap) / 2f;
             if (hasDivider) shift += 0.9f * getResources().getDisplayMetrics().density;
             View anchor = hasDivider ? divider : count;
-            x = placement.left + shift + anchor.getLeft() - getWidth() - gap;
+            x = rowLeft + shift + anchor.getLeft() - getWidth() - gap;
             seat = "zenSeat";
         } else if (count == null && row instanceof ViewGroup group) {
             float contentLeft = firstVisibleContentLeft(group);
             if (contentLeft >= 0f) {
-                x = placement.left + contentLeft - getWidth() - dp(getContext(), 8);
+                x = rowLeft + contentLeft - getWidth() - dp(getContext(), 8);
                 seat = "contentLeft";
             }
         }
         x = Math.max(x, dp(getContext(), 12));
-        float y = placement.centerY() - getHeight() / 2f;
-        float groupRight = withCount ? Math.max(x + getWidth(), placement.right + shift) : x + getWidth();
-        if (cachedOfficialGap < 0f && zenRowCaptured && row.isShown()) {
-            // Copy-the-official calibration: while both the official row and the media card
-            // are on screen, remember their real vertical gap for the future no-row fallback
-            // (mapToHost clobbers placement, so this runs after the row maths above).
-            for (int i = 0; i < stack.getChildCount(); i++) {
-                View child = stack.getChildAt(i);
-                if (!child.getClass().getName().endsWith(".MiuiMediaHeaderView")
-                        || !child.isShown() || child.getHeight() <= 0
-                        || child.getAlpha() <= 0f) continue;
-                float rowTop = placement.top;
-                islands.map(child, host, 0f, child.getHeight(), child.getWidth(),
-                        child.getHeight());
-                float sample = rowTop - placement.bottom;
-                if (sample >= 0f) cachedOfficialGap = sample;
-                break;
-            }
+        float groupRight = withCount ? Math.max(x + getWidth(), rowRight + shift) : x + getWidth();
+        if (cachedOfficialGap < 0f && zenRowCaptured && player != null && rowTop >= mediaBounds.bottom) {
+            // Save the gap in stack host coordinates for frames without a count row.
+            islands.map(host, stackHost, rowLeft, mediaBounds.bottom, rowRight, rowTop);
+            cachedOfficialGap = placement.height();
         }
-        float safeY = islands.safeTop(host, x, groupRight, y, getHeight());
+
+        float bottomPadding = withCount ? 0f : padBottom;
+        float safeY = avoidMediaAndIslands(host, x, groupRight, y, bottomPadding);
+        if (safeY < y && overlapsPriorityCard(frame, stack, host, x, groupRight, safeY)) {
+            float above = abovePriorityCards(frame, stack, host, bottomPadding);
+            safeY = avoidMediaAndIslands(host, x, groupRight, Math.min(safeY, above), bottomPadding);
+        }
         if (safeY < y) hasShownPos = false;
         islands.map(host, stackHost, x, safeY, x + getWidth(), safeY + getHeight());
         float scaleX = placement.width() / getWidth();
@@ -315,9 +269,12 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
     }
 
     private static View findMediaCard(ViewGroup stack) {
+        if (stack.getAlpha() <= 0f) return null;
         for (int i = 0; i < stack.getChildCount(); i++) {
             View child = stack.getChildAt(i);
-            if (child.getClass().getName().endsWith(".MiuiMediaHeaderView")) return child;
+            if (child.getClass().getName().endsWith(".MiuiMediaHeaderView")
+                    && child.isShown() && child.getAlpha() > 0f && child.getTransitionAlpha() > 0f
+                    && child.getWidth() > 0 && child.getHeight() > 0) return child;
         }
         return null;
     }
@@ -406,23 +363,25 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         DiagnosticLog.i("LocalAiNotif", sb.toString());
     }
 
-    /** True while {@code view} still hangs under {@code root} (O(depth) walk, not a re-scan). */
-    private static boolean isDescendantOf(View view, View root) {
-        View current = view;
-        while (current.getParent() instanceof View parent) {
-            if (parent == root) return true;
-            current = parent;
-        }
-        return false;
+    private static boolean usableRow(View row, boolean allowEmpty) {
+        return row != null && row.isShown() && row.getHeight() > 0
+                && (row.getWidth() > 0 || allowEmpty);
+    }
+
+    private View findFallbackRow(boolean allowEmpty) {
+        View root = getRootView();
+        if (usableRow(dndSlotRow, allowEmpty) && dndSlotRow.getRootView() == root) return dndSlotRow;
+        // Throttle full-tree searches on ROMs without a matching count row.
+        long now = SystemClock.uptimeMillis();
+        if (dndMissAt != 0L && now - dndMissAt < 500L) return null;
+        dndSlotRow = findDndSlot(root, allowEmpty);
+        dndMissAt = dndSlotRow == null ? now : 0L;
+        return dndSlotRow;
     }
 
     private static View findDndSlot(View view, boolean allowEmptyRow) {
-        if (view == null) return null;
-        // The DND row may be a leaf View rather than a ViewGroup on some builds. A GONE or
-        // un-laid-out row is no anchor: report it missing so the media-card fallback still runs.
-        if (isDndRow(view)) {
-            return view.isShown() && (view.getWidth() > 0 || allowEmptyRow)
-                    && view.getHeight() > 0 ? view : null;
+        if (view.getClass().getName().contains("NotificationNumState")) {
+            return usableRow(view, allowEmptyRow) ? view : null;
         }
         if (view instanceof ViewGroup group) {
             for (int i = 0; i < group.getChildCount(); i++) {
@@ -465,7 +424,9 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
             floatingLabel.setOnClickListener(v -> performClick());
             host.addView(floatingLabel, getWidth(), getHeight());
         }
-        if (!hasShownPos || scaleX != 1f || scaleY != 1f
+        // Never interpolate through a card when moving between the two sides of it.
+        if (!hasShownPos || !ValueAnimator.areAnimatorsEnabled() || Math.abs(y - shownY) >= getHeight()
+                || scaleX != 1f || scaleY != 1f
                 || floatingLabel.getScaleX() != scaleX || floatingLabel.getScaleY() != scaleY) {
             shownX = x;
             shownY = y;
