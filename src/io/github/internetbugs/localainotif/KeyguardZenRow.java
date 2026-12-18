@@ -56,7 +56,7 @@ final class KeyguardZenRow {
         }
         @Override public void onViewDetachedFromWindow(View view) {
             view.getViewTreeObserver().removeOnPreDrawListener(stockPreDraw);
-            stockPlacement.clearLift();
+            stockPlacement.clearRowOffset();
             view.removeOnAttachStateChangeListener(this);
             stockRow = null;
         }
@@ -149,7 +149,7 @@ final class KeyguardZenRow {
     void setReduceActive(boolean active) {
         if (active == reduceActive) return;
         reduceActive = active;
-        if (active) stockPlacement.clearLift();
+        if (active) stockPlacement.clearRowOffset();
         // Reduce off returns the official separator to its own seat.
         if (!active) resetDividerShift(capturedRow());
         for (Object row : nativeZenRows) {
@@ -167,7 +167,7 @@ final class KeyguardZenRow {
         if (stockRow != null) {
             stockRow.getViewTreeObserver().removeOnPreDrawListener(stockPreDraw);
             stockRow.removeOnAttachStateChangeListener(stockAttach);
-            stockPlacement.clearLift();
+            stockPlacement.clearRowOffset();
         }
         stockRow = row;
         row.addOnAttachStateChangeListener(stockAttach);
@@ -179,7 +179,7 @@ final class KeyguardZenRow {
         if (reduceActive || !(row instanceof ViewGroup group) || !group.isShown()
                 || group.getAlpha() <= 0f || group.getTransitionAlpha() <= 0f
                 || !(group.getParent() instanceof ViewGroup host)) {
-            stockPlacement.clearLift();
+            stockPlacement.clearRowOffset();
             return true;
         }
         // HyperMusicCover can intentionally hide each child with transitionAlpha. Preserve that.
@@ -191,10 +191,10 @@ final class KeyguardZenRow {
             float y = stockPlacement.bounds.top;
             float safeY = stockPlacement.safeTop(host, stockPlacement.bounds.left,
                     stockPlacement.bounds.right, y, stockPlacement.bounds.height());
-            stockPlacement.lift(row, host, safeY - y);
+            stockPlacement.offsetRow(row, 0f, safeY - y);
             return true;
         }
-        stockPlacement.clearLift();
+        stockPlacement.clearRowOffset();
         return true;
     }
 

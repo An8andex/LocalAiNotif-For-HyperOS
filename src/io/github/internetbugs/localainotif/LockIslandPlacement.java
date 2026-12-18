@@ -10,9 +10,10 @@ import android.view.ViewGroup;
 final class LockIslandPlacement {
     final RectF bounds = new RectF();
     private final Matrix matrix = new Matrix();
-    private final float[] vector = new float[2];
-    private View liftedRow;
+    private View movedRow;
+    private float nativeX;
     private float nativeY;
+    private float appliedX;
     private float appliedY;
 
     void map(View source, ViewGroup host, float left, float top, float right, float bottom) {
@@ -71,41 +72,40 @@ final class LockIslandPlacement {
         return y;
     }
 
-    private float mapDeltaY(View from, View to, float dy) {
-        matrix.reset();
-        from.transformMatrixToGlobal(matrix);
-        to.transformMatrixToLocal(matrix);
-        vector[0] = 0f;
-        vector[1] = dy;
-        matrix.mapVectors(vector);
-        return vector[1];
-    }
-
-    void mapNativeRow(View row, ViewGroup host) {
-        if (row != liftedRow || row.getTranslationY() != appliedY) clearLift();
-        map(row, host, 0f, 0f, row.getWidth(), row.getHeight());
-        // Test the original seat even while the count is already above the island.
-        if (row == liftedRow && row.getParent() instanceof View parent) {
-            bounds.offset(0f, mapDeltaY(parent, host, nativeY - appliedY));
+    /** Both callers lay out the row in its immediate parent's coordinate space. */
+    void mapNativeRow(View row, ViewGroup parent) {
+        map(row, parent, 0f, 0f, row.getWidth(), row.getHeight());
+        // Ignore our previous offset when testing for collisions on the next frame.
+        if (row == movedRow) {
+            if (row.getTranslationX() == appliedX) bounds.offset(nativeX - appliedX, 0f);
+            if (row.getTranslationY() == appliedY) bounds.offset(0f, nativeY - appliedY);
         }
     }
 
-    void lift(View row, ViewGroup host, float dy) {
-        if (dy == 0f || !(row.getParent() instanceof View parent)) {
-            clearLift();
+    void offsetRow(View row, float dx, float dy) {
+        if (dx == 0f && dy == 0f) {
+            clearRowOffset();
             return;
         }
-        if (liftedRow != row) nativeY = row.getTranslationY();
-        liftedRow = row;
-        appliedY = nativeY + mapDeltaY(host, parent, dy);
+        if (row != movedRow) clearRowOffset();
+        // SystemUI may start a new animation on either axis between two frames.
+        if (row != movedRow || row.getTranslationX() != appliedX) nativeX = row.getTranslationX();
+        if (row != movedRow || row.getTranslationY() != appliedY) nativeY = row.getTranslationY();
+        movedRow = row;
+        appliedX = nativeX + dx;
+        appliedY = nativeY + dy;
+        if (row.getTranslationX() != appliedX) row.setTranslationX(appliedX);
         if (row.getTranslationY() != appliedY) row.setTranslationY(appliedY);
     }
 
-    void clearLift() {
-        // If SystemUI has since moved the row, preserve its new position.
-        if (liftedRow != null && liftedRow.getTranslationY() == appliedY) {
-            liftedRow.setTranslationY(nativeY);
+    void clearRowOffset() {
+        if (movedRow == null) return;
+        if (movedRow.getTranslationX() == appliedX && appliedX != nativeX) {
+            movedRow.setTranslationX(nativeX);
         }
-        liftedRow = null;
+        if (movedRow.getTranslationY() == appliedY && appliedY != nativeY) {
+            movedRow.setTranslationY(nativeY);
+        }
+        movedRow = null;
     }
 }

@@ -26,7 +26,6 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
     private long dndMissAt;
     private float cachedOfficialGap = -1f;
     private long lastDiagAt;
-    private View shiftedRow;
     private ReduceLockPillView floatingLabel;
     // Where the floating copy is actually drawn, eased toward each frame's target seat.
     private float shownX;
@@ -75,7 +74,7 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
     @Override protected void onDetachedFromWindow() {
         if (header != null) getViewTreeObserver().removeOnPreDrawListener(this);
         removeFloatingLabel();
-        clearRowShift();
+        islands.clearRowOffset();
         mediaHeader = null;
         dndSlotRow = null;
         dndMissAt = 0L;
@@ -84,17 +83,15 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
     }
 
     @Override public boolean onPreDraw() {
-        // Neither this view nor the pill writes the row's content: KeyguardZenRow keeps the
-        // system's own off state (reduce + DND both on) and collapses zeroed measure slots
-        // only. This pill is positioned against that row's laid-out slot as the anchor.
         if (!SystemUiReduceInterruptions.lockPillShowing()) {
-            removeFloatingLabel();
+            islands.clearRowOffset();
+            detachFloatingLabel();
+            // The stack can retain the injected header until its next list rebuild.
+            setSeatCollapsed(true);
             return true;
         }
         if (placeOwnPillOnDndSlot()) return true;
-        // The trio path did not complete (no row or a throttled miss): the user-approved
-        // slide must never outlive the pill - clear it before the fallbacks run.
-        clearRowShift();
+        islands.clearRowOffset();
         if (getWidth() == 0
                 || !(header.getParent() instanceof ViewGroup stack)
                 || !(stack.getParent() instanceof ViewGroup host)) {
@@ -239,104 +236,39 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
             if (frame.overlapsVisiblePriorityRow(placement.top, placement.bottom)) return false;
             islands.mapNativeRow(row, host);
         }
-        // Copy-the-official rules (num_state_view.xml, group gravity=center_horizontal):
-        // [1] with the collapse hook proven on this exact captured row, the pill takes the
-        //     suppressed zen item's own seat. The divider is restored VISIBLE by
-        //     KeyguardZenRow (user-approved), and zen is collapsed to 0 width, so
-        //     divider.getLeft() is the pill's right edge. Truth source: the 10:28 official
-        //     lockscreen sample, zoomed - the bar reads visually balanced between the pill
-        //     and the count, because the divider itself carries 10dp (30px) padding on each
-        //     side. (The earlier "74/11 px" reading was water-surface glare contamination,
-        //     retracted.) So the pill anchor sits G = 0 right at the divider's view edge;
-        //     the row slides by (pillW + G)/2, so [pill][divider][count] centres where the
-        //     official trio used to. A DFS-sourced or uncollapsed row keeps a width hole
-        //     there, so it must NOT anchor;
-        //     [2] without a usable divider (null / invisible / zero width) the pill falls
-        //     back to count.left - width - 20dp with the (width+gap)/2 slide; [3] otherwise
-        //     the pill is the group's only member and follows center_horizontal through
-        //     the slot centre; [4] an unidentifiable trio (leaf row / renamed children)
-        //     anchors on the leftmost real content instead.
         View[] trio = KeyguardZenRow.findTrio(row);
         View zen = trio[0];
         View divider = trio[1];
         View count = trio[2];
-        float x;
-        // Diagnostic branch markers + user-approved row-slide bookkeeping.
-        float usedGap = -1f;
-        // Optical centre compensation: residual pill-ink / count-bearing delta once the
-        // official count-only translationX is cancelled -> ~2.7px = 0.9dp; divider branch only.
-        float opticalShift = 0f;
-        String seat = "slotCentre";
-        boolean zenSeat = false;
-        if (zenRowCaptured && KeyguardZenRow.isCollapseHookInstalled()
+        boolean withCount = zenRowCaptured && KeyguardZenRow.isCollapseHookInstalled()
                 && count != null && count.isShown() && count.getWidth() > 0
                 && count.getAlpha() > 0f && count.getTransitionAlpha() > 0f
-                && (!(count instanceof TextView text) || text.length() > 0)) {
-            // The official OnLayoutChangeListener re-injects count.tx = -count.left/2
-            // (-34.5px) AFTER measure, so KeyguardZenRow's measure-time zero is overwritten.
-            // preDraw runs after layout and that listener every frame, so this zero is the
-            // one that sticks; the official re-injection only ever survives one frame.
+                && (!(count instanceof TextView text) || text.length() > 0);
+        float x = placement.centerX() - getWidth() / 2f;
+        float shift = 0f;
+        float gap = -1f;
+        String seat = "slotCentre";
+        if (withCount) {
+            // HyperOS reapplies its count-only centring offset after onMeasure.
             if (count.getTranslationX() != 0f) count.setTranslationX(0f);
-            if (divider != null && divider.isShown() && divider.getWidth() > 0) {
-                // Official divider seat: zen is collapsed to 0 width, so the divider
-                // starts at the row's left edge. The divider's own 10dp (30px) left
-                // padding supplies the visual gap, so the pill's right edge sits flush
-                // against the divider view edge: G = 0 (10:28 official sample, zoomed
-                // visual balance). Pivot (pillW + G)/2 keeps the trio centred on the
-                // screen midline, independent of the divider/count widths.
-                float gap = 0f;
-                // Optical centre compensation: with the official count-only translationX
-                // cancelled by KeyguardZenRow, the only residual left is the pill ink start
-                // (6px) against the count's trailing bearing -> ~2.7px @480dpi = 0.9dp,
-                // density-scaled here because dp() only takes ints.
-                opticalShift = 0.9f * getResources().getDisplayMetrics().density;
-                row.setTranslationX((getWidth() + gap) / 2f + opticalShift);
-                shiftedRow = row;
-                // Re-map after the shift: placement (and divider's absolute seat) must
-                // reflect it.
-                islands.mapNativeRow(row, host);
-                x = placement.left + divider.getLeft() - getWidth() - gap;
-                usedGap = gap;
-            } else {
-                float gap = dp(getContext(), 20);
-                if (zen != null && zen.isShown()) {
-                    float measured = count.getLeft() - zen.getRight();
-                    if (measured > 0f) gap = measured;
-                }
-                // User-approved count-position adjustment: slide the whole row by half
-                // the ink group, so [pill][gap][count] centres exactly where the official
-                // trio used to. Pivot (pillW+gap)/2 is independent of the count's width,
-                // language and device. Translation lives on the row itself; the trio
-                // children are never written to.
-                row.setTranslationX((getWidth() + gap) / 2f);
-                shiftedRow = row;
-                // Re-map after the shift: placement (and count's absolute seat) must
-                // reflect it.
-                islands.mapNativeRow(row, host);
-                x = placement.left + count.getLeft() - getWidth() - gap;
-                usedGap = gap;
-            }
+            boolean hasDivider = divider != null && divider.isShown() && divider.getWidth() > 0;
+            // The stock divider already includes 10dp of padding on each side.
+            gap = hasDivider ? 0f : countGap(zen, count);
+            shift = (getWidth() + gap) / 2f;
+            if (hasDivider) shift += 0.9f * getResources().getDisplayMetrics().density;
+            View anchor = hasDivider ? divider : count;
+            x = placement.left + shift + anchor.getLeft() - getWidth() - gap;
             seat = "zenSeat";
-            zenSeat = true;
-        } else if (count != null) {
-            clearRowShift(); // no pill without the row: an old slide must not linger
-            islands.mapNativeRow(row, host);
-            // Count hidden in place (expanded shade) or no proven collapse: the pill is the
-            // group's only member, so it centres with it. A hidden child's stale getLeft
-            // would otherwise jitter the label between frames.
-            x = placement.centerX() - getWidth() / 2f;
-        } else {
-            clearRowShift(); // same rule: no pill-with-this-row means no lingering slide
-            islands.mapNativeRow(row, host);
-            float contentLeft = row instanceof ViewGroup group ? firstVisibleContentLeft(group) : -1f;
-            x = contentLeft >= 0f
-                    ? placement.left + contentLeft - getWidth() - dp(getContext(), 8)
-                    : placement.centerX() - getWidth() / 2f;
-            if (contentLeft >= 0f) seat = "contentLeft";
+        } else if (count == null && row instanceof ViewGroup group) {
+            float contentLeft = firstVisibleContentLeft(group);
+            if (contentLeft >= 0f) {
+                x = placement.left + contentLeft - getWidth() - dp(getContext(), 8);
+                seat = "contentLeft";
+            }
         }
         x = Math.max(x, dp(getContext(), 12));
         float y = placement.centerY() - getHeight() / 2f;
-        float groupRight = zenSeat ? Math.max(x + getWidth(), placement.right) : x + getWidth();
+        float groupRight = withCount ? Math.max(x + getWidth(), placement.right + shift) : x + getWidth();
         if (cachedOfficialGap < 0f && zenRowCaptured && row.isShown()) {
             // Copy-the-official calibration: while both the official row and the media card
             // are on screen, remember their real vertical gap for the future no-row fallback
@@ -361,18 +293,16 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         float scaleY = placement.height() / getHeight();
         showFloatingLabel(stackHost, placement.left, placement.top,
                 header.getAlpha() * stack.getAlpha() * row.getTransitionAlpha(), scaleX, scaleY);
-        islands.lift(row, host, zenSeat ? safeY - y : 0f);
-        if (zenSeat) {
-            // showFloatingLabel may have dropped the old copy through removeFloatingLabel,
-            // which resets the approved slide; x was computed on the shifted placement, so
-            // re-assert before drawing (same value => no extra invalidation, converges).
-            row.setTranslationX((getWidth() + usedGap) / 2f + opticalShift);
-            shiftedRow = row;
-        }
-        // Kept on purpose: one throttled line per 2s describing the live row state, so
-        // reports like "减少干扰 › 通知 without digits" are decidable from logcat alone.
-        if (diagDue()) diagDump(seat, row, findMediaCard(stack), host, x, safeY, usedGap);
+        islands.offsetRow(row, shift, withCount ? safeY - y : 0f);
+        if (diagDue()) diagDump(seat, row, player, host, x, safeY, gap);
         return true;
+    }
+
+    private float countGap(View zen, View count) {
+        if (zen != null && zen.isShown() && count.getLeft() > zen.getRight()) {
+            return count.getLeft() - zen.getRight();
+        }
+        return dp(getContext(), 20);
     }
 
     /** 2s throttle shared by both placement diagnostic sites. */
@@ -528,7 +458,7 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
     private void showFloatingLabel(ViewGroup host, float x, float y, float alpha,
             float scaleX, float scaleY) {
         if (floatingLabel == null || floatingLabel.getParent() != host) {
-            removeFloatingLabel();
+            detachFloatingLabel();
             floatingLabel = new ReduceLockPillView(getContext(), null);
             floatingLabel.setPivotX(0f);
             floatingLabel.setPivotY(0f);
@@ -580,28 +510,16 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
     }
 
     private void removeFloatingLabel() {
+        detachFloatingLabel();
+        setSeatCollapsed(false);
+    }
+
+    private void detachFloatingLabel() {
         if (floatingLabel != null && floatingLabel.getParent() instanceof ViewGroup parent) {
             parent.removeView(floatingLabel);
         }
         floatingLabel = null;
-        hasShownPos = false; // next appearance lands on its target at once, no cross-scene slide
-        setSeatCollapsed(false);
-        clearRowShift(); // pill gone: the official row returns to Xiaomi's own seat
-    }
-
-    /**
-     * Cancels the user-approved row slide (zenSeat branch) on the tracked row and the
-     * cached fallback instance alike. Only ever touches the row's own translationX, never
-     * the trio children.
-     */
-    private void clearRowShift() {
-        islands.clearLift();
-        if (shiftedRow != null && shiftedRow.getTranslationX() != 0f) {
-            shiftedRow.setTranslationX(0f);
-        }
-        shiftedRow = null;
-        View cached = dndSlotRow;
-        if (cached != null && cached.getTranslationX() != 0f) cached.setTranslationX(0f);
+        hasShownPos = false;
     }
 
     @Override
