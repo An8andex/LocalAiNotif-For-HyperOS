@@ -229,19 +229,11 @@ final class SystemUiNotificationRecap {
 
         boolean hasRecap = recap != null && !recap.isBlank();
         boolean hasInFlight = !hasRecap && inFlightFp != null && !inFlightFp.isBlank();
-        boolean isExpandedByUser = userExpanded.getBoolean(row);
-        boolean blocked = notification == null
-                || !PriorityNotification.isEligible(notification)
-                || showingPublic.getBoolean(row)
-                || (Boolean) shouldShowPublic.invoke(row)
-                || (Boolean) isHeadsUpState.invoke(row)
-                || isExpandedByUser;
-
         RowState state = rowStates.get(row);
         if (!hasRecap && !hasInFlight) {
             if (state != null) {
                 state.clearAll();
-                state.wasUserExpanded = isExpandedByUser;
+                state.wasUserExpanded = userExpanded.getBoolean(row);
                 state.sawOriginalWhileVisible = false;
                 state.observedKey = null;
                 state.observedPostTime = 0L;
@@ -264,7 +256,12 @@ final class SystemUiNotificationRecap {
             state.pendingFirstRevealGlint = false;
         }
 
-        if (blocked) {
+        boolean isExpandedByUser = userExpanded.getBoolean(row);
+        if (!PriorityNotification.isEligible(notification)
+                || showingPublic.getBoolean(row)
+                || (Boolean) shouldShowPublic.invoke(row)
+                || (Boolean) isHeadsUpState.invoke(row)
+                || isExpandedByUser) {
             state.clearAll();
             state.wasUserExpanded = isExpandedByUser;
             return;

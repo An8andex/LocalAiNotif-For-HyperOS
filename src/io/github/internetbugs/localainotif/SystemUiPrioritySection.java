@@ -296,8 +296,10 @@ final class SystemUiPrioritySection {
                 Map<String, Long> versions = new HashMap<>();
                 for (Object visibleEntry : visible) collectPresented(visibleEntry, versions);
                 View stackRoot = (View) stackView.get(containerOwner.get(listContainer.get(nodeController.get(root))));
+                ViewGroup stackGroup = stackRoot instanceof ViewGroup vg ? vg : null;
+                if (stackGroup != null) knownStacks.add(stackGroup);
                 presentation.afterRender(stackRoot, versions);
-                addHeader(root, nodeBuilder, visible, stackRoot instanceof ViewGroup vg ? vg : null);
+                addHeader(root, nodeBuilder, visible, stackGroup);
                 addReducePill(root);
             } catch (Exception e) {
                 DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to render priority section heading", e);
@@ -827,10 +829,8 @@ final class SystemUiPrioritySection {
             Method update = requireMethod(injector, "access$performChildrenUpdate", injector);
             module.hook(update).intercept(chain -> {
                 Object result = chain.proceed();
-                if (disposed) return result;
-                Object stackObj = layout.get(chain.getArg(0));
-                if (stackObj instanceof ViewGroup vg) knownStacks.add(vg);
-                PrioritySectionFrame frame = activeFrames.get(stackObj);
+                if (disposed || activeFrames.isEmpty()) return result;
+                PrioritySectionFrame frame = activeFrames.get(layout.get(chain.getArg(0)));
                 if (frame != null) frame.afterNativeChildrenUpdate();
                 return result;
             });

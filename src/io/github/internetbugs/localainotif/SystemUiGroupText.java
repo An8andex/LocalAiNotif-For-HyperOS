@@ -167,6 +167,7 @@ final class SystemUiGroupText {
             try {
                 Object parent = inst.containingRow.get(container);
                 if (parent == null || inst.getChildrenContainer.invoke(parent) != container) continue;
+                removeStaleOverlays(container);
                 inst.update(parent, false);
                 container.requestLayout();
                 container.invalidate();
@@ -204,7 +205,8 @@ final class SystemUiGroupText {
         // its pre-draw listener and cancels its animations in onDetachedFromWindow.
         for (int i = container.getChildCount() - 1; i >= 0; i--) {
             View child = container.getChildAt(i);
-            if (child != null && NebulaSummaryView.class.getName().equals(child.getClass().getName())) {
+            if (child != null && !(child instanceof NebulaSummaryView)
+                    && NebulaSummaryView.class.getName().equals(child.getClass().getName())) {
                 child.setVisibility(View.GONE);
                 container.removeViewAt(i);
             }
@@ -485,7 +487,8 @@ final class SystemUiGroupText {
         return false;
     }
 
-    private GroupState resolveState(ViewGroup container, Object parent, List<?> children) throws Exception {
+    private GroupState resolveState(ViewGroup container, Object parent, List<?> children,
+            OverlayState overlay) throws Exception {
         if (container == null || parent == null || children == null || children.size() < 2) {
             return GroupState.NONE;
         }
@@ -505,7 +508,6 @@ final class SystemUiGroupText {
 
         boolean priorityGroup = PriorityNotification.isGroupSummary(summary);
         GroupSummaryData.SummarySource source = new GroupSummaryData.SummarySource(summary);
-        OverlayState overlay = overlayFor(container);
         ArrayList<StatusBarNotification> active = overlay == null
                 ? new ArrayList<>(children.size()) : overlay.versionChildren;
         if (active.size() != children.size()) {
@@ -560,6 +562,7 @@ final class SystemUiGroupText {
     private void update(Object parent, boolean deferHeightNotify) throws Exception {
         if (disposed || parent == null) return;
         ViewGroup container = (ViewGroup) getChildrenContainer.invoke(parent);
+        if (container == null && hiddenHybrids.isEmpty()) return;
         List<?> children = (List<?>) getChildren.invoke(parent);
         if (container == null) {
             if (children != null) {
@@ -569,8 +572,7 @@ final class SystemUiGroupText {
         }
 
         OverlayState state = overlayFor(container);
-        if (state == null) removeStaleOverlays(container);
-        GroupState resolved = resolveState(container, parent, children);
+        GroupState resolved = resolveState(container, parent, children, state);
         if (resolved.mode == Mode.NONE) {
             clearOverlay(container, parent, state, children, deferHeightNotify);
             return;
