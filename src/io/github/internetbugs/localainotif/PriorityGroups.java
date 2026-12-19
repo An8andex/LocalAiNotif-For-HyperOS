@@ -2,6 +2,7 @@ package io.github.internetbugs.localainotif;
 
 import android.app.Notification;
 import android.graphics.drawable.Icon;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.service.notification.StatusBarNotification;
 
@@ -198,7 +199,10 @@ final class PriorityGroups {
         for (Object record : records) {
             StatusBarNotification sbn = sbn(record);
             if (PriorityNotification.isGroupSummary(sbn)) {
-                summaries.put(App.of(sbn), record);
+                App app = App.of(sbn);
+                summaries.put(app, record);
+                // An existing summary may already need retiring on the first scan after reload.
+                groups.computeIfAbsent(app, key -> new Group());
             } else if (enabled && PriorityNotification.isMarked(sbn) && PriorityNotification.canGroup(sbn)) {
                 members.computeIfAbsent(App.of(sbn), app -> new ArrayList<>()).add(record);
             }
@@ -313,42 +317,46 @@ final class PriorityGroups {
         return SystemClock.uptimeMillis() - group.requestedAt >= POST_TIMEOUT_MS;
     }
 
-    android.os.Bundle exportHotReloadState() {
-        android.os.Bundle state = new android.os.Bundle();
+    Bundle exportHotReloadState() {
+        Bundle state = new Bundle();
         synchronized (lock) {
-            if (!nativeGroups.isEmpty()) {
-                ArrayList<String> keys = new ArrayList<>(nativeGroups.size());
-                ArrayList<String> overrides = new ArrayList<>(nativeGroups.size());
-                for (Map.Entry<String, NativeGroup> entry : nativeGroups.entrySet()) {
-                    if (entry.getValue().override != null) {
-                        keys.add(entry.getKey());
-                        overrides.add(entry.getValue().override);
-                    }
-                }
-                if (!keys.isEmpty()) {
-                    state.putStringArrayList("native_keys", keys);
-                    state.putStringArrayList("native_overrides", overrides);
-                }
+            if (nativeGroups.isEmpty()) return state;
+            ArrayList<String> keys = new ArrayList<>(nativeGroups.size());
+            ArrayList<String> overrides = new ArrayList<>(nativeGroups.size());
+            Bundle postTimes = new Bundle();
+            for (Map.Entry<String, NativeGroup> entry : nativeGroups.entrySet()) {
+                keys.add(entry.getKey());
+                // Null is the original state of a notification with no native override.
+                overrides.add(entry.getValue().override);
+                postTimes.putLong(entry.getKey(), entry.getValue().owner.getPostTime());
             }
+            state.putStringArrayList("native_keys", keys);
+            state.putStringArrayList("native_overrides", overrides);
+            state.putBundle("native_post_times", postTimes);
         }
         return state;
     }
 
-    void restoreHotReloadState(android.os.Bundle state) {
-        if (state == null) return;
+    void restoreHotReloadState(Bundle state) {
+        if (state == null) state = new Bundle();
         ArrayList<String> keys = state.getStringArrayList("native_keys");
         ArrayList<String> overrides = state.getStringArrayList("native_overrides");
-        if (keys == null || overrides == null || keys.size() != overrides.size()) return;
+        Bundle postTimes = state.getBundle("native_post_times");
+        Map<String, String> saved = new HashMap<>();
+        if (keys != null && overrides != null && keys.size() == overrides.size()) {
+            for (int i = 0; i < keys.size(); i++) saved.put(keys.get(i), overrides.get(i));
+        }
         synchronized (lock) {
-            for (int i = 0; i < keys.size(); i++) {
-                String key = keys.get(i);
-                Object record = recordsByKey.get(key);
-                if (record == null) continue;
+            // Older snapshots omitted null overrides. Adopt all live priority children
+            // before reconciliation can mistake our synthetic key for a native one.
+            for (Object record : recordsByKey.values()) {
                 try {
                     StatusBarNotification sbn = sbn(record);
-                    if (sbn != null) {
-                        nativeGroups.put(key, new NativeGroup(sbn, overrides.get(i)));
-                    }
+                    if (sbn == null || !PriorityNotification.isGrouped(sbn)
+                            || PriorityNotification.isGroupSummary(sbn)) continue;
+                    String key = sbn.getKey();
+                    boolean samePost = postTimes == null || postTimes.getLong(key, -1L) == sbn.getPostTime();
+                    nativeGroups.put(key, new NativeGroup(sbn, samePost ? saved.get(key) : null));
                 } catch (ReflectiveOperationException ignored) {
                 }
             }
@@ -374,7 +382,9 @@ final class PriorityGroups {
 
         NativeGroup(StatusBarNotification owner, String override) {
             this.owner = owner;
-            this.override = override;
+            // A replaced record or an older snapshot can already carry our synthetic key.
+            this.override = override != null && override.equals(PriorityNotification.groupKey(owner))
+                    ? null : override;
         }
     }
 }
