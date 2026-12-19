@@ -156,15 +156,16 @@ Authority：`content://io.github.internetbugs.localainotif.provider`（独立 `:
 - **原生构建规格**：锁定 MNN 提交见 `.github/workflows/release.yml`（`MNN_COMMIT`），`arm64-v8a`、`android-24`、`c++_shared`、16KB 页对齐；开启 `MNN_HEXAGON=ON`、`MNN_HEXAGON_APP_POWER_HOLD=ON`（算子空闲约 `100ms` 后自动释放 DSP 高性能投票）、`MNN_VULKAN=ON`、`MNN_VULKAN_IMAGE=OFF`、`MNN_OPENCL=OFF`、`MNN_BUILD_LLM=ON`、`MNN_SUPPORT_TRANSFORMER_FUSE=ON`、`MNN_LOW_MEMORY=ON`。
 - **随包 DSP 算子库（`libs/hexagon/`）**：`libMNN_htpops.so`（内嵌 `tools/hexagon/device.c` FastRPC 探测接口）+ `v73 / v75 / v79 / v81 / v83 / v85` 六代 DSP 算子库。`v75` 构建自动应用 `worker-pool-v75.patch`（限制 DSP worker 池为 4 线程，预留 FastRPC/HMX 余量）与 `HvxV75Compat.h`（用 qfloat 指令替代小米 14 上返回零的 HVX IEEE 指令）。
 - **后端选择与模型图路由**：
-  - `自动` 模式在 `v75` 与 `>= v79` 上优先 Hexagon NPU，其次 Vulkan GPU，最后 CPU；`v73` 跳过自动启用，允许在「本地模型 › MNN 硬件后端」手动尝试。
+  - `自动` 模式在有对应算子库的 `v75` 和 `v79+` 设备上使用 **Hexagon NPU → CPU**。手动选择 Hexagon 也直接回退 CPU，避免通知推理与系统界面争抢 GPU。当前版本已成功使用过 NPU、暂时读不到架构号时也优先回退 CPU。
+  - 其他设备的 `自动` 模式通常使用 **Vulkan GPU → CPU**。其中 `v73` 可手动尝试 Hexagon。手动选择 Vulkan 仍使用 **Vulkan GPU → CPU**。预设图校验不通过时跳过 NPU 和后续 NPU 重试。
   - **Qwen3.5-2B（推荐）**：固定下载官方 C4 融合图（校验 `llm.mnn` 长度 `2,603,920` 字节与 SHA-256）。启用 Hexagon 时通过 `HexagonDispatch.hpp` + `HexagonGreedy.patch` 将完整 Transformer 算子与追加的 `TopKV2` 贪心采样（`localai_greedy_top1`）全部下沉至 NPU，CPU 仅负责分词与调度；缺算子时显式报错不静默回落 CPU。
   - **Qwen3.5-0.8B（可选）**：仅将 `Convolution` 与 `GatedRMSNorm` 下沉至 Hexagon，保持 NPU + CPU 混合推理。
   - **Qwen3-4B-Instruct-2507（可选，质量优先）**：ModelScope / HuggingFace 双源，MNN INT4，约 2.47 GB；校验 `llm.mnn` 长度 `1,558,936` 字节与 SHA-256 `cadec4b3…39b6fd`。小米 14（Hexagon v75）已验证整图 Hexagon 主体路径（`body=NPU`），`自动` 链为 **Hexagon → CPU**（Vulkan 冷启动单次生成 25 秒超时，不启用）。实测摘要净耗时约 `2.4s`、PSS 约 `117MiB`；CPU 约 `3.9s` / `2,536MiB`。
   - JNI 层每次调用均 `llm->reset()` 无状态执行，分类任务挂载 `BoundedJsonStreamBuf` 在 JSON 闭合或出现第 `n + 1` 条时立刻早停。
 - **探活、看门狗与熔断**：
   - 首次加载 Hexagon/Vulkan 执行短文本探活（`v75` 及非自动验证架构校验 `"2 + 3 = 5"` 精确回答，其余校验非空输出），防连续原生崩溃（2 次即熔断）。
-  - 单原生线程看门狗超时：加载 `45s`、首次探活 `45s`、生成 `25s`、销毁 `5s`。探活超时按 backend + model + version 记录 strike，两次才熔断。
-  - 自动 NPU 遇到连续超时进入基于 `BOOT_COUNT` 的阶梯冷却（`60s / 180s / 600s / 900s`）并在后台按需尝试恢复；手动 Hexagon 与 Vulkan 触发熔断后绑定 `MODULE_VERSION_CODE` 持久化记录，CPU 永不熔断。
+  - 原生线程看门狗限制加载和首次探活各 `45s`、生成 `25s`、销毁 `5s`。已验证的 Hexagon 设备在自动和手动模式下共用超时恢复策略。首次超时后重启推理进程重试，连续两次超时则回退 CPU。成功生成后清除超时计数。旧版仅记录超时、缺少冷却时间的已验证设备可重新尝试 NPU。
+  - 冷却按 `BOOT_COUNT` 记录，依次等待 `60s / 180s / 600s`，当前版本曾成功运行的设备还可再等 `900s` 重试一次。常驻模式空闲时后台恢复，也可由下一次推理触发。耗尽后等设备重启或手动重载。输出校验失败按 APK 路径隔离，手动模式探活连续崩溃、实验性架构和 Vulkan 的熔断按版本号记录。CPU 永不熔断。
 
 ### 4.2 小米系统模型（玄戒芯片与小米 18 系列可选）
 
