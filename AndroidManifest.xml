@@ -88,6 +88,14 @@
             android:name=".ReduceSettingsActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".MoreSettingsActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".InferenceSettingsActivity"
+            android:exported="false" />
+
         <service
             android:name=".ModelDownloadService"
             android:exported="false"
