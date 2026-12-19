@@ -956,7 +956,7 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
                 setModelAction(holder, failed ? tr("重试", "Retry") : tr("继续", "Resume"), CapsuleStyle.PRIMARY_BLUE);
                 holder.progressBar.setState(snap.progressPercent(), false, true);
                 if (failed) {
-                    holder.progressText.setText(snap.errorMessage != null ? snap.errorMessage : tr("下载失败，可点击重试",
+                    holder.progressText.setText(snap.errorMessage != null ? snap.errorMessage.get() : tr("下载失败，可点击重试",
                             "Download failed. Tap to retry."));
                     textColor = mPalette.danger;
                 } else {
