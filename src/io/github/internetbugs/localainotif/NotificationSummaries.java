@@ -653,7 +653,8 @@ final class NotificationSummaries {
         } finally {
             submitPending(pending);
         }
-        reconcileRecaps(snapshot, settings, revision, interactive);
+        String languageTag = outputLanguageTag(settings);
+        reconcileRecaps(snapshot, settings, revision, interactive, languageTag);
         for (Entry entry : snapshot) {
             String key = entry.sbn.getKey();
             activeKeys.add(key);
@@ -700,7 +701,7 @@ final class NotificationSummaries {
                 eligible &= priorityGroup || total > minimum;
                 if (eligible) {
                     String id = priorityGroup ? priorityBatchId(summary.sbn) : "g:" + group.getKey();
-                    Batch batch = new Batch(id, summary, children, classifyEnabled);
+                    Batch batch = new Batch(id, summary, children, classifyEnabled, languageTag);
                     batches.add(batch);
                     liveGroups.add(batch.id);
                     if (priorityGroup) {
@@ -714,7 +715,7 @@ final class NotificationSummaries {
                                     && (!child.title.isBlank() || !child.text.isBlank())
                                     && !hasPriorityDecision(child)) {
                                 batches.add(new Batch("s:" + child.sbn.getKey(), null,
-                                        List.of(child), true));
+                                        List.of(child), true, ""));
                             }
                         }
                     }
@@ -748,7 +749,7 @@ final class NotificationSummaries {
                                 && (child.flags & GroupSummaryData.AI_FLAG) == 0
                                 && !hasPriorityDecision(child)) {
                             batches.add(new Batch("s:" + child.sbn.getKey(), null,
-                                    List.of(child), true));
+                                    List.of(child), true, ""));
                         }
                     }
                 }
@@ -765,7 +766,7 @@ final class NotificationSummaries {
                 String previousAttempt = attempted.get(id);
                 CachedGroup cached = cachedGroups.get(id);
                 if (priority.getValue().size() < 2 || (previousAttempt == null && cached == null)) continue;
-                String fingerprint = groupFingerprint(priority.getValue());
+                String fingerprint = groupFingerprint(priority.getValue(), languageTag);
                 if (fingerprint.equals(previousAttempt)) liveBatches.add(id);
                 if (cached != null && fingerprint.equals(cached.fingerprint)) liveGroups.add(id);
             }
@@ -783,12 +784,13 @@ final class NotificationSummaries {
             return listRevision.get() == revision ? batches : List.of();
     }
 
-    private static String recapLanguageTag(Bundle settings) {
-        return NotificationRecap.languageTag(settings.getBoolean(
+    private static String outputLanguageTag(Bundle settings) {
+        return NotificationLanguage.languageTag(settings.getBoolean(
                 Config.KEY_RECAP_USE_PHONE_LANGUAGE, Config.DEFAULT_RECAP_USE_PHONE_LANGUAGE));
     }
 
-    private void reconcileRecaps(List<Entry> snapshot, Bundle settings, long revision, boolean interactive)
+    private void reconcileRecaps(List<Entry> snapshot, Bundle settings, long revision, boolean interactive,
+            String languageTag)
             throws ReflectiveOperationException {
         boolean recapEnabled = settings.getBoolean(Config.KEY_NOTIFICATION_RECAP, Config.DEFAULT_NOTIFICATION_RECAP);
         boolean recapScreenOn = settings.getBoolean(Config.KEY_RECAP_SCREEN_ON, Config.DEFAULT_RECAP_SCREEN_ON);
@@ -796,7 +798,6 @@ final class NotificationSummaries {
                 settings.getInt(Config.KEY_RECAP_MIN_LENGTH, Config.DEFAULT_RECAP_MIN_LENGTH));
         String modelPath = recapEnabled && modelReady
                 ? settings.getString(Config.KEY_MODEL_PATH, Config.DEFAULT_MODEL_PATH) : null;
-        String languageTag = recapLanguageTag(settings);
         boolean allowNewRecap = !interactive || recapScreenOn;
         Entry requested = null;
         String body = "";
@@ -875,7 +876,7 @@ final class NotificationSummaries {
                 input.putString(NotificationRecap.TITLE, LlmEngine.clip(target.title, 120));
                 input.putString(NotificationRecap.BODY, LlmEngine.clip(targetBody, NotificationRecap.MAX_INPUT_LENGTH));
                 input.putInt(NotificationRecap.MIN_LENGTH, targetMinLength);
-                input.putString(NotificationRecap.LANGUAGE_TAG, languageTag);
+                input.putString(NotificationLanguage.LANGUAGE_TAG, languageTag);
                 Bundle reply = ModuleMain.callProvider(context, NotificationRecap.METHOD, input);
                 transientFailure = (reply == null);
                 recap = reply != null && "0".equals(reply.getString("status"))
@@ -900,7 +901,7 @@ final class NotificationSummaries {
             Bundle currentSettings = settings();
             boolean canApply = !recap.isBlank()
                     && generation == recapGeneration
-                    && recapLanguageTag(currentSettings).equals(recapLanguageTag)
+                    && outputLanguageTag(currentSettings).equals(recapLanguageTag)
                     && currentSettings.getBoolean(Config.KEY_NOTIFICATION_RECAP, Config.DEFAULT_NOTIFICATION_RECAP)
                     && currentSettings.getBoolean(Config.KEY_MODEL_READY)
                     && java.util.Objects.equals(recapModelPath, currentSettings.getString(
@@ -968,10 +969,12 @@ final class NotificationSummaries {
         return "vip:" + PriorityNotification.groupKey(sbn);
     }
 
-    private static String groupFingerprint(List<Entry> children) {
+    private static String groupFingerprint(List<Entry> children, String languageTag) {
         ArrayList<String> items = new ArrayList<>(children.size());
         for (Entry child : children) items.add(child.classificationToken);
-        return GroupSummaryData.groupFingerprint(items, children.get(0).sbn);
+        // Only the generated text depends on language. Keep SystemUI's version and classification keys stable.
+        return NotificationLanguage.summaryFingerprint(
+                GroupSummaryData.groupFingerprint(items, children.get(0).sbn), languageTag);
     }
 
     private static String groupVersionFingerprint(List<Entry> children) {
@@ -1277,6 +1280,7 @@ final class NotificationSummaries {
                     input.putInt("totalCount", batch.children.size());
                     input.putInt("distinctTitles", countDistinctTitles(batch.children));
                     input.putBoolean(Config.KEY_INCLUDE_ITEM_SUMMARIES, false);
+                    input.putString(NotificationLanguage.LANGUAGE_TAG, batch.languageTag);
                     DiagnosticLog.i(TAG, "Requesting group summary: " + batch.requested.size() + " notification(s)");
                     reply = ModuleMain.callProvider(context, "summarize_group", input);
                     summaryTransientFailure = (reply == null);
@@ -1409,6 +1413,13 @@ final class NotificationSummaries {
     private void finish(Batch requested, Bundle reply, boolean skippedSummary,
             boolean classifyTransientFailure, boolean summaryTransientFailure) {
         inFlight.remove(requested.id);
+        if (requested.summary != null && !requested.languageTag.equals(outputLanguageTag(settings()))) {
+            // Language changed during inference. Leave the classification result intact.
+            attempted.remove(requested.id, requested.fingerprint);
+            clearSummarizing(requested);
+            refresh();
+            return;
+        }
         String summary = reply != null && "0".equals(reply.getString("status"))
                 ? reply.getString("group_summary", "") : "";
         if (requested.summary != null && !summary.isBlank()) {
@@ -1604,14 +1615,16 @@ final class NotificationSummaries {
         final List<Entry> toClassify;
         final String fingerprint;
         final String versionFingerprint;
+        final String languageTag;
         final boolean priorityGroup;
 
-        Batch(String id, Entry summary, List<Entry> children, boolean classifyEnabled) {
+        Batch(String id, Entry summary, List<Entry> children, boolean classifyEnabled, String languageTag) {
             this.id = id;
             this.summary = summary;
             this.children = new ArrayList<>(children);
             priorityGroup = summary != null && summary.prioritySummary;
-            fingerprint = groupFingerprint(children);
+            this.languageTag = languageTag;
+            fingerprint = groupFingerprint(children, languageTag);
             versionFingerprint = groupVersionFingerprint(children);
             if (children.size() == 1) {
                 requested = this.children;

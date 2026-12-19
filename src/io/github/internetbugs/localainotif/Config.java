@@ -57,6 +57,7 @@ public final class Config {
     static final boolean DEFAULT_NOTIFICATION_RECAP = false;
     public static final String KEY_RECAP_SCREEN_ON = "recap_screen_on";
     public static final boolean DEFAULT_RECAP_SCREEN_ON = true;
+    // Keep the original preference and IPC key when extending the choice to group summaries.
     static final String KEY_RECAP_USE_PHONE_LANGUAGE = "recap_use_phone_language";
     static final boolean DEFAULT_RECAP_USE_PHONE_LANGUAGE = false;
     public static final String KEY_RECAP_MIN_LENGTH = "recap_min_length";
