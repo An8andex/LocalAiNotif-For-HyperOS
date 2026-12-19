@@ -35,7 +35,8 @@ class CatalogTest(unittest.TestCase):
                                "fr": {"_name": "Français", "progress": invalid}})
 
     def test_android_labels_match_catalogs(self):
-        for folder, tag in [("values", "en"), ("values-en", "en"), ("values-zh", "zh-CN")]:
+        for folder, tag in [("values", "en"), ("values-en", "en"), ("values-zh", "zh-CN"),
+                            ("values-b+zh+Hant", "zh-Hant")]:
             strings = json.loads((i18n.ROOT / "i18n" / (tag + ".json")).read_text(encoding="utf-8"))
             xml = i18n.ET.parse(i18n.ROOT / "res" / folder / "strings.xml")
             for key in ["app_name", "reduce_interruptions"]:

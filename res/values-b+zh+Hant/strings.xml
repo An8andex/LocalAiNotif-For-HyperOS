@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">端側AI通知總結 For HyperOS</string>
+    <string name="description">使用裝置端大型語言模型的 HyperOS 智慧通知模組</string>
+    <string name="reduce_interruptions">減少干擾</string>
+</resources>

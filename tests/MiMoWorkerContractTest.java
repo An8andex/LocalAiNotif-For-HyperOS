@@ -478,20 +478,47 @@ public final class MiMoWorkerContractTest {
         try {
             Locale.setDefault(Locale.CHINA);
             ModuleLanguage zh = ModuleLanguage.fromTag("zh-CN");
+            ModuleLanguage hant = ModuleLanguage.fromTag("zh-Hant");
             ModuleLanguage en = ModuleLanguage.fromTag("en-GB");
             require("menu uses the Android locale list with native names and a system option",
                     Messages.LANGUAGES.get(0) == ModuleLanguage.SYSTEM
                             && "跟随系统".equals(ModuleLanguage.SYSTEM.label())
-                            && "简体中文".equals(zh.label()) && "English".equals(en.label()));
+                            && "简体中文".equals(zh.label()) && "繁體中文".equals(hant.label())
+                            && "English".equals(en.label()));
+            for (String tag : List.of("zh-TW", "zh-HK", "zh-MO", "zh-Hant-TW", "zh-Hant-CN")) {
+                require(tag + " resolves to Traditional Chinese", ModuleLanguage.fromTag(tag) == hant);
+            }
+            for (String tag : List.of("zh", "zh-SG", "zh-Hans", "zh-Hans-TW")) {
+                require(tag + " resolves to Simplified Chinese", ModuleLanguage.fromTag(tag) == zh);
+            }
             UiText notice = Messages.IMPORT_SUCCESS.withArgs("Qwen");
             require("system language labels include the settings entry, tile and pending download",
                     "端侧AI通知总结".equals(Messages.SETTINGS_ENTRY.get())
                             && "减少干扰".equals(Messages.REDUCE_INTERRUPTIONS.get())
                             && "已导入 Qwen".equals(notice.get()));
+            Locale.setDefault(Locale.TAIWAN);
+            require("system language updates the settings entry, tile, lock screen and pending download",
+                    ModuleLanguage.current() == hant && "跟隨系統".equals(ModuleLanguage.SYSTEM.label())
+                            && "端側AI通知總結".equals(Messages.SETTINGS_ENTRY.get())
+                            && "減少干擾".equals(Messages.REDUCE_INTERRUPTIONS.get())
+                            && "3 則通知".equals(Messages.KEYGUARD_COUNT_OTHER.format(3))
+                            && "已匯入 Qwen".equals(notice.get()));
+            Locale.setDefault(Locale.CHINA);
+            require("switching back to Simplified Chinese refreshes labels",
+                    ModuleLanguage.current() == zh && "已导入 Qwen".equals(notice.get()));
+            ModuleLanguage.setHostLanguage(hant);
+            require("manual Traditional Chinese leaves the host and recap language choices independent",
+                    Locale.CHINA.equals(Locale.getDefault()) && "模組語言".equals(Messages.MODULE_LANGUAGE.get())
+                            && "跟隨手機語言".equals(UiText.recapLanguage(true))
+                            && "跟隨訊息原文語言".equals(UiText.recapLanguage(false))
+                            && "正在下載 Qwen（42%）".equals(Messages.DOWNLOAD_PROGRESS.format("Qwen", 42))
+                            && NotificationLanguage.forRecap("hello", "", "zh-CN").recapRule().contains("Simplified Chinese")
+                            && NotificationLanguage.forRecap("hello", "", "").accepts("Hello"));
             ModuleLanguage.setHostLanguage(en);
             require("manual language updates labels without changing host locale or recap target",
                     Locale.CHINA.equals(Locale.getDefault()) && "LocalAiNotif".equals(Messages.SETTINGS_ENTRY.get())
                             && "Reduce interruptions".equals(Messages.REDUCE_INTERRUPTIONS.get())
+                            && Messages.PROMOTIONS.matches("推廣通知")
                             && "Imported Qwen".equals(notice.get())
                             && "Downloading Qwen (42%)".equals(Messages.DOWNLOAD_PROGRESS.format("Qwen", 42))
                             && NotificationLanguage.forRecap("hello", "", "zh-CN").chinese());
@@ -503,6 +530,9 @@ public final class MiMoWorkerContractTest {
             ModuleLanguage.setHostLanguage(ModuleLanguage.SYSTEM);
             require("returning to system uses English for an unsupported language",
                     ModuleLanguage.current() == en && "System default".equals(ModuleLanguage.SYSTEM.label()));
+            Locale.setDefault(Locale.forLanguageTag("zh-HK"));
+            require("system language follows Hong Kong Chinese after clearing the manual override",
+                    ModuleLanguage.current() == hant && "更多設定".equals(Messages.MORE_SETTINGS.get()));
         } finally {
             ModuleLanguage.setHostLanguage(ModuleLanguage.SYSTEM);
             Locale.setDefault(previous);
