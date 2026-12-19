@@ -131,15 +131,6 @@ final class HyperSettingsUi {
         }
     }
 
-    static FrameLayout createPreviewWrapper(Context context, View preview) {
-        FrameLayout wrap = new FrameLayout(context);
-        wrap.setPadding(dp(context, 16), dp(context, 16), dp(context, 16), dp(context, 4));
-        wrap.addView(preview, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        wrap.setLayoutParams(fullWidthParams(0));
-        return wrap;
-    }
-
     /** The caption belongs to the illustration. The switch below has its own touch target. */
     static TextView addFeaturePreview(LinearLayout content, Palette palette, View preview, String text) {
         Context context = content.getContext();
@@ -171,6 +162,7 @@ final class HyperSettingsUi {
         final int accent;
         final int accentPressed;
         final int accentSoftBg;
+        final int badgeAccentText;
         final int accentSoftPressed;
         final int secondaryBtnBg;
         final int secondaryBtnPressed;
@@ -215,6 +207,7 @@ final class HyperSettingsUi {
             accent = dark ? 0xFF277AF7 : 0xFF3482FF;
             accentPressed = dark ? 0xFF1E67D6 : 0xFF2370EB;
             accentSoftBg = dark ? 0x26277AF7 : 0x1F3482FF;
+            badgeAccentText = dark ? 0xFF8ABBFF : 0xFF206ADF;
             accentSoftPressed = dark ? 0x3D277AF7 : 0x333482FF;
             secondaryBtnBg = dark ? 0xFF2E2E30 : 0xFFF0F2F5;
             secondaryBtnPressed = dark ? 0xFF3C3C3E : 0xFFE2E6EC;
@@ -547,6 +540,91 @@ final class HyperSettingsUi {
         return card;
     }
 
+    /** The large status mark is clipped by the same outline used for the card background. */
+    static final class ModuleStatusCard extends GroupCard {
+        enum State { CHECKING, READY, WARNING }
+
+        private final Palette palette;
+        private final TextView title;
+        private final TextView detail;
+        private final Path clip = new Path();
+        private final Paint ink;
+        private State state;
+
+        ModuleStatusCard(Context context, Palette palette, String version) {
+            super(context, 12);
+            this.palette = palette;
+            ink = createIconPaint(context, palette.accent, 8f);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setFocusable(true);
+            setWillNotDraw(false);
+            setMinimumHeight(dp(context, 108));
+            setPaddingRelative(dp(context, 16), dp(context, 14), dp(context, 82), dp(context, 14));
+            title = createLabel(context, null, 19f, 600, palette.textPrimary);
+            addView(title, fullWidthParams(0));
+            addView(createLabel(context, version, 13.5f, 400, palette.textSecondary),
+                    fullWidthParams(dp(context, 3)));
+            detail = createLabel(context, null, 13.5f, 400, palette.textPrimary);
+            detail.setLineSpacing(dp(context, 3), 1f);
+            addView(detail, fullWidthParams(dp(context, 12)));
+            show(State.CHECKING, Messages.CHECKING.get(), Messages.CHECKING_MODULE.get());
+        }
+
+        void show(State next, String heading, String description) {
+            title.setText(heading);
+            detail.setText(description);
+            if (state == next) return;
+            state = next;
+            int color = switch (next) {
+                case READY -> palette.statusReady;
+                case WARNING -> palette.statusWarn;
+                case CHECKING -> palette.accent;
+            };
+            int fill = switch (next) {
+                case READY -> palette.statusReadyBg;
+                case WARNING -> palette.statusWarnBg;
+                case CHECKING -> palette.accentSoftBg;
+            };
+            ink.setColor(color);
+            int surface = blendColor(palette.cardBackground, fill | 0xFF000000,
+                    Color.alpha(fill) / 255f);
+            setBackground(createPillDrawable(getContext(), surface,
+                    blendColor(surface, color, 0.1f), 18f, true));
+            invalidate();
+        }
+
+        @Override public CharSequence getAccessibilityClassName() {
+            return "android.widget.Button";
+        }
+
+        @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            buildSquirclePath(new RectF(0, 0, w, h), dpF(getContext(), 18f), clip);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int save = canvas.save();
+            canvas.clipPath(clip);
+            float r = dpF(getContext(), 40f);
+            float cx = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? r * .68f : getWidth() - r * .68f;
+            float cy = getHeight() - r * .60f;
+            canvas.translate(cx, cy);
+            canvas.drawCircle(0, 0, r, ink);
+            if (state == State.READY) {
+                canvas.drawLine(-.48f * r, .02f * r, -.16f * r, .34f * r, ink);
+                canvas.drawLine(-.16f * r, .34f * r, .5f * r, -.34f * r, ink);
+            } else if (state == State.WARNING) {
+                canvas.drawLine(0, -.46f * r, 0, .05f * r, ink);
+                canvas.drawPoint(0, .4f * r, ink);
+            } else {
+                canvas.drawLine(0, -.48f * r, 0, 0, ink);
+                canvas.drawLine(0, 0, .35f * r, .20f * r, ink);
+            }
+            canvas.restoreToCount(save);
+        }
+    }
+
     static View createInsetDivider(Context context, Palette palette) {
         View divider = new View(context);
         divider.setBackgroundColor(palette.divider);
@@ -750,6 +828,47 @@ final class HyperSettingsUi {
         });
 
         return new SwitchRowParts(row, summary, toggle);
+    }
+
+    record FeatureRow(LinearLayout row, TextView summary, TextView badge, Palette palette) {
+        void showStatus(boolean enabled) {
+            row.setStateDescription(enabled ? Messages.FEATURE_ON.get() : Messages.FEATURE_OFF.get());
+            String label = enabled ? Messages.FEATURE_BADGE_ON.get() : Messages.FEATURE_BADGE_OFF.get();
+            if (TextUtils.equals(badge.getText(), label)) return;
+            badge.setText(label);
+            badge.setTextColor(enabled ? palette.badgeAccentText : palette.textSecondary);
+            int fill = enabled ? palette.accentSoftBg : palette.secondaryBtnBg;
+            badge.setBackground(createPillDrawable(row.getContext(), fill, fill, 6f, false));
+            badge.setVisibility(View.VISIBLE);
+        }
+    }
+
+    static FeatureRow createFeatureRow(Context context, Palette palette, String name,
+            String description, boolean roundTop, boolean roundBottom) {
+        LinearLayout row = createInteractiveRow(context, palette, roundTop, roundBottom, 72);
+        row.setPadding(dp(context, 16), dp(context, 11), dp(context, 16), dp(context, 11));
+        LinearLayout labels = new LinearLayout(context);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout titleLine = createCenteredRow(context);
+        titleLine.setBaselineAligned(false);
+        int wrap = ViewGroup.LayoutParams.WRAP_CONTENT;
+        // Let a long title wrap while keeping the badge next to a short title.
+        titleLine.addView(createLabel(context, name, 16.5f, 500, palette.textPrimary),
+                new LinearLayout.LayoutParams(wrap, wrap, 1f));
+        TextView badge = createLabel(context, null, 11.5f, 500, palette.textSecondary);
+        badge.setVisibility(View.GONE);
+        badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        badge.setGravity(Gravity.CENTER);
+        badge.setMinHeight(dp(context, 18));
+        badge.setPadding(dp(context, 6), dp(context, 1), dp(context, 6), dp(context, 1));
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(wrap, wrap);
+        badgeLp.setMarginStart(dp(context, 8));
+        titleLine.addView(badge, badgeLp);
+        labels.addView(titleLine, wrap, wrap);
+        TextView summary = addRowSummary(context, palette, labels, description);
+        row.addView(labels, weightedParams(dp(context, 8)));
+        row.addView(new ChevronView(context, palette.textTertiary), dp(context, 16), dp(context, 16));
+        return new FeatureRow(row, summary, badge, palette);
     }
 
     static final class NavRowParts {

@@ -1,125 +1,51 @@
 package io.github.internetbugs.localainotif;
 
 import android.app.Activity;
-import android.app.BroadcastOptions;
-import android.app.StatusBarManager;
 import android.content.BroadcastReceiver;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.widget.LinearLayout;
-import android.widget.Toast;
 
-import java.io.File;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
-import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
-
-public final class MainActivity extends Activity implements ModelDownloadManager.Listener {
-    private static final UiText FILTER_PROMOTIONS = Messages.FILTER_PROMOTIONS;
-    private static final UiText REDUCE_SUMMARY = Messages.REDUCE_HINT;
-    private static final UiText ADD_TILE_MANUALLY = Messages.ADD_TILE_MANUALLY;
-    private static final UiText AUTO_HARDWARE_SUMMARY = Messages.BACKEND_AUTO_HINT;
-    private static final UiText KEEP_LOADED_SUMMARY = Messages.KEEP_LOADED_HINT;
-    private static final UiText LOAD_ON_DEMAND_SUMMARY = Messages.ON_DEMAND_HINT;
-    private static final UiText SAVE_BACKEND_ERROR = Messages.SAVE_BACKEND_FAILED;
-
-    private static final Executor OPTION_IO = Executors.newSingleThreadExecutor();
-    private static final String STATE_PRIORITY_ENABLED = "state_priority_enabled";
-    private static final String STATE_GROUP_SUMMARY = "state_group_summary";
-    private static final String STATE_RECAP_SCREEN_ON = "state_recap_screen_on";
-    private static final String STATE_RECAP_MIN_LENGTH = "state_recap_min_length";
-    private static final String STATE_REDUCE_ENABLED = "state_reduce_enabled";
-    private static final String STATE_REDUCE_LOCK_ONLY = "state_reduce_lock_only";
-    private static final String STATE_ALWAYS_LOAD_MODEL = "state_always_load_model";
-    private static final String STATE_GLOW_STYLE = "state_glow_style";
-
+public final class MainActivity extends Activity {
     private HyperSettingsUi.Palette mPalette;
-    private HyperSettingsUi.SummaryPreviewView mSummaryPreview;
-    private HyperSettingsUi.RecapPreviewView mRecapPreview;
-    private HyperSettingsUi.PriorityPreviewView mPriorityPreview;
-    private HyperSettingsUi.ReducePreviewView mReducePreview;
-    private HyperSettingsUi.SwitchRowParts mSummaryRow;
-    private HyperSettingsUi.NavRowParts mSummaryAdvancedRow;
-    private HyperSettingsUi.SwitchRowParts mRecapRow;
-    private HyperSettingsUi.SwitchRowParts mRecapScreenOnRow;
-    private HyperSettingsUi.NavRowParts mRecapMinLengthRow;
-    private ModuleLanguageRow mModuleLanguage;
-    private OutputLanguageRow mOutputLanguage;
-    private HyperSettingsUi.SwitchRowParts mPriorityRow;
-    private HyperSettingsUi.SwitchRowParts mPromotionRow;
-    private HyperSettingsUi.PromotionPreviewView mPromotionPreview;
     private HyperSettingsUi.PageShell mPage;
-    private View mPromotionHeading;
-    private HyperSettingsUi.SwitchRowParts mReduceRow;
-    private HyperSettingsUi.SwitchRowParts mReduceLockOnlyRow;
-    private HyperSettingsUi.SwitchRowParts mReduceIconsRow;
-    private HyperSettingsUi.SwitchRowParts mReduceSoundsRow;
-    private HyperSettingsUi.SwitchRowParts mReduceVolumeRow;
-    private HyperSettingsUi.NavRowParts mReduceTileRow;
-    private HyperSettingsUi.SwitchRowParts mDisableReduceLockscreenRow;
-    private HyperSettingsUi.NavRowParts mMnnBackendRow;
-    private View mMnnBackendDivider;
-    private HyperSettingsUi.NavRowParts mModelRow;
-    private HyperSettingsUi.NavRowParts mBackendRow;
-    private HyperSettingsUi.SwitchRowParts mAlwaysLoadRow;
-    private HyperSettingsUi.NavRowParts mGlowStyleRow;
-    private ModelDownloadManager mDownloadManager;
-
-    private boolean mRecapMinLengthBusy;
-    private boolean mReduceVolumeBusy;
-    private int mVolumeRequestSequence;
-    private final Handler mMainHandler = new Handler(Looper.getMainLooper());
-    private Runnable mVolumeRequestTimeout;
-    private boolean mMnnBackendBusy;
-    private String mMnnBackend = Config.DEFAULT_INFERENCE_BACKEND;
-    private boolean mBackendBusy;
-    private boolean mGlowStyleBusy;
-    private int mRecapMinLength = Config.DEFAULT_RECAP_MIN_LENGTH;
-    private String mInferenceEngine = Config.DEFAULT_INFERENCE_ENGINE;
-    private String mGlowStyle = Config.DEFAULT_GLOW_STYLE;
-    private boolean mEngineReceiverRegistered;
-    private boolean mReduceReceiverRegistered;
-    private Bundle mLastConfig;
-    private ModelCatalog.ActiveSize mActiveSize;
-
-    private final BroadcastReceiver mEngineStateReceiver = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            if (!isFinishing() && !isDestroyed()) {
-                refreshConfigFromProvider();
-            }
+    private HyperSettingsUi.ModuleStatusCard mStatusCard;
+    private int mVersionCode = Config.MODULE_VERSION_CODE;
+    private boolean mProbePending;
+    private final Runnable mProbeTimeout = () -> {
+        mProbePending = false;
+        refreshConfigFromProvider(false);
+    };
+    private final BroadcastReceiver mHookReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (isFinishing() || isDestroyed()) return;
+            mStatusCard.removeCallbacks(mProbeTimeout);
+            mProbePending = false;
+            refreshConfigFromProvider(false);
         }
     };
+
+    private HyperSettingsUi.FeatureRow mSummaryRow;
+    private HyperSettingsUi.FeatureRow mRecapRow;
+    private HyperSettingsUi.FeatureRow mPriorityRow;
+    private HyperSettingsUi.FeatureRow mPromotionRow;
+    private HyperSettingsUi.FeatureRow mReduceRow;
+    private boolean mReceiversRegistered;
+    private int mReduceRevision;
 
     private final BroadcastReceiver mReduceStateReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (isFinishing() || isDestroyed()) return;
-            boolean active = intent.getBooleanExtra(ReduceInterruptions.EXTRA_ACTIVE, false);
-            boolean lockOnly = intent.getBooleanExtra(
-                    ReduceInterruptions.EXTRA_LOCK_SCREEN_ONLY, Config.DEFAULT_REDUCE_LOCK_SCREEN_ONLY);
-            if (!mReduceRow.isBusy()) {
-                setReduceVisual(active, true);
-            }
-            if (mReduceLockOnlyRow != null && mReduceLockOnlyRow.row.isClickable()) {
-                mReduceLockOnlyRow.toggle.setChecked(lockOnly, true);
-            }
-            if (mReduceVolumeRow != null && !mReduceVolumeBusy
-                    && intent.hasExtra(Config.KEY_REDUCE_VOLUME_SHORTCUT)) {
-                mReduceVolumeRow.toggle.setChecked(intent.getBooleanExtra(
-                        Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT), true);
-            }
+            ++mReduceRevision;
+            renderReduce(intent.getBooleanExtra(ReduceInterruptions.EXTRA_ACTIVE, false),
+                    intent.getBooleanExtra(ReduceInterruptions.EXTRA_LOCK_SCREEN_ONLY,
+                            Config.DEFAULT_REDUCE_LOCK_SCREEN_ONLY));
         }
     };
 
@@ -129,73 +55,42 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         super.onCreate(savedInstanceState);
         DiagnosticLog.initProcess("app");
         DiagnosticLog.enableFileSink(this, "app.log");
+        if (forwardPromotionIntent(getIntent())) return;
 
         mPalette = HyperSettingsUi.Palette.of(isDark);
         HyperSettingsUi.configureEdgeToEdge(this, mPalette);
-        mDownloadManager = ModelDownloadManager.getInstance(this);
 
-        Bundle state = savedInstanceState != null ? savedInstanceState : Bundle.EMPTY;
-        mRecapMinLength = Config.sanitizeRecapMinLength(
-                state.getInt(STATE_RECAP_MIN_LENGTH, Config.DEFAULT_RECAP_MIN_LENGTH));
-        mInferenceEngine = Config.sanitizeInferenceEngine(
-                state.getString(Config.KEY_INFERENCE_ENGINE, Config.DEFAULT_INFERENCE_ENGINE));
-        mGlowStyle = Config.sanitizeGlowStyle(state.getString(STATE_GLOW_STYLE, Config.DEFAULT_GLOW_STYLE));
-        GlowStyle.setCurrent(mGlowStyle);
-
-        setContentView(buildContentView(state));
-        showRequestedSection(getIntent());
-        refreshConfigFromProvider();
+        setContentView(buildContentView());
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        String pageTitle = resolvePageTitle(intent);
+        if (forwardPromotionIntent(intent)) return;
+        String pageTitle = Messages.SETTINGS_ENTRY.get();
         setTitle(pageTitle);
         if (mPage != null) {
             mPage.largeTitle.setText(pageTitle);
             mPage.collapsedTitle.setText(pageTitle);
         }
-        showRequestedSection(intent);
     }
 
-    private void showRequestedSection(Intent intent) {
+    private boolean forwardPromotionIntent(Intent intent) {
         if (intent == null || !Config.ACTION_PROMOTION_SETTINGS.equals(intent.getAction())) {
-            return;
+            return false;
         }
-        if (mPromotionHeading.getTop() > 0) {
-            mPage.scrollView.post(() -> mPage.scrollView.scrollTo(
-                    0, Math.max(0, mPromotionHeading.getTop() - dp(72))));
-            return;
-        }
-        mPromotionHeading.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
-            @Override
-            public void onLayoutChange(
-                    View v, int left, int top, int right, int bottom,
-                    int oldLeft, int oldTop, int oldRight, int oldBottom) {
-                if (top <= 0) return;
-                v.removeOnLayoutChangeListener(this);
-                mPage.scrollView.post(() -> mPage.scrollView.scrollTo(
-                        0, Math.max(0, top - dp(72))));
-            }
-        });
+        startActivity(new Intent(this, PromotionSettingsActivity.class));
+        finish();
+        return true;
     }
 
     @Override
     protected void onStart() {
         super.onStart();
-        if (mDownloadManager != null) {
-            mDownloadManager.addListener(this);
-        }
-        if (!mEngineReceiverRegistered) {
-            registerReceiver(
-                    mEngineStateReceiver,
-                    new IntentFilter(Config.ACTION_ENGINE_STATE_CHANGED),
+        if (mStatusCard != null && !mReceiversRegistered) {
+            registerReceiver(mHookReceiver, new IntentFilter(Config.ACTION_HOOK_STATE_CHANGED),
                     Context.RECEIVER_NOT_EXPORTED);
-            mEngineReceiverRegistered = true;
-        }
-        if (!mReduceReceiverRegistered) {
             // Only system_server (which holds STATUS_BAR_SERVICE) may publish Reduce state.
             registerReceiver(
                     mReduceStateReceiver,
@@ -203,1196 +98,160 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                     ReduceInterruptions.STATE_SENDER_PERMISSION,
                     null,
                     Context.RECEIVER_EXPORTED);
-            mReduceReceiverRegistered = true;
+            mReceiversRegistered = true;
         }
-        renderModelEntry();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        refreshConfigFromProvider();
+        if (mStatusCard == null) return;
+        refreshConfigFromProvider(true);
     }
 
     @Override
     protected void onStop() {
-        if (mEngineReceiverRegistered) {
-            unregisterReceiver(mEngineStateReceiver);
-            mEngineReceiverRegistered = false;
-        }
-        if (mReduceReceiverRegistered) {
+        if (mReceiversRegistered) {
+            mStatusCard.removeCallbacks(mProbeTimeout);
+            mProbePending = false;
+            unregisterReceiver(mHookReceiver);
             unregisterReceiver(mReduceStateReceiver);
-            mReduceReceiverRegistered = false;
-        }
-        if (mDownloadManager != null) {
-            mDownloadManager.removeListener(this);
+            mReceiversRegistered = false;
         }
         super.onStop();
     }
 
-    @Override
-    protected void onDestroy() {
-        ++mVolumeRequestSequence;
-        if (mVolumeRequestTimeout != null) {
-            mMainHandler.removeCallbacks(mVolumeRequestTimeout);
-            mVolumeRequestTimeout = null;
-        }
-        super.onDestroy();
-    }
-
-    @Override
-    protected void onSaveInstanceState(Bundle outState) {
-        super.onSaveInstanceState(outState);
-        saveSwitchState(outState, Config.KEY_PROMOTION_FILTER, mPromotionRow);
-        saveSwitchState(outState, STATE_PRIORITY_ENABLED, mPriorityRow);
-        saveSwitchState(outState, STATE_GROUP_SUMMARY, mSummaryRow);
-        saveSwitchState(outState, Config.KEY_NOTIFICATION_RECAP, mRecapRow);
-        saveSwitchState(outState, STATE_RECAP_SCREEN_ON, mRecapScreenOnRow);
-        outState.putInt(STATE_RECAP_MIN_LENGTH, mRecapMinLength);
-        saveSwitchState(outState, STATE_REDUCE_ENABLED, mReduceRow);
-        saveSwitchState(outState, STATE_REDUCE_LOCK_ONLY, mReduceLockOnlyRow);
-        saveSwitchState(outState, STATE_ALWAYS_LOAD_MODEL, mAlwaysLoadRow);
-        outState.putString(Config.KEY_INFERENCE_ENGINE, mInferenceEngine);
-        saveSwitchState(outState, Config.KEY_REDUCE_FILTER_ICONS, mReduceIconsRow);
-        saveSwitchState(outState, Config.KEY_REDUCE_NORMAL_SOUNDS, mReduceSoundsRow);
-        saveSwitchState(outState, Config.KEY_REDUCE_VOLUME_SHORTCUT, mReduceVolumeRow);
-        saveSwitchState(outState, Config.KEY_DISABLE_REDUCE_LOCKSCREEN, mDisableReduceLockscreenRow);
-        outState.putString(STATE_GLOW_STYLE, mGlowStyle);
-    }
-
-    private static void saveSwitchState(Bundle state, String key, HyperSettingsUi.SwitchRowParts row) {
-        if (row != null) state.putBoolean(key, row.toggle.isChecked());
-    }
-
-    @Override
-    public void onDownloadStateChanged() {
-        if (mDownloadManager == null || isFinishing() || isDestroyed()) return;
-        renderModelEntry();
-        if (mDownloadManager.getActiveSnapshot() == null) {
-            refreshConfigFromProvider();
-        }
-    }
-
-    private View buildContentView(Bundle state) {
+    private View buildContentView() {
         Intent launchIntent = getIntent();
-        boolean showBackButton = isFromSystemSettings(launchIntent)
-                || (launchIntent != null && Config.ACTION_PROMOTION_SETTINGS.equals(launchIntent.getAction()));
-        String pageTitle = resolvePageTitle(launchIntent);
+        String pageTitle = Messages.SETTINGS_ENTRY.get();
         setTitle(pageTitle);
         HyperSettingsUi.PageShell shell = HyperSettingsUi.buildPageShell(
-                this, mPalette, pageTitle, showBackButton);
+                this, mPalette, pageTitle, isFromSystemSettings(launchIntent));
         mPage = shell;
         LinearLayout content = shell.content;
 
-        // 1. Section: AI 摘要 (preview + toggle + subpage unified inside one 18dp squircle card)
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, Messages.SUMMARY.get(), 2));
-
-        LinearLayout summaryCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
-
-        boolean initialSummary = state.getBoolean(STATE_GROUP_SUMMARY, Config.DEFAULT_GROUP_SUMMARY);
-        mSummaryPreview = new HyperSettingsUi.SummaryPreviewView(this, mPalette);
-        mSummaryPreview.setPreviewEnabled(initialSummary, false);
-        summaryCard.addView(HyperSettingsUi.createPreviewWrapper(this, mSummaryPreview));
-
-        mSummaryRow = HyperSettingsUi.createSwitchRow(
-                this,
-                mPalette,
-                Messages.SUMMARY.get(),
-                Messages.SUMMARY_DESCRIPTION.get(),
-                initialSummary,
-                false,
-                false);
-        bindSwitch(mSummaryRow, Config.KEY_GROUP_SUMMARY, this::setSummaryVisual,
-                true, Messages.SAVE_SUMMARY_FAILED.get());
-        summaryCard.addView(mSummaryRow.row);
-        summaryCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
-
-        mSummaryAdvancedRow = HyperSettingsUi.createNavRow(
-                this,
-                mPalette,
-                Messages.SUMMARY_TRIGGER_SETTINGS.get(),
-                summarySubtitle(Config.DEFAULT_SUMMARIZE_SCREEN_ON,
-                        Config.DEFAULT_MIN_LENGTH, Config.DEFAULT_WAIT_SECONDS),
-                null,
-                false,
-                false,
-                true);
-        mSummaryAdvancedRow.row.setOnClickListener(v ->
-                startActivity(new Intent(this, SummarySettingsActivity.class)));
-        summaryCard.addView(mSummaryAdvancedRow.row);
-        content.addView(summaryCard);
-
-        // 2. Section: AI 概括 (dedicated preview + toggle + screen-on + min-length threshold)
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, Messages.RECAP.get(), 20));
-        content.addView(buildRecapCard(
-                state.getBoolean(Config.KEY_NOTIFICATION_RECAP, Config.DEFAULT_NOTIFICATION_RECAP),
-                state.getBoolean(STATE_RECAP_SCREEN_ON, Config.DEFAULT_RECAP_SCREEN_ON)));
-
-        // 2. Section: 重要通知 (preview + toggle unified inside one 18dp squircle card)
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, Messages.PRIORITY.get(), 20));
-
-        LinearLayout priorityCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
-
-        boolean initialPriority = state.getBoolean(STATE_PRIORITY_ENABLED, Config.DEFAULT_PRIORITY_ENABLED);
-        mPriorityPreview = new HyperSettingsUi.PriorityPreviewView(this, mPalette);
-        mPriorityPreview.setPreviewEnabled(initialPriority, false);
-        priorityCard.addView(HyperSettingsUi.createPreviewWrapper(this, mPriorityPreview));
-
-        mPriorityRow = HyperSettingsUi.createSwitchRow(
-                this,
-                mPalette,
-                Messages.PRIORITY.get(),
-                Messages.PRIORITY_DESCRIPTION.get(),
-                initialPriority,
-                false,
-                true);
-        bindSwitch(mPriorityRow, Config.KEY_PRIORITY_ENABLED, this::setPriorityVisual,
-                true, Messages.SAVE_PRIORITY_FAILED.get());
-        priorityCard.addView(mPriorityRow.row);
-        content.addView(priorityCard);
-
-        mPromotionHeading = HyperSettingsUi.createSmallTitle(this, mPalette, FILTER_PROMOTIONS.get(), 20);
-        content.addView(mPromotionHeading);
-        content.addView(buildPromotionCard(state.getBoolean(
-                Config.KEY_PROMOTION_FILTER, Config.DEFAULT_PROMOTION_FILTER)));
-
-        // 3. Section: 减少干扰 (preview + master toggle + lock-screen-only + QS tile shortcut)
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, Messages.REDUCE_INTERRUPTIONS.get(), 20));
-
-        LinearLayout reduceCard = HyperSettingsUi.createGroupCard(this, mPalette, 12);
-
-        boolean initialReduce = state.getBoolean(STATE_REDUCE_ENABLED, Config.DEFAULT_REDUCE_ENABLED);
-        mReducePreview = new HyperSettingsUi.ReducePreviewView(this, mPalette);
-        mReducePreview.setReduceEnabled(initialReduce, false);
-        reduceCard.addView(HyperSettingsUi.createPreviewWrapper(this, mReducePreview));
-
-        mReduceRow = HyperSettingsUi.createSwitchRow(
-                this,
-                mPalette,
-                Messages.REDUCE_INTERRUPTIONS.get(),
-                REDUCE_SUMMARY.get(),
-                initialReduce,
-                false,
-                false);
-        bindSwitch(mReduceRow, Config.KEY_REDUCE_ENABLED, this::setReduceVisual,
-                true, Messages.SAVE_REDUCE_FAILED.get());
-        reduceCard.addView(mReduceRow.row);
-        reduceCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
-
-        mReduceLockOnlyRow = HyperSettingsUi.createSwitchRow(
-                this,
-                mPalette,
-                Messages.REDUCE_LOCK_ONLY.get(),
-                Messages.REDUCE_LOCK_ONLY_HINT.get(),
-                state.getBoolean(STATE_REDUCE_LOCK_ONLY, Config.DEFAULT_REDUCE_LOCK_SCREEN_ONLY),
-                false,
-                false);
-        bindSwitchOption(mReduceLockOnlyRow, Config.KEY_REDUCE_LOCK_SCREEN_ONLY);
-        reduceCard.addView(mReduceLockOnlyRow.row);
-        reduceCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
-
-        mReduceIconsRow = HyperSettingsUi.createSwitchRow(this, mPalette,
-                Messages.REDUCE_FILTER_ICONS.get(),
-                Messages.REDUCE_FILTER_ICONS_HINT.get(),
-                state.getBoolean(Config.KEY_REDUCE_FILTER_ICONS, Config.DEFAULT_REDUCE_FILTER_ICONS), false, false);
-        bindSwitchOption(mReduceIconsRow, Config.KEY_REDUCE_FILTER_ICONS);
-        reduceCard.addView(mReduceIconsRow.row);
-        reduceCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
-
-        mReduceSoundsRow = HyperSettingsUi.createSwitchRow(this, mPalette,
-                Messages.REDUCE_SOUNDS.get(),
-                Messages.REDUCE_SOUNDS_HINT.get(),
-                state.getBoolean(Config.KEY_REDUCE_NORMAL_SOUNDS), false, false);
-        bindSwitchOption(mReduceSoundsRow, Config.KEY_REDUCE_NORMAL_SOUNDS);
-        reduceCard.addView(mReduceSoundsRow.row);
-        reduceCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
-
-        mReduceVolumeRow = HyperSettingsUi.createSwitchRow(this, mPalette,
-                Messages.VOLUME_SHORTCUT.get(),
-                Messages.VOLUME_SHORTCUT_HINT.get(),
-                state.getBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT), false, false);
-        mReduceVolumeRow.row.setOnClickListener(view -> {
-            if (mReduceVolumeBusy) return;
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            requestVolumeShortcut(!mReduceVolumeRow.toggle.isChecked(), false);
-        });
-        reduceCard.addView(mReduceVolumeRow.row);
-        reduceCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
-
-        mReduceTileRow = HyperSettingsUi.createNavRow(
-                this,
-                mPalette,
-                Messages.ADD_TILE.get(),
-                Messages.ADD_TILE_HINT.get(),
-                Messages.ADD.get(),
-                false,
-                false,
-                true);
-        mReduceTileRow.row.setOnClickListener(v -> requestAddReduceTile());
-        reduceCard.addView(mReduceTileRow.row);
-        content.addView(reduceCard);
-
-        LinearLayout lockscreenCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
-        mDisableReduceLockscreenRow = HyperSettingsUi.createSwitchRow(this, mPalette,
-                Messages.DISABLE_LOCK.get(),
-                Messages.DISABLE_LOCK_HINT.get(),
-                state.getBoolean(Config.KEY_DISABLE_REDUCE_LOCKSCREEN, Config.DEFAULT_DISABLE_REDUCE_LOCKSCREEN),
-                true, true);
-        bindSwitchOption(mDisableReduceLockscreenRow, Config.KEY_DISABLE_REDUCE_LOCKSCREEN);
-        lockscreenCard.addView(mDisableReduceLockscreenRow.row);
-        content.addView(lockscreenCard);
-
-        // 4. Section: 本地模型
-        content.addView(HyperSettingsUi.createSmallTitle(
-                this, mPalette, Messages.MODELS.get(), 20));
-        LinearLayout modelCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
-        boolean mimoSupported = Config.supportsMimoBackend();
-        mBackendRow = HyperSettingsUi.createNavRow(
-                this,
-                mPalette,
-                Messages.INFERENCE_ENGINE.get(),
-                mimoSupported
-                        ? Messages.ENGINE_CHOICE_HINT.get()
-                        : Messages.XIAOMI_REQUIRED.get(),
-                inferenceEngineLabel(mInferenceEngine),
-                false,
-                true,
-                false);
-        if (mimoSupported) {
-            mBackendRow.row.setOnClickListener(v -> showInferenceEngineDialog());
-        } else {
-            mBackendRow.row.setClickable(false);
-            mBackendRow.row.setFocusable(false);
-            mBackendRow.chevron.setVisibility(View.GONE);
+        String version = Config.MODULE_VERSION_NAME;
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            mVersionCode = (int) info.getLongVersionCode();
+            if (info.versionName != null) version = info.versionName;
+        } catch (PackageManager.NameNotFoundException ignored) {
         }
-        modelCard.addView(mBackendRow.row);
-        modelCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+        mStatusCard = new HyperSettingsUi.ModuleStatusCard(this, mPalette, "v" + version);
+        mStatusCard.setOnClickListener(v -> startActivity(new Intent(this, AboutActivity.class)));
+        content.addView(mStatusCard);
 
-        mModelRow = HyperSettingsUi.createNavRow(
-                this,
-                mPalette,
-                Messages.MODEL.get(),
-                Messages.CHECKING_LOCAL_MODEL.get(),
-                Messages.CHECKING_SHORT.get(),
-                true,
-                false,
-                false);
-        modelCard.addView(mModelRow.row);
+        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, Messages.NOTIFICATION_CONTENT.get(), 4));
+        LinearLayout summaries = HyperSettingsUi.createGroupCard(this, mPalette, 0);
+        mSummaryRow = addEntry(summaries, Messages.SUMMARY, Messages.SUMMARY_HINT,
+                SummarySettingsActivity.class, false);
+        mRecapRow = addEntry(summaries, Messages.RECAP, Messages.RECAP_HINT,
+                RecapSettingsActivity.class, true);
+        content.addView(summaries);
 
-        mMnnBackendDivider = HyperSettingsUi.createInsetDivider(this, mPalette);
-        modelCard.addView(mMnnBackendDivider);
-        mMnnBackendRow = HyperSettingsUi.createDropdownRow(
-                this,
-                mPalette,
-                Messages.MNN_HARDWARE.get(),
-                AUTO_HARDWARE_SUMMARY.get(),
-                Config.backendShortLabel(mMnnBackend),
-                false,
-                false);
-        mMnnBackendRow.row.setOnClickListener(v -> showMnnBackendMenu());
-        modelCard.addView(mMnnBackendRow.row);
-        modelCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, Messages.NOTIFICATION_ALERTS.get(), 16));
+        LinearLayout alerts = HyperSettingsUi.createGroupCard(this, mPalette, 12);
+        mPriorityRow = addEntry(alerts, Messages.PRIORITY, Messages.PRIORITY_HINT,
+                PrioritySettingsActivity.class, false);
+        mPromotionRow = addEntry(alerts, Messages.FILTER_PROMOTIONS, Messages.PROMOTION_HINT,
+                PromotionSettingsActivity.class, false);
+        mReduceRow = addEntry(alerts, Messages.REDUCE_INTERRUPTIONS, Messages.REDUCE_HINT,
+                ReduceSettingsActivity.class, true);
+        content.addView(alerts);
 
-        boolean initialAlwaysLoad = state.getBoolean(STATE_ALWAYS_LOAD_MODEL, Config.DEFAULT_ALWAYS_LOAD_MODEL);
-        mAlwaysLoadRow = HyperSettingsUi.createSwitchRow(
-                this,
-                mPalette,
-                Messages.KEEP_LOADED.get(),
-                initialAlwaysLoad
-                        ? KEEP_LOADED_SUMMARY.get()
-                        : LOAD_ON_DEMAND_SUMMARY.get(),
-                initialAlwaysLoad,
-                false,
-                true);
-        bindSwitch(mAlwaysLoadRow, Config.KEY_ALWAYS_LOAD_MODEL, this::setAlwaysLoadVisual,
-                true, Messages.SAVE_LOADING_FAILED.get());
-        modelCard.addView(mAlwaysLoadRow.row);
-        content.addView(modelCard);
-
-        // 5. Section: 其他
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, Messages.OTHER.get(), 20));
-        LinearLayout otherCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
-        mGlowStyleRow = HyperSettingsUi.createDropdownRow(
-                this,
-                mPalette,
-                Messages.GLOW_STYLE.get(),
-                null,
-                GlowStyle.displayLabel(mGlowStyle),
-                true,
-                false);
-        mGlowStyleRow.row.setOnClickListener(v -> showGlowStyleMenu());
-        otherCard.addView(mGlowStyleRow.row);
-        otherCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
-
-        mModuleLanguage = new ModuleLanguageRow(this, mPalette, OPTION_IO);
-        otherCard.addView(mModuleLanguage.view());
-        otherCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
-
-        mOutputLanguage = new OutputLanguageRow(this, mPalette, OPTION_IO);
-        otherCard.addView(mOutputLanguage.view());
-        otherCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
-
-        HyperSettingsUi.NavRowParts aboutRow = HyperSettingsUi.createNavRow(
-                this,
-                mPalette,
-                Messages.ABOUT.get(),
-                null,
-                resolveVersionDisplay(),
-                false,
-                false,
-                true);
-        aboutRow.row.setOnClickListener(v ->
-                startActivity(new Intent(this, AboutActivity.class)));
-        otherCard.addView(aboutRow.row);
-        content.addView(otherCard);
-
-        // 6. Footer guidance note
-        content.addView(HyperSettingsUi.createFooter(
-                this,
-                mPalette,
-                Messages.REDUCE_ACTIVATE_HINT.get()));
-
-        applySummaryDependentAlpha(initialSummary);
-        setInferenceEngineVisual(mInferenceEngine);
-        setGlowStyleVisual(mGlowStyle, false);
+        LinearLayout more = HyperSettingsUi.createGroupCard(this, mPalette, 28);
+        addEntry(more, Messages.MORE_SETTINGS, Messages.GENERAL_SETTINGS_ENTRY,
+                MoreSettingsActivity.class, true);
+        content.addView(more);
         return shell.root;
     }
 
-    private LinearLayout buildRecapCard(boolean enabled, boolean screenOn) {
-        LinearLayout card = HyperSettingsUi.createGroupCard(this, mPalette, 0);
-
-        mRecapPreview = new HyperSettingsUi.RecapPreviewView(this, mPalette);
-        mRecapPreview.setPreviewEnabled(enabled, false);
-        card.addView(HyperSettingsUi.createPreviewWrapper(this, mRecapPreview));
-
-        mRecapRow = HyperSettingsUi.createSwitchRow(
-                this,
-                mPalette,
-                Messages.RECAP.get(),
-                Messages.RECAP_DESCRIPTION.get(),
-                enabled,
-                false,
-                false);
-        bindSwitch(mRecapRow, Config.KEY_NOTIFICATION_RECAP, this::setRecapVisual,
-                true, Messages.SAVE_RECAP_FAILED.get());
-        card.addView(mRecapRow.row);
-        card.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
-
-        mRecapScreenOnRow = HyperSettingsUi.createSwitchRow(
-                this,
-                mPalette,
-                Messages.RECAP_SCREEN_ON.get(),
-                Messages.RECAP_SCREEN_ON_HINT.get(),
-                screenOn,
-                false,
-                false);
-        bindSwitchOption(mRecapScreenOnRow, Config.KEY_RECAP_SCREEN_ON);
-        card.addView(mRecapScreenOnRow.row);
-        card.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
-
-        mRecapMinLengthRow = HyperSettingsUi.createDropdownRow(
-                this,
-                mPalette,
-                Messages.RECAP_MIN_LENGTH.get(),
-                Messages.RECAP_MIN_LENGTH_HINT.get(),
-                formatRecapMinLength(mRecapMinLength),
-                false,
-                true);
-        mRecapMinLengthRow.row.setOnClickListener(v -> showRecapMinLengthMenu());
-        card.addView(mRecapMinLengthRow.row);
-        return card;
+    private HyperSettingsUi.FeatureRow addEntry(LinearLayout card, UiText title, UiText description,
+            Class<? extends Activity> destination, boolean last) {
+        boolean first = card.getChildCount() == 0;
+        if (!first) card.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+        HyperSettingsUi.FeatureRow entry = HyperSettingsUi.createFeatureRow(this, mPalette,
+                title.get(), description.get(), first, last);
+        entry.row().setOnClickListener(v -> startActivity(new Intent(this, destination)));
+        card.addView(entry.row());
+        return entry;
     }
 
-    private LinearLayout buildPromotionCard(boolean enabled) {
-        LinearLayout card = HyperSettingsUi.createGroupCard(this, mPalette, 0);
-
-        mPromotionPreview = new HyperSettingsUi.PromotionPreviewView(this, mPalette);
-        mPromotionPreview.setPreviewEnabled(enabled, false);
-        card.addView(HyperSettingsUi.createPreviewWrapper(this, mPromotionPreview));
-
-        mPromotionRow = HyperSettingsUi.createSwitchRow(
-                this,
-                mPalette,
-                FILTER_PROMOTIONS.get(),
-                Messages.FILTER_DESCRIPTION.get(),
-                enabled,
-                false,
-                true);
-        bindSwitch(mPromotionRow, Config.KEY_PROMOTION_FILTER, this::setPromotionVisual,
-                false, Messages.SAVE_FILTER_FAILED.get());
-        card.addView(mPromotionRow.row);
-        return card;
-    }
-
-    private void setPromotionVisual(boolean enabled, boolean animate) {
-        if (mPromotionRow != null) {
-            mPromotionRow.toggle.setChecked(enabled, animate);
-        }
-        if (mPromotionPreview != null) {
-            mPromotionPreview.setPreviewEnabled(enabled, animate);
-        }
-    }
-
-    private void setSummaryVisual(boolean enabled, boolean animate) {
-        if (mSummaryRow != null) {
-            mSummaryRow.toggle.setChecked(enabled, animate);
-        }
-        if (mSummaryPreview != null) {
-            mSummaryPreview.setPreviewEnabled(enabled, animate);
-        }
-        applySummaryDependentAlpha(enabled);
-    }
-
-    private void setRecapVisual(boolean enabled, boolean animate) {
-        if (mRecapRow != null) {
-            mRecapRow.toggle.setChecked(enabled, animate);
-        }
-        if (mRecapPreview != null) {
-            mRecapPreview.setPreviewEnabled(enabled, animate);
-        }
-    }
-
-    private void showRecapMinLengthMenu() {
-        if (mRecapMinLengthBusy || mRecapMinLengthRow == null) return;
-        int selected = 0;
-        List<HyperSettingsUi.ChoiceItem> items = new ArrayList<>();
-        for (int option : Config.RECAP_MIN_LENGTH_OPTIONS) {
-            if (option == mRecapMinLength) selected = items.size();
-            items.add(new HyperSettingsUi.ChoiceItem(UiText.withDefault(
-                    formatRecapMinLength(option), option == Config.DEFAULT_RECAP_MIN_LENGTH)));
-        }
-        HyperSettingsUi.showChoiceMenu(this, mPalette, mRecapMinLengthRow.row, items, selected, idx -> {
-            if (idx < 0 || idx >= Config.RECAP_MIN_LENGTH_OPTIONS.length) return;
-            int target = Config.RECAP_MIN_LENGTH_OPTIONS[idx];
-            if (target == mRecapMinLength) return;
-            int previous = mRecapMinLength;
-            setRecapMinLengthVisual(target);
-            saveRecapMinLength(target, previous);
-        });
-    }
-
-    private void setRecapMinLengthVisual(int minLength) {
-        mRecapMinLength = Config.sanitizeRecapMinLength(minLength);
-        if (mRecapMinLengthRow != null) {
-            mRecapMinLengthRow.value.setText(formatRecapMinLength(mRecapMinLength));
-            mRecapMinLengthRow.value.setVisibility(View.VISIBLE);
-        }
-    }
-
-    private static String formatRecapMinLength(int minLength) {
-        return UiText.characters(Config.sanitizeRecapMinLength(minLength));
-    }
-
-    private void setPriorityVisual(boolean enabled, boolean animate) {
-        if (mPriorityRow != null) {
-            mPriorityRow.toggle.setChecked(enabled, animate);
-        }
-        if (mPriorityPreview != null) {
-            mPriorityPreview.setPreviewEnabled(enabled, animate);
-        }
-    }
-
-    private void setReduceVisual(boolean enabled, boolean animate) {
-        if (mReduceRow != null) {
-            mReduceRow.toggle.setChecked(enabled, animate);
-        }
-        if (mReducePreview != null) {
-            mReducePreview.setReduceEnabled(enabled, animate);
-        }
-        renderReduceSubtitle();
-    }
-
-    private void renderReduceSubtitle() {
-        if (mReduceRow == null) return;
-        boolean modelReady = mLastConfig != null && mLastConfig.getBoolean(Config.KEY_MODEL_READY);
-        if (!modelReady) {
-            mReduceRow.summary.setText(Config.isMimoBackend(mInferenceEngine)
-                    ? Messages.REDUCE_READY_HINT.get()
-                    : Messages.REDUCE_NO_MODEL_HINT.get());
-        } else {
-            mReduceRow.summary.setText(REDUCE_SUMMARY.get());
-        }
-    }
-
-    private void requestAddReduceTile() {
-        StatusBarManager sbm = getSystemService(StatusBarManager.class);
-        if (sbm == null) {
-            Toast.makeText(this, ADD_TILE_MANUALLY.get(), Toast.LENGTH_SHORT).show();
+    private void renderModuleStatus(Bundle config, boolean allowProbe) {
+        if (config == null) {
+            mStatusCard.show(HyperSettingsUi.ModuleStatusCard.State.WARNING,
+                    Messages.NO_RESPONSE.get(), Messages.SERVICE_CONNECTION_ERROR.get());
             return;
         }
-        try {
-            sbm.requestAddTileService(
-                    new ComponentName(this, ReduceInterruptionsTileService.class),
-                    Messages.REDUCE_INTERRUPTIONS.get(),
-                    ReduceInterruptions.createTileIcon(this),
-                    getMainExecutor(),
-                    resultCode -> {
-                        if (isFinishing() || isDestroyed()) return;
-                        if (resultCode == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED) {
-                            Toast.makeText(this, Messages.TILE_ADDED.get(), Toast.LENGTH_SHORT).show();
-                        } else if (resultCode == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) {
-                            Toast.makeText(this, Messages.TILE_EXISTS.get(), Toast.LENGTH_SHORT).show();
-                        } else if (resultCode != StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED) {
-                            Toast.makeText(this, ADD_TILE_MANUALLY.get(), Toast.LENGTH_SHORT).show();
-                        }
-                    });
-        } catch (RuntimeException e) {
-            Toast.makeText(this, ADD_TILE_MANUALLY.get(), Toast.LENGTH_SHORT).show();
+        boolean active = config.getBoolean(Config.KEY_SYSTEM_HOOK_ACTIVE);
+        if (active && config.getInt(Config.KEY_SYSTEM_HOOK_VERSION_CODE) == mVersionCode) {
+            mStatusCard.removeCallbacks(mProbeTimeout);
+            mProbePending = false;
+            String framework = ModuleStatus.isSelfHooked() ? ModuleStatus.formatFrameworkSummary()
+                    : config.getString(Config.KEY_SYSTEM_HOOK_FRAMEWORK);
+            mStatusCard.show(HyperSettingsUi.ModuleStatusCard.State.READY, Messages.MODULE_ACTIVE.get(),
+                    framework == null || framework.isEmpty() ? "LSPosed" : framework);
+            return;
         }
-    }
-
-    private void setAlwaysLoadVisual(boolean enabled, boolean animate) {
-        if (mAlwaysLoadRow != null) {
-            mAlwaysLoadRow.toggle.setChecked(enabled, animate);
-        }
-        renderAlwaysLoadSubtitle(enabled);
-    }
-
-    private void showInferenceEngineDialog() {
-        if (mBackendBusy) return;
-        int selected = Config.isMimoBackend(mInferenceEngine) ? 0 : 1;
-        List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
-                new HyperSettingsUi.ChoiceItem(
-                        inferenceEngineLabel(Config.INFERENCE_BACKEND_MIMO),
-                        Messages.XIAOMI_OPTION_HINT.get()),
-                new HyperSettingsUi.ChoiceItem(
-                        inferenceEngineLabel(Config.INFERENCE_BACKEND_MNN),
-                        Messages.LOCAL_OPTION_HINT.get())
-        );
-        HyperSettingsUi.showChoiceMenu(this, mPalette, mBackendRow.row, items, selected, index -> {
-            String target = index == 0
-                    ? Config.INFERENCE_BACKEND_MIMO : Config.INFERENCE_BACKEND_MNN;
-            if (target.equals(mInferenceEngine)) return;
-            String previous = mInferenceEngine;
-            setInferenceEngineVisual(target);
-            saveInferenceEngine(target, previous);
-        });
-    }
-
-    private void setInferenceEngineVisual(String backend) {
-        mInferenceEngine = Config.sanitizeInferenceEngine(backend);
-        if (mMnnBackendRow != null) {
-            int visibility = Config.isMimoBackend(mInferenceEngine) ? View.GONE : View.VISIBLE;
-            mMnnBackendRow.row.setVisibility(visibility);
-            mMnnBackendDivider.setVisibility(visibility);
-        }
-        if (mBackendRow != null) {
-            mBackendRow.value.setText(inferenceEngineLabel(mInferenceEngine));
-            mBackendRow.value.setVisibility(View.VISIBLE);
-        }
-        renderModelEntry();
-        renderAlwaysLoadSubtitle(mAlwaysLoadRow != null && mAlwaysLoadRow.toggle.isChecked());
-        renderReduceSubtitle();
-    }
-
-    private static String inferenceEngineLabel(String backend) {
-        return Config.isMimoBackend(backend)
-                ? Messages.XIAOMI_MODEL.get() : Messages.LOCAL_MNN.get();
-    }
-
-    private void saveInferenceEngine(String target, String previous) {
-        mBackendBusy = true;
-        if (mBackendRow != null) mBackendRow.row.setClickable(false);
-        renderAlwaysLoadSubtitle(mAlwaysLoadRow != null && mAlwaysLoadRow.toggle.isChecked());
-        Bundle input = new Bundle();
-        input.putString(Config.KEY_INFERENCE_ENGINE, target);
-        HyperSettingsUi.saveConfigAsync(this, OPTION_IO, null, input,
-                result -> {
-                    mBackendBusy = false;
-                    if (mBackendRow != null) mBackendRow.row.setClickable(true);
-                    applyConfigBundle(result, true);
-                },
-                () -> {
-                    mBackendBusy = false;
-                    if (mBackendRow != null) mBackendRow.row.setClickable(true);
-                    setInferenceEngineVisual(previous);
-                },
-                SAVE_BACKEND_ERROR.get());
-    }
-
-    private void showMnnBackendMenu() {
-        if (mMnnBackendBusy || mMnnBackendRow == null) return;
-        int selected = 0;
-        for (int i = 0; i < Config.INFERENCE_BACKEND_OPTIONS.length; i++) {
-            if (Config.INFERENCE_BACKEND_OPTIONS[i].equals(mMnnBackend)) {
-                selected = i;
-                break;
+        if (mProbePending) return;
+        // As in About, only ask the system service when its version has not been verified.
+        if (allowProbe) {
+            try {
+                sendBroadcast(new Intent(Config.ACTION_PING_SYSTEM_HOOK).setPackage("android"));
+                mProbePending = true;
+                mStatusCard.postDelayed(mProbeTimeout, 750L);
+                return;
+            } catch (RuntimeException ignored) {
             }
         }
-        int hexArch = mLastConfig != null ? mLastConfig.getInt(Config.KEY_HEXAGON_ARCH, 0) : 0;
-        boolean hexSupported = mLastConfig != null
-                && mLastConfig.getBoolean(Config.KEY_HEXAGON_SUPPORTED, false);
-        boolean hexExperimental = hexSupported && hexArch > 0
-                && !Config.isHexagonAutoVerified(hexArch);
-        String autoDesc = hexExperimental
-                ? String.format(java.util.Locale.ROOT,
-                        Messages.SKIP_HEXAGON_HINT.get(), hexArch)
-                : Messages.VERIFIED_NPU_HINT.get();
-        String hexTitle = hexSupported && hexArch > 0
-                ? String.format(java.util.Locale.ROOT, "Hexagon NPU (v%02x)", hexArch)
-                : "Hexagon NPU";
-        String hexDesc;
-        if (hexExperimental) {
-            hexDesc = Messages.EXPERIMENTAL_NPU_HINT.get();
-        } else if (hexSupported) {
-            hexDesc = Messages.QUALCOMM_NPU_HINT.get();
+        if (active || ModuleStatus.isSelfHooked()) {
+            mStatusCard.show(HyperSettingsUi.ModuleStatusCard.State.WARNING, Messages.RESTART_NEEDED.get(),
+                    active ? Messages.HOOKS_OUTDATED.get()
+                            : ModuleStatus.formatFrameworkSummary() + Messages.SERVICE_INACTIVE.get());
         } else {
-            hexDesc = Messages.NPU_UNSUPPORTED.get();
-        }
-        List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
-                new HyperSettingsUi.ChoiceItem(Messages.AUTO_RECOMMENDED.get(), autoDesc),
-                new HyperSettingsUi.ChoiceItem(hexTitle, hexDesc),
-                new HyperSettingsUi.ChoiceItem(
-                        "Vulkan GPU",
-                        Messages.GPU_HINT.get()),
-                new HyperSettingsUi.ChoiceItem(
-                        "CPU",
-                        Messages.CPU_ONLY_HINT.get())
-        );
-        HyperSettingsUi.showChoiceMenu(this, mPalette, mMnnBackendRow.row, items, selected, idx -> {
-            if (idx < 0 || idx >= Config.INFERENCE_BACKEND_OPTIONS.length) return;
-            String target = Config.INFERENCE_BACKEND_OPTIONS[idx];
-            String fallback = mLastConfig != null
-                    ? mLastConfig.getString(Config.KEY_BACKEND_FALLBACK_REASON, "")
-                    : "";
-            if (target.equals(mMnnBackend) && fallback.isEmpty()) return;
-            String previous = mMnnBackend;
-            setMnnBackendVisual(target);
-            saveMnnBackend(target, previous);
-        });
-    }
-
-    private void setMnnBackendVisual(String backend) {
-        mMnnBackend = Config.sanitizeInferenceBackend(backend);
-        if (mMnnBackendRow != null) {
-            mMnnBackendRow.value.setText(Config.backendShortLabel(mMnnBackend));
-            mMnnBackendRow.value.setVisibility(View.VISIBLE);
-        }
-        renderMnnBackendSubtitle();
-    }
-
-    private void saveMnnBackend(String target, String previous) {
-        mMnnBackendBusy = true;
-        if (mMnnBackendRow != null) mMnnBackendRow.row.setClickable(false);
-        Bundle input = new Bundle();
-        input.putString(Config.KEY_INFERENCE_BACKEND, target);
-        HyperSettingsUi.saveConfigAsync(this, OPTION_IO, null, input,
-                finalResult -> {
-                    mMnnBackendBusy = false;
-                    if (mMnnBackendRow != null) mMnnBackendRow.row.setClickable(true);
-                    applyConfigBundle(finalResult, true);
-                },
-                () -> {
-                    mMnnBackendBusy = false;
-                    if (mMnnBackendRow != null) mMnnBackendRow.row.setClickable(true);
-                    setMnnBackendVisual(previous);
-                },
-                SAVE_BACKEND_ERROR.get());
-    }
-
-    private void renderMnnBackendSubtitle() {
-        if (mMnnBackendRow == null) return;
-        boolean engineLoaded = mLastConfig != null && mLastConfig.getBoolean(Config.KEY_ENGINE_LOADED, false);
-        boolean engineLoading = mLastConfig != null && mLastConfig.getBoolean(Config.KEY_ENGINE_LOADING, false);
-        String active = mLastConfig != null ? mLastConfig.getString(Config.KEY_ACTIVE_BACKEND, "") : "";
-        int hexArch = mLastConfig != null ? mLastConfig.getInt(Config.KEY_HEXAGON_ARCH, 0) : 0;
-        String fallback = mLastConfig != null
-                ? mLastConfig.getString(Config.KEY_BACKEND_FALLBACK_REASON, "")
-                : "";
-
-        String subtitle;
-        if (engineLoading) {
-            subtitle = Messages.ENGINE_STARTING.get();
-        } else if (engineLoaded && !active.isEmpty()) {
-            String activeLabel = Config.formatActiveBackendLabel(active, hexArch);
-            subtitle = Messages.USING_BACKEND.get() + activeLabel
-                    + (fallback.isEmpty() ? "" : UiText.inParentheses(fallback));
-        } else if (!fallback.isEmpty()) {
-            subtitle = fallback + Messages.FALLBACK_NEXT.get();
-        } else {
-            subtitle = switch (mMnnBackend) {
-                case Config.BACKEND_HEXAGON -> (mLastConfig != null
-                        && mLastConfig.getBoolean(Config.KEY_HEXAGON_SUPPORTED, false)
-                        && hexArch > 0)
-                        ? String.format(java.util.Locale.ROOT,
-                                Messages.HEXAGON_SELECTED.get(), hexArch)
-                        : Messages.HEXAGON_HINT.get();
-                case Config.BACKEND_VULKAN -> Messages.VULKAN_HINT.get();
-                case Config.BACKEND_CPU -> Messages.CPU_HINT.get();
-                default -> AUTO_HARDWARE_SUMMARY.get();
-            };
-        }
-        mMnnBackendRow.summary.setText(subtitle);
-        mMnnBackendRow.summary.setVisibility(View.VISIBLE);
-    }
-
-    private void showGlowStyleMenu() {
-        if (mGlowStyleBusy || mGlowStyleRow == null) return;
-        int selected = Config.isXiaoAiGlow(mGlowStyle) ? 0 : 1;
-        List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
-                new HyperSettingsUi.ChoiceItem(
-                        GlowStyle.displayLabel(Config.GLOW_STYLE_XIAOAI),
-                        Messages.GLOW_XIAOAI_HINT.get()),
-                new HyperSettingsUi.ChoiceItem(
-                        GlowStyle.displayLabel(Config.GLOW_STYLE_NEBULA),
-                        Messages.GLOW_NEBULA_HINT.get())
-        );
-        HyperSettingsUi.showChoiceMenu(this, mPalette, mGlowStyleRow.row, items, selected, index -> {
-            String target = index == 0 ? Config.GLOW_STYLE_XIAOAI : Config.GLOW_STYLE_NEBULA;
-            if (target.equals(mGlowStyle)) return;
-            String previous = mGlowStyle;
-            setGlowStyleVisual(target, true);
-            saveGlowStyle(target, previous);
-        });
-    }
-
-    private void setGlowStyleVisual(String style, boolean replayDemo) {
-        String normalized = Config.sanitizeGlowStyle(style);
-        mGlowStyle = normalized;
-        GlowStyle.setCurrent(normalized);
-        if (mGlowStyleRow != null) {
-            mGlowStyleRow.value.setText(GlowStyle.displayLabel(normalized));
-            mGlowStyleRow.value.setVisibility(View.VISIBLE);
-        }
-        boolean xiaoAi = Config.isXiaoAiGlow(normalized);
-        if (mSummaryPreview != null) mSummaryPreview.setGlowStyle(xiaoAi, replayDemo);
-        if (mRecapPreview != null) mRecapPreview.setGlowStyle(xiaoAi, replayDemo);
-        if (mPriorityPreview != null) mPriorityPreview.setGlowStyle(xiaoAi, replayDemo);
-        if (mReducePreview != null) mReducePreview.setGlowStyle(xiaoAi, replayDemo);
-        if (mPromotionPreview != null) mPromotionPreview.setGlowStyle(xiaoAi, replayDemo);
-    }
-
-    private void saveGlowStyle(String target, String previous) {
-        mGlowStyleBusy = true;
-        if (mGlowStyleRow != null) mGlowStyleRow.row.setClickable(false);
-        Bundle input = new Bundle();
-        input.putString(Config.KEY_GLOW_STYLE, target);
-        HyperSettingsUi.saveConfigAsync(this, OPTION_IO, null, input,
-                finalResult -> {
-                    mGlowStyleBusy = false;
-                    if (mGlowStyleRow != null) mGlowStyleRow.row.setClickable(true);
-                    mLastConfig = finalResult;
-                    String actual = Config.sanitizeGlowStyle(
-                            finalResult.getString(Config.KEY_GLOW_STYLE, target));
-                    if (!actual.equals(mGlowStyle)) {
-                        setGlowStyleVisual(actual, false);
-                    }
-                },
-                () -> {
-                    mGlowStyleBusy = false;
-                    if (mGlowStyleRow != null) mGlowStyleRow.row.setClickable(true);
-                    setGlowStyleVisual(previous, false);
-                },
-                Messages.SAVE_GLOW_FAILED.get());
-    }
-
-    private void applySummaryDependentAlpha(boolean summaryEnabled) {
-        if (mSummaryAdvancedRow != null) {
-            float alpha = summaryEnabled ? 1.0f : 0.62f;
-            mSummaryAdvancedRow.title.setAlpha(alpha);
-            mSummaryAdvancedRow.summary.setAlpha(alpha);
+            mStatusCard.show(HyperSettingsUi.ModuleStatusCard.State.WARNING,
+                    Messages.MODULE_INACTIVE.get(), Messages.ACTIVATE_HINT.get());
         }
     }
 
-    private void refreshConfigFromProvider() {
-        refreshConfigFromProvider(false);
-    }
-
-    private void refreshConfigFromProvider(boolean animate) {
-        OPTION_IO.execute(() -> {
+    private void refreshConfigFromProvider(boolean allowProbe) {
+        int reduceRevision = mReduceRevision;
+        HyperSettingsUi.FEATURE_IO.execute(() -> {
             Bundle result = HyperSettingsUi.callGetConfig(this);
-            ModelCatalog.ActiveSize size = ModelCatalog.ActiveSize.read(result);
             runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                if (result != null) {
-                    mActiveSize = size;
-                    applyConfigBundle(result, animate);
-                } else {
-                    renderModelEntry();
+                if (isFinishing() || isDestroyed() || !mReceiversRegistered) return;
+                renderModuleStatus(result, allowProbe);
+                if (result == null) return;
+                mSummaryRow.showStatus(result.getBoolean(
+                        Config.KEY_GROUP_SUMMARY, Config.DEFAULT_GROUP_SUMMARY));
+                int minimum = result.getInt(Config.KEY_MIN_LENGTH, Config.DEFAULT_MIN_LENGTH);
+                mSummaryRow.summary().setText(minimum > 0
+                        ? Messages.SUMMARY_LENGTH_HINT.format(minimum) : Messages.SUMMARY_UNLIMITED_HINT.get());
+                mRecapRow.showStatus(result.getBoolean(
+                        Config.KEY_NOTIFICATION_RECAP, Config.DEFAULT_NOTIFICATION_RECAP));
+                int recapMinimum = Config.sanitizeRecapMinLength(result.getInt(
+                        Config.KEY_RECAP_MIN_LENGTH, Config.DEFAULT_RECAP_MIN_LENGTH));
+                mRecapRow.summary().setText(Messages.RECAP_LENGTH_HINT.format(recapMinimum));
+                mPriorityRow.showStatus(result.getBoolean(
+                        Config.KEY_PRIORITY_ENABLED, Config.DEFAULT_PRIORITY_ENABLED));
+                mPromotionRow.showStatus(result.getBoolean(
+                        Config.KEY_PROMOTION_FILTER, Config.DEFAULT_PROMOTION_FILTER));
+                // A newer change from the tile or the volume panel wins over this read.
+                if (reduceRevision == mReduceRevision) {
+                    renderReduce(result.getBoolean(Config.KEY_REDUCE_ENABLED, Config.DEFAULT_REDUCE_ENABLED),
+                            result.getBoolean(Config.KEY_REDUCE_LOCK_SCREEN_ONLY,
+                                    Config.DEFAULT_REDUCE_LOCK_SCREEN_ONLY));
                 }
             });
         });
     }
 
-    private interface SwitchVisual {
-        void update(boolean enabled, boolean animate);
-    }
-
-    private void bindSwitchOption(HyperSettingsUi.SwitchRowParts row, String key) {
-        bindSwitch(row, key, row.toggle::setChecked, false, Messages.SAVE_SETTINGS_FAILED.get());
-    }
-
-    private void bindSwitch(HyperSettingsUi.SwitchRowParts row, String key, SwitchVisual visual,
-            boolean refreshAll, String errorToast) {
-        row.row.setOnClickListener(view -> {
-            if (row.isBusy() || !view.isClickable()) return;
-            if (row == mAlwaysLoadRow && (mBackendBusy || Config.isMimoBackend(mInferenceEngine))) return;
-            boolean target = !row.toggle.isChecked();
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            visual.update(target, true);
-            row.setBusy(true);
-            Bundle input = new Bundle();
-            input.putBoolean(key, target);
-            HyperSettingsUi.saveConfigAsync(this, OPTION_IO, null, input,
-                    result -> {
-                        row.setBusy(false);
-                        if (refreshAll) {
-                            applyConfigBundle(result, true);
-                        } else {
-                            mLastConfig = result;
-                            visual.update(result.getBoolean(key, target), true);
-                        }
-                        if (row == mDisableReduceLockscreenRow && result.getBoolean(key, !target) == target) {
-                            showSystemUiRestartDialog();
-                        }
-                    },
-                    () -> {
-                        row.setBusy(false);
-                        visual.update(!target, true);
-                    },
-                    errorToast);
-        });
-    }
-
-    private void showSystemUiRestartDialog() {
-        HyperSettingsUi.showMessageSheet(this, mPalette, Messages.RESTART_SYSTEM_UI.get(),
-                Messages.RESTART_SYSTEM_UI_HINT.get(),
-                true, Messages.LATER.get(), Messages.RESTART_NOW.get(), HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE,
-                this::requestSystemUiRestart);
-    }
-
-    private void requestSystemUiRestart() {
-        Intent restart = new Intent(Config.ACTION_RESTART_SYSTEM_UI)
-                .setPackage("com.android.systemui")
-                .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_FOREGROUND);
-        Bundle options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle();
-        try {
-            sendOrderedBroadcast(restart, null, options, new BroadcastReceiver() {
-                @Override public void onReceive(Context context, Intent intent) {
-                    if (getResultCode() != RESULT_OK) showRestartFailure();
-                }
-            }, mMainHandler, RESULT_CANCELED, null, null);
-        } catch (RuntimeException error) {
-            showRestartFailure();
-        }
-    }
-
-    private void showRestartFailure() {
-        if (isFinishing() || isDestroyed()) return;
-        Toast.makeText(this, Messages.RESTART_SYSTEM_UI_FAILED.get(), Toast.LENGTH_LONG).show();
-    }
-
-    private void saveRecapMinLength(int target, int previous) {
-        mRecapMinLengthBusy = true;
-        if (mRecapMinLengthRow != null) mRecapMinLengthRow.row.setClickable(false);
-        Bundle input = new Bundle();
-        input.putInt(Config.KEY_RECAP_MIN_LENGTH, target);
-        HyperSettingsUi.saveConfigAsync(this, OPTION_IO, null, input,
-                finalResult -> {
-                    mRecapMinLengthBusy = false;
-                    if (mRecapMinLengthRow != null) mRecapMinLengthRow.row.setClickable(true);
-                    applyConfigBundle(finalResult, false);
-                },
-                () -> {
-                    mRecapMinLengthBusy = false;
-                    if (mRecapMinLengthRow != null) mRecapMinLengthRow.row.setClickable(true);
-                    setRecapMinLengthVisual(previous);
-                },
-                Messages.SAVE_MIN_LENGTH_FAILED.get());
-    }
-
-    private void requestVolumeShortcut(boolean visible, boolean confirmed) {
-        mReduceVolumeBusy = true;
-        mReduceVolumeRow.row.setClickable(false);
-        int sequence = ++mVolumeRequestSequence;
-        if (mVolumeRequestTimeout != null) {
-            mMainHandler.removeCallbacks(mVolumeRequestTimeout);
-        }
-        Runnable timeout = () -> {
-            if (sequence != mVolumeRequestSequence || isFinishing() || isDestroyed()) return;
-            ++mVolumeRequestSequence;
-            mVolumeRequestTimeout = null;
-            mReduceVolumeBusy = false;
-            mReduceVolumeRow.row.setClickable(true);
-            Toast.makeText(this, Messages.SERVICE_CONNECTION_ERROR.get(), Toast.LENGTH_SHORT).show();
-            refreshConfigFromProvider(true);
-        };
-        mVolumeRequestTimeout = timeout;
-        mMainHandler.postDelayed(timeout, 10_000L);
-        Intent intent = new Intent(ReduceInterruptions.ACTION_VOLUME_SHORTCUT)
-                .setPackage("android")
-                .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
-                .putExtra(Config.KEY_REDUCE_VOLUME_SHORTCUT, visible)
-                .putExtra(ReduceInterruptions.EXTRA_VOLUME_CONFIRMED, confirmed);
-        Bundle options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle();
-        sendOrderedBroadcast(intent, null, options, new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent result) {
-                if (sequence != mVolumeRequestSequence || isFinishing() || isDestroyed()) return;
-                mMainHandler.removeCallbacks(timeout);
-                if (mVolumeRequestTimeout == timeout) mVolumeRequestTimeout = null;
-                mReduceVolumeBusy = false;
-                mReduceVolumeRow.row.setClickable(true);
-                int code = getResultCode();
-                if (code == ReduceInterruptions.VOLUME_RESULT_CONFIRM) {
-                    HyperSettingsUi.showConfirmDialog(MainActivity.this, mPalette,
-                            Messages.HIDE_VOLUME_TITLE.get(),
-                            Messages.HIDE_VOLUME_WARNING.get(),
-                            Messages.HIDE_VOLUME.get(), false, () -> requestVolumeShortcut(false, true));
-                } else if (code == ReduceInterruptions.VOLUME_RESULT_OK) {
-                    mReduceVolumeRow.toggle.setChecked(visible, true);
-                    refreshConfigFromProvider(true);
-                } else if (code == ReduceInterruptions.VOLUME_RESULT_ERROR) {
-                    Toast.makeText(MainActivity.this, Messages.SAVE_VOLUME_FAILED.get(), Toast.LENGTH_SHORT).show();
-                    refreshConfigFromProvider(true);
-                } else {
-                    Toast.makeText(MainActivity.this, Messages.SERVICE_UNAVAILABLE.get(), Toast.LENGTH_SHORT).show();
-                    refreshConfigFromProvider(true);
-                }
-            }
-        }, mMainHandler, 0, null, null);
-    }
-
-    private void applyConfigBundle(Bundle config, boolean animate) {
-        mModuleLanguage.bind(config);
-        mOutputLanguage.bind(config);
-        mLastConfig = config;
-        if (!mBackendBusy) {
-            setInferenceEngineVisual(config.getString(
-                    Config.KEY_INFERENCE_ENGINE, mInferenceEngine));
-        }
-        if (mPromotionRow != null && mPromotionRow.row.isClickable()) {
-            boolean enabled = config.getBoolean(Config.KEY_PROMOTION_FILTER, Config.DEFAULT_PROMOTION_FILTER);
-            setPromotionVisual(enabled, animate);
-        }
-        if (!mRecapRow.isBusy()) {
-            boolean recap = config.getBoolean(Config.KEY_NOTIFICATION_RECAP, Config.DEFAULT_NOTIFICATION_RECAP);
-            setRecapVisual(recap, animate);
-        }
-        if (mRecapScreenOnRow != null && mRecapScreenOnRow.row.isClickable()) {
-            mRecapScreenOnRow.toggle.setChecked(config.getBoolean(
-                    Config.KEY_RECAP_SCREEN_ON, Config.DEFAULT_RECAP_SCREEN_ON), animate);
-        }
-        if (!mRecapMinLengthBusy) {
-            setRecapMinLengthVisual(config.getInt(
-                    Config.KEY_RECAP_MIN_LENGTH, Config.DEFAULT_RECAP_MIN_LENGTH));
-        }
-        boolean priority = config.getBoolean(Config.KEY_PRIORITY_ENABLED, Config.DEFAULT_PRIORITY_ENABLED);
-        boolean summary = config.getBoolean(Config.KEY_GROUP_SUMMARY, Config.DEFAULT_GROUP_SUMMARY);
-        boolean reduce = config.getBoolean(Config.KEY_REDUCE_ENABLED, Config.DEFAULT_REDUCE_ENABLED);
-        boolean reduceLockOnly = config.getBoolean(
-                Config.KEY_REDUCE_LOCK_SCREEN_ONLY, Config.DEFAULT_REDUCE_LOCK_SCREEN_ONLY);
-        boolean alwaysLoad = config.getBoolean(Config.KEY_ALWAYS_LOAD_MODEL, Config.DEFAULT_ALWAYS_LOAD_MODEL);
-        if (!mPriorityRow.isBusy()) {
-            setPriorityVisual(priority, animate);
-        }
-        if (!mSummaryRow.isBusy()) {
-            setSummaryVisual(summary, animate);
-        }
-        if (!mReduceRow.isBusy()) {
-            setReduceVisual(reduce, animate);
-        } else {
-            renderReduceSubtitle();
-        }
-        if (mReduceLockOnlyRow != null && mReduceLockOnlyRow.row.isClickable()) {
-            mReduceLockOnlyRow.toggle.setChecked(reduceLockOnly, animate);
-        }
-        if (mReduceIconsRow.row.isClickable()) {
-            mReduceIconsRow.toggle.setChecked(config.getBoolean(
-                    Config.KEY_REDUCE_FILTER_ICONS, Config.DEFAULT_REDUCE_FILTER_ICONS), animate);
-        }
-        if (mReduceSoundsRow.row.isClickable()) {
-            mReduceSoundsRow.toggle.setChecked(config.getBoolean(Config.KEY_REDUCE_NORMAL_SOUNDS, false), animate);
-        }
-        if (!mReduceVolumeBusy) {
-            mReduceVolumeRow.toggle.setChecked(config.getBoolean(
-                    Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT), animate);
-        }
-        if (!mDisableReduceLockscreenRow.isBusy()) {
-            mDisableReduceLockscreenRow.toggle.setChecked(config.getBoolean(
-                    Config.KEY_DISABLE_REDUCE_LOCKSCREEN, Config.DEFAULT_DISABLE_REDUCE_LOCKSCREEN), animate);
-        }
-        if (!mAlwaysLoadRow.isBusy()) {
-            setAlwaysLoadVisual(alwaysLoad, animate);
-        }
-        if (!mMnnBackendBusy) {
-            setMnnBackendVisual(config.getString(
-                    Config.KEY_INFERENCE_BACKEND, Config.DEFAULT_INFERENCE_BACKEND));
-        } else {
-            renderMnnBackendSubtitle();
-        }
-        if (!mGlowStyleBusy) {
-            String glowStyle = Config.sanitizeGlowStyle(
-                    config.getString(Config.KEY_GLOW_STYLE, Config.DEFAULT_GLOW_STYLE));
-            setGlowStyleVisual(glowStyle, false);
-        }
-        renderSummaryAdvancedSubtitle(config);
-        renderModelEntry();
-    }
-
-    private void renderAlwaysLoadSubtitle(boolean alwaysLoad) {
-        if (mAlwaysLoadRow == null) return;
-        boolean mimo = Config.isMimoBackend(mInferenceEngine);
-        mAlwaysLoadRow.row.setClickable(!mimo && !mAlwaysLoadRow.isBusy() && !mBackendBusy);
-        mAlwaysLoadRow.row.setAlpha(mimo ? 0.62f : 1.0f);
-        if (mimo) {
-            mAlwaysLoadRow.summary.setText(Messages.SYSTEM_MODEL_MANAGED.get());
-            return;
-        }
-        boolean modelReady = mLastConfig != null && mLastConfig.getBoolean(Config.KEY_MODEL_READY);
-        boolean engineLoaded = mLastConfig != null
-                && mLastConfig.getBoolean(Config.KEY_ENGINE_LOADED, false);
-        boolean engineLoading = mLastConfig != null
-                && mLastConfig.getBoolean(Config.KEY_ENGINE_LOADING, false);
-
-        String subtitle;
-        if (alwaysLoad) {
-            if (!modelReady) {
-                subtitle = Messages.PRELOAD_AFTER_INSTALL.get();
-            } else if (engineLoading) {
-                subtitle = Messages.LOADING_MODEL.get();
-            } else if (engineLoaded) {
-                subtitle = Messages.MODEL_RESIDENT.get();
-            } else {
-                subtitle = KEEP_LOADED_SUMMARY.get();
-            }
-        } else {
-            if (engineLoading) {
-                subtitle = Messages.IDLE_ON_DEMAND.get();
-            } else if (engineLoaded) {
-                subtitle = Messages.LOADED_ON_DEMAND.get();
-            } else {
-                subtitle = LOAD_ON_DEMAND_SUMMARY.get();
-            }
-        }
-        mAlwaysLoadRow.summary.setText(subtitle);
-    }
-
-    private void renderSummaryAdvancedSubtitle(Bundle config) {
-        if (mSummaryAdvancedRow == null) return;
-        boolean screenOn = config.getBoolean(Config.KEY_SUMMARIZE_SCREEN_ON, Config.DEFAULT_SUMMARIZE_SCREEN_ON);
-        int minLen = config.getInt(Config.KEY_MIN_LENGTH, Config.DEFAULT_MIN_LENGTH);
-        int waitSec = config.getInt(Config.KEY_WAIT_SECONDS, Config.DEFAULT_WAIT_SECONDS);
-
-        mSummaryAdvancedRow.summary.setText(summarySubtitle(screenOn, minLen, waitSec));
-        mSummaryAdvancedRow.summary.setVisibility(View.VISIBLE);
-    }
-
-    private static String summarySubtitle(boolean screenOn, int minLen, int waitSec) {
-        StringBuilder sb = new StringBuilder();
-        sb.append(screenOn ? Messages.ALWAYS_TRIGGER.get() : Messages.SCREEN_OFF_ONLY.get());
-        if (minLen > 0) {
-            sb.append(Messages.THRESHOLD_OVER.get()).append(UiText.characters(minLen));
-        } else {
-            sb.append(Messages.NO_LENGTH_LIMIT.get());
-        }
-        if (waitSec > 0) {
-            sb.append(Messages.DELAY_PREFIX.get()).append(UiText.seconds(waitSec));
-        }
-        return sb.toString();
-    }
-
-    private void renderModelEntry() {
-        if (mModelRow == null) return;
-        if (Config.isMimoBackend(mInferenceEngine)) {
-            String status = mLastConfig == null ? MiMoProtocol.DISCONNECTED
-                    : mLastConfig.getString(MiMoProtocol.KEY_MODEL_STATUS, MiMoProtocol.DISCONNECTED);
-            boolean ready = MiMoProtocol.isReady(status);
-            mModelRow.row.setOnClickListener(null);
-            mModelRow.row.setClickable(false);
-            mModelRow.row.setFocusable(false);
-            mModelRow.chevron.setVisibility(View.GONE);
-            mModelRow.title.setText(Messages.MODEL_STATUS.get());
-            mModelRow.statusDot.setVisibility(View.VISIBLE);
-            mModelRow.statusDot.setColor(ready ? mPalette.statusReady : mPalette.statusWarn);
-            mModelRow.value.setVisibility(View.VISIBLE);
-            mModelRow.value.setTextColor(ready ? mPalette.textSecondary : mPalette.accent);
-            mModelRow.value.setText(MiMoProtocol.modelLabel(status));
-            mModelRow.summary.setVisibility(View.VISIBLE);
-            mModelRow.summary.setText(MiMoProtocol.modelDescription(status));
-            return;
-        }
-
-        mModelRow.row.setOnClickListener(v ->
-                startActivity(new Intent(this, ModelDownloadActivity.class)));
-        mModelRow.row.setClickable(true);
-        mModelRow.row.setFocusable(true);
-        mModelRow.chevron.setVisibility(View.VISIBLE);
-        mModelRow.title.setText(Messages.MODEL.get());
-        ModelDownloadManager.Snapshot activeDl = mDownloadManager != null
-                ? mDownloadManager.getActiveSnapshot()
-                : null;
-        if (activeDl != null) {
-            ModelCatalog.ModelSpec dlSpec = ModelCatalog.findById(activeDl.modelId);
-            String name = dlSpec != null ? dlSpec.displayName : Messages.MODEL.get();
-            mModelRow.statusDot.setVisibility(View.VISIBLE);
-            mModelRow.statusDot.setColor(mPalette.accent);
-            mModelRow.value.setVisibility(View.VISIBLE);
-            mModelRow.value.setTextColor(mPalette.accent);
-            if (activeDl.state == ModelDownloadManager.State.VERIFYING) {
-                mModelRow.value.setText(Messages.VERIFYING.get());
-                mModelRow.summary.setText(Messages.VERIFYING_MODEL.get() + name);
-            } else if (activeDl.state == ModelDownloadManager.State.FETCHING_META) {
-                mModelRow.value.setText(Messages.PREPARING.get());
-                mModelRow.summary.setText(Messages.DOWNLOAD_LISTING.get() + name);
-            } else {
-                mModelRow.value.setText(activeDl.progressPercent() + "%");
-                String speed = ModelCatalog.formatSpeed(activeDl.speedBytesPerSec);
-                mModelRow.summary.setText(Messages.DOWNLOADING_PREFIX.get() + name + (speed.isEmpty() ? "" : UiText.inParentheses(speed)));
-            }
-            mModelRow.summary.setVisibility(View.VISIBLE);
-            return;
-        }
-
-        String modelPath = mLastConfig != null
-                ? mLastConfig.getString(Config.KEY_MODEL_PATH, Config.DEFAULT_MODEL_PATH)
-                : Config.DEFAULT_MODEL_PATH;
-        File dir = new File(modelPath);
-        boolean ready = mLastConfig != null && mLastConfig.getBoolean(Config.KEY_MODEL_READY);
-        ModelCatalog.ModelSpec matched = ModelCatalog.findByPath(this, modelPath);
-
-        mModelRow.statusDot.setVisibility(View.VISIBLE);
-        mModelRow.value.setVisibility(View.VISIBLE);
-        mModelRow.summary.setVisibility(View.VISIBLE);
-
-        if (ready) {
-            String displayName = matched != null ? matched.displayName : dir.getName();
-            mModelRow.statusDot.setColor(mPalette.statusReady);
-            mModelRow.value.setTextColor(mPalette.textSecondary);
-            mModelRow.value.setText(displayName);
-            mModelRow.summary.setText(mActiveSize != null && modelPath.equals(mActiveSize.path())
-                    ? Messages.READY_PREFIX.get() + ModelCatalog.formatBytes(mActiveSize.bytes()) : Messages.READY.get());
-        } else {
-            mModelRow.statusDot.setColor(mPalette.statusWarn);
-            mModelRow.value.setTextColor(mPalette.accent);
-            mModelRow.value.setText(Messages.DOWNLOAD_ACTION.get());
-            mModelRow.summary.setText(Messages.DOWNLOAD_TO_ENABLE.get());
-        }
-    }
-
-    private String resolvePageTitle(Intent intent) {
-        if (isFromSystemSettings(intent)) {
-            return Messages.SETTINGS_ENTRY.get();
-        }
-        return HyperSettingsUi.resolveAppTitle(this);
+    private void renderReduce(boolean enabled, boolean lockOnly) {
+        mReduceRow.showStatus(enabled);
+        mReduceRow.summary().setText(lockOnly ? Messages.REDUCE_LOCK_HINT.get() : Messages.REDUCE_ALWAYS_HINT.get());
     }
 
     private static boolean isFromSystemSettings(Intent intent) {
         return intent != null && intent.getBooleanExtra(Config.EXTRA_FROM_SYSTEM_SETTINGS, false);
-    }
-
-    private String resolveVersionDisplay() {
-        try {
-            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
-            if (info.versionName != null && !info.versionName.isEmpty()) {
-                return "v" + info.versionName;
-            }
-        } catch (PackageManager.NameNotFoundException ignored) {
-        }
-        return "v" + Config.MODULE_VERSION_NAME;
-    }
-
-    private int dp(float value) {
-        return HyperSettingsUi.dp(this, value);
     }
 }
