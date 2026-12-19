@@ -1,6 +1,7 @@
 package io.github.internetbugs.localainotif;
 
 import java.util.List;
+import java.util.Locale;
 
 /** Pure-JVM assertions for MiMo prompt, snapshot, deadline and fail-closed contracts. */
 public final class MiMoWorkerContractTest {
@@ -325,6 +326,20 @@ public final class MiMoWorkerContractTest {
         require("hot reload closes probes and settled jobs without releasing them",
                 !probe.closeForReload() && probe.closed && !active.closeForReload() && active.closed);
 
+        Locale original = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.US);
+            require("English status labels distinguish missing MiMo and verified F1",
+                    "Unavailable".equals(MiMoProtocol.modelLabel(MiMoProtocol.UNAVAILABLE))
+                            && "F1 ready".equals(MiMoProtocol.modelLabel(MiMoProtocol.F1_READY)));
+            Locale.setDefault(Locale.SIMPLIFIED_CHINESE);
+            require("status labels follow a system language change without restarting",
+                    "未下发".equals(MiMoProtocol.modelLabel(MiMoProtocol.UNAVAILABLE))
+                            && "F1 可用".equals(MiMoProtocol.modelLabel(MiMoProtocol.F1_READY)));
+        } finally {
+            Locale.setDefault(original);
+        }
+
         MiMoBroker.WorkerSession session = new MiMoBroker.WorkerSession();
         require("MNN rejects claims before the broker opens a queue transaction",
                 !session.report(session.revision, MiMoProtocol.READY, 100));
@@ -338,8 +353,7 @@ public final class MiMoWorkerContractTest {
                         && MiMoProtocol.FAILED.equals(session.statusAt(101)));
         require("model availability is distinct from a failed probe",
                 session.report(firstRevision, MiMoProtocol.UNAVAILABLE, 102)
-                        && MiMoProtocol.UNAVAILABLE.equals(session.statusAt(102))
-                        && "未下发".equals(MiMoProtocol.modelLabel(session.statusAt(102))));
+                        && MiMoProtocol.UNAVAILABLE.equals(session.statusAt(102)));
         require("a later verified probe enables the model until worker contact expires",
                 session.report(firstRevision, MiMoProtocol.READY, 103)
                         && MiMoProtocol.READY.equals(session.statusAt(104))
@@ -350,8 +364,7 @@ public final class MiMoWorkerContractTest {
                         && session.report(firstRevision, MiMoProtocol.F1_FAILED, 106)
                         && !MiMoProtocol.isReady(session.statusAt(106))
                         && session.report(firstRevision, MiMoProtocol.F1_READY, 107)
-                        && MiMoProtocol.isReady(session.statusAt(107))
-                        && "F1 可用".equals(MiMoProtocol.modelLabel(session.statusAt(107))));
+                        && MiMoProtocol.isReady(session.statusAt(107)));
         session.configure(false, false);
         require("switching to MNN rejects even the last verified worker",
                 !session.report(firstRevision, MiMoProtocol.READY, 200)

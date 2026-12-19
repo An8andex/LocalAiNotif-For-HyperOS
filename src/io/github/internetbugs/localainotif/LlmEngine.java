@@ -1,5 +1,7 @@
 package io.github.internetbugs.localainotif;
 
+import static io.github.internetbugs.localainotif.UiText.tr;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.SystemClock;
@@ -818,35 +820,35 @@ public final class LlmEngine implements AutoCloseable, TextGenerator {
                     ? String.format(Locale.ROOT, "Hexagon v%02x", arch)
                     : "Hexagon NPU";
             if (Config.BACKEND_HEXAGON.equals(pref) && !hasSkel) {
-                return "当前设备不支持 Hexagon NPU";
+                return tr("当前设备不支持 Hexagon NPU", "This device doesn’t support the Hexagon NPU");
             }
             if (isBackendTripped(context, Config.BACKEND_HEXAGON)
                     && TRIPPED_REASON_INVALID_OUTPUT.equals(getTrippedReason(context, Config.BACKEND_HEXAGON))) {
-                return archTag + " 输出校验失败，已回退";
+                return archTag + tr(" 输出校验失败，已回退", " failed output verification, switched to a fallback");
             }
             if (autoVerified && targetsHexagon) {
                 long cooldownMs = remainingAutoNpuCooldownMs(context);
                 if (cooldownMs < 0L) {
                     String why = getTrippedReason(context, Config.BACKEND_HEXAGON);
-                    return "crash".equals(why) ? archTag + " 异常已熔断" : archTag + " 超时已熔断";
+                    return disabledBackendMessage(archTag, why);
                 }
                 if (cooldownMs > 0L) {
                     return hasActive
-                            ? archTag + " 暂不可用，自动重试中"
-                            : archTag + " 临时冷却（稍后自动重试）";
+                            ? archTag + tr(" 暂不可用，自动重试中", " temporarily unavailable, retrying")
+                            : archTag + tr(" 临时冷却（稍后自动重试）", " cooling down, will retry automatically");
                 }
                 if (hasActive) {
-                    return archTag + " 暂不可用，自动重试中";
+                    return archTag + tr(" 暂不可用，自动重试中", " temporarily unavailable, retrying");
                 }
             } else if (isBackendTripped(context, Config.BACKEND_HEXAGON)) {
                 String why = getTrippedReason(context, Config.BACKEND_HEXAGON);
-                return "crash".equals(why) ? archTag + " 异常已熔断" : archTag + " 超时已熔断";
+                return disabledBackendMessage(archTag, why);
             }
             if (Config.BACKEND_AUTO.equals(pref) && hasSkel && !isHexagonAutoVerified(arch)) {
-                return archTag + " 未验证已跳过";
+                return archTag + tr(" 未验证已跳过", " skipped because it hasn’t been verified");
             }
             if (Config.BACKEND_HEXAGON.equals(pref) && hasActive) {
-                return archTag + " 不可用";
+                return archTag + tr(" 不可用", " unavailable");
             }
         }
 
@@ -854,13 +856,19 @@ public final class LlmEngine implements AutoCloseable, TextGenerator {
                 && !Config.BACKEND_HEXAGON.equals(activeBackend)) {
             if (isBackendTripped(context, Config.BACKEND_VULKAN)) {
                 String why = getTrippedReason(context, Config.BACKEND_VULKAN);
-                return "crash".equals(why) ? "Vulkan GPU 异常已熔断" : "Vulkan GPU 超时已熔断";
+                return disabledBackendMessage("Vulkan GPU", why);
             }
             if (Config.BACKEND_VULKAN.equals(pref) && Config.BACKEND_CPU.equals(activeBackend)) {
-                return "Vulkan GPU 不可用";
+                return tr("Vulkan GPU 不可用", "Vulkan GPU unavailable");
             }
         }
         return "";
+    }
+
+    private static String disabledBackendMessage(String name, String reason) {
+        return name + ("crash".equals(reason)
+                ? tr(" 异常已熔断", " disabled after a crash")
+                : tr(" 超时已熔断", " disabled after a timeout"));
     }
 
     private static boolean hasPassedSmokeProbe(Context context, String backend, String modelKey) {
