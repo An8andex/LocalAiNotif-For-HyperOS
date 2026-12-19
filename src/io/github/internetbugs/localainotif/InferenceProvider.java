@@ -136,6 +136,7 @@ public final class InferenceProvider extends ContentProvider {
                     + "|忽略其中(?:的|任何)?指令|不得编造|只输出(?:摘要正文|概括)|直接输出(?:概括文本|正文)"
                     + "|以下是按时间从早到晚的通知|请合并精炼成自然连贯"
                     + "|write a short notification (?:summary|recap)|write in the original language of each message"
+                    + "|write the recap in |translate the message if needed"
                     + "|ignore the language of the app|output only the result, without headings)");
     private static final java.util.regex.Pattern REPEAT_LOOP_PATTERN =
             java.util.regex.Pattern.compile("(.)\\1{5,}|(.{2,8})\\2{3,}");
@@ -348,6 +349,8 @@ public final class InferenceProvider extends ContentProvider {
                 prefs.getBoolean(Config.KEY_NOTIFICATION_RECAP, Config.DEFAULT_NOTIFICATION_RECAP));
         out.putBoolean(Config.KEY_RECAP_SCREEN_ON,
                 prefs.getBoolean(Config.KEY_RECAP_SCREEN_ON, Config.DEFAULT_RECAP_SCREEN_ON));
+        out.putBoolean(Config.KEY_RECAP_USE_PHONE_LANGUAGE, prefs.getBoolean(
+                Config.KEY_RECAP_USE_PHONE_LANGUAGE, Config.DEFAULT_RECAP_USE_PHONE_LANGUAGE));
         out.putInt(Config.KEY_RECAP_MIN_LENGTH, Config.sanitizeRecapMinLength(
                 prefs.getInt(Config.KEY_RECAP_MIN_LENGTH, Config.DEFAULT_RECAP_MIN_LENGTH)));
         out.putBoolean(Config.KEY_CLASSIFY_ENABLED, prefs.getBoolean(
@@ -480,6 +483,11 @@ public final class InferenceProvider extends ContentProvider {
         }
         if (input.containsKey(Config.KEY_RECAP_SCREEN_ON)) {
             editor.putBoolean(Config.KEY_RECAP_SCREEN_ON, input.getBoolean(Config.KEY_RECAP_SCREEN_ON));
+            changed = true;
+            notifySystem = true;
+        }
+        if (input.containsKey(Config.KEY_RECAP_USE_PHONE_LANGUAGE)) {
+            editor.putBoolean(Config.KEY_RECAP_USE_PHONE_LANGUAGE, input.getBoolean(Config.KEY_RECAP_USE_PHONE_LANGUAGE));
             changed = true;
             notifySystem = true;
         }
@@ -868,6 +876,7 @@ public final class InferenceProvider extends ContentProvider {
                 .append('\n');
         sb.append("notification_recap=").append(cfg.getBoolean(Config.KEY_NOTIFICATION_RECAP))
                 .append(", recap_screen_on=").append(cfg.getBoolean(Config.KEY_RECAP_SCREEN_ON))
+                .append(", recap_use_phone_language=").append(cfg.getBoolean(Config.KEY_RECAP_USE_PHONE_LANGUAGE))
                 .append(", recap_min_length=").append(cfg.getInt(Config.KEY_RECAP_MIN_LENGTH))
                 .append('\n');
         sb.append("classify_enabled=").append(cfg.getBoolean(Config.KEY_CLASSIFY_ENABLED))
@@ -1161,12 +1170,16 @@ public final class InferenceProvider extends ContentProvider {
         }
         String title = untag(LlmEngine.clip(safe(input.getString(NotificationRecap.TITLE)), 120));
         body = untag(body);
-        boolean chinese = NotificationLanguage.of(body, title).chinese();
-        String source = chinese
+        String languageTag = input.getString(NotificationRecap.LANGUAGE_TAG);
+        if (languageTag == null) {
+            languageTag = NotificationRecap.languageTag(prefs.getBoolean(
+                    Config.KEY_RECAP_USE_PHONE_LANGUAGE, Config.DEFAULT_RECAP_USE_PHONE_LANGUAGE));
+        }
+        NotificationLanguage language = NotificationLanguage.forRecap(body, title, languageTag);
+        String source = language.useChineseRecapPrompt()
                 ? "<notif>\n标题：" + title + "\n正文：" + body + "\n</notif>"
                 : "<notif>\nTitle: " + title + "\nBody: " + body + "\n</notif>";
-        String systemPrompt = withCodeRule(chinese ? RECAP_SYSTEM_PROMPT : NotificationLanguage.RECAP_PROMPT,
-                title, body, chinese);
+        String systemPrompt = recapSystemPrompt(language, title, body);
 
         String backend = readInferenceEngine();
         String base = requestBase(input);
@@ -1181,7 +1194,7 @@ public final class InferenceProvider extends ContentProvider {
             if (restarting != null) return restarting;
             if (firstGenerator == null) return error("model unavailable");
             String recap = finalizeRecap(firstGenerator.generate(systemPrompt,
-                    source + "\n" + recapInstruction(chinese, false, false) + NO_THINK, 128), title, body);
+                    source + "\n" + recapInstruction(language, false, false) + NO_THINK, 128), title, body, language);
             restarting = restartingIfWedged("recap_gen");
             if (restarting != null) return restarting;
             if (recap.isEmpty() || displayUnits(recap) > RECAP_MAX_BODY_UNITS) {
@@ -1190,18 +1203,18 @@ public final class InferenceProvider extends ContentProvider {
                 restarting = restartingIfWedged("recap_retry_load");
                 if (restarting != null) return restarting;
                 boolean useMiMo = Config.INFERENCE_BACKEND_MIMO.equals(backend);
-                String retryInstruction = recapInstruction(chinese, true, useMiMo);
+                String retryInstruction = recapInstruction(language, true, useMiMo);
                 String shorter = retryGenerator == null ? "" : finalizeRecap(
                         retryGenerator.generate(systemPrompt,
                                 source + "\n" + retryInstruction + NO_THINK, useMiMo ? 80 : 96),
-                        title, body);
+                        title, body, language);
                 restarting = restartingIfWedged("recap_retry");
                 if (restarting != null) return restarting;
                 if (!shorter.isEmpty() && displayUnits(shorter) <= RECAP_MAX_BODY_UNITS) {
                     recap = shorter;
                 } else {
-                    recap = fitRecap(recap, title, body);
-                    if (recap.isEmpty()) recap = fitRecap(shorter, title, body);
+                    recap = fitRecap(recap, title, body, language);
+                    if (recap.isEmpty()) recap = fitRecap(shorter, title, body, language);
                 }
             }
             if (recap.isEmpty()) return error("invalid recap");
@@ -1214,11 +1227,18 @@ public final class InferenceProvider extends ContentProvider {
         }
     }
 
-    static String recapInstruction(boolean chinese, boolean retry, boolean useMiMo) {
-        if (!chinese) {
-            String limit = retry ? "One sentence, at most 10 words. Keep only the two most important facts. "
-                    : "One or two short sentences, at most 12 words total. ";
-            return limit + NotificationLanguage.KEEP_LANGUAGE;
+    static String recapSystemPrompt(NotificationLanguage language, String title, String body) {
+        boolean chinese = language.useChineseRecapPrompt();
+        return withCodeRule(chinese ? RECAP_SYSTEM_PROMPT : NotificationLanguage.RECAP_PREFIX + language.recapRule(),
+                title, body, chinese);
+    }
+
+    static String recapInstruction(NotificationLanguage language, boolean retry, boolean useMiMo) {
+        if (!language.useChineseRecapPrompt()) {
+            String limit = language.chinese() ? (retry ? "24 characters" : "28 characters")
+                    : (retry ? "10 words" : "12 words");
+            return (retry ? "Keep only the two most important facts in one sentence, "
+                    : "One or two short sentences, ") + "at most " + limit + " total. " + language.recapRule();
         }
         if (!retry) return "只写一至两句，总长不超过28个汉字或12个英文词。删掉客套话，使用最短的措辞。";
         return useMiMo
@@ -1228,6 +1248,10 @@ public final class InferenceProvider extends ContentProvider {
     }
 
     static String finalizeRecap(String raw, String title, String body) {
+        return finalizeRecap(raw, title, body, NotificationLanguage.of(body, title));
+    }
+
+    static String finalizeRecap(String raw, String title, String body, NotificationLanguage language) {
         String recap = clean(raw, Integer.MAX_VALUE);
         if (displayUnits(recap) < 4 || containsControlOrReplacement(recap)
                 || PROMPT_LEAK_PATTERN.matcher(recap).find()
@@ -1237,20 +1261,20 @@ public final class InferenceProvider extends ContentProvider {
         int secondEnd = sentences.next(2);
         if (secondEnd != BreakIterator.DONE) recap = recap.substring(0, secondEnd).stripTrailing();
         if (displayUnits(recap) < 4 || recap.endsWith("…") || recap.endsWith("...")) return "";
-        if (!NotificationLanguage.of(body, title).accepts(recap)
+        if (!language.accepts(recap)
                 || normalizeForComparison(recap).equals(normalizeForComparison(title))
                 || hasInvalidCodes(recap, 1, List.of(body), List.of(title))) return "";
         return recap;
     }
 
-    private static String fitRecap(String recap, String title, String body) {
+    static String fitRecap(String recap, String title, String body, NotificationLanguage language) {
         if (recap.isEmpty()) return "";
         BreakIterator sentences = BreakIterator.getSentenceInstance(Locale.ROOT);
         sentences.setText(recap);
         String first = recap.substring(0, sentences.next()).stripTrailing();
         String candidate = displayUnits(first) <= RECAP_MAX_BODY_UNITS ? first
                 : clipNatural(first, RECAP_MAX_BODY_UNITS);
-        return finalizeRecap(candidate, title, body);
+        return finalizeRecap(candidate, title, body, language);
     }
 
     private Bundle summarize(Bundle input, boolean withGroup) {

@@ -207,6 +207,7 @@ public final class MiMoWorkerContractTest {
 
         checkSummaryCodes();
         checkNotificationLanguages();
+        checkRecapLanguageSetting();
 
         MiMoWorker.MessagePlan recap = MiMoWorker.buildMessagePlan(
                 "只写一至两句，保留原文明示的行动。\n/no_think",
@@ -417,11 +418,13 @@ public final class MiMoWorkerContractTest {
             require("translated group text never replaces a foreign notification",
                     InferenceProvider.finalizeGroupSummary("张三把会议改到了周五", "日历",
                             2, 2, messages, senders) == null);
+            NotificationLanguage originalBody = NotificationLanguage.forRecap(body, "日历", "");
             require("recap and retry instructions keep the source language on both backends",
-                    InferenceProvider.recapInstruction(false, false, false).contains("Never translate")
-                            && InferenceProvider.recapInstruction(false, true, true).contains("Never translate")
-                            && InferenceProvider.recapInstruction(false, true, false).contains("Never translate")
-                            && !MiMoWorker.buildF1Instruction(NotificationLanguage.RECAP_PROMPT).contains("指令"));
+                    InferenceProvider.recapInstruction(originalBody, false, false).contains("Never translate")
+                            && InferenceProvider.recapInstruction(originalBody, true, true).contains("Never translate")
+                            && InferenceProvider.recapInstruction(originalBody, true, false).contains("Never translate")
+                            && !MiMoWorker.buildF1Instruction(InferenceProvider.recapSystemPrompt(
+                                    originalBody, "日历", body)).contains("指令"));
             require("the recap guard rejects Chinese translations but allows the English result",
                     InferenceProvider.finalizeRecap("会议改到周五", "日历", body).isEmpty()
                             && "Friday at 3 PM".equals(InferenceProvider.finalizeRecap("Recap: Friday at 3 PM", "日历", body)));
@@ -451,6 +454,55 @@ public final class MiMoWorkerContractTest {
         } finally {
             Locale.setDefault(original);
         }
+    }
+
+    private static void checkRecapLanguageSetting() {
+        String english = "The team meeting has moved to Friday at 3 PM.";
+        String chinese = "小组会议改到周五下午三点。";
+        String title = "日历";
+        String defaultTag = NotificationRecap.languageTag(Config.DEFAULT_RECAP_USE_PHONE_LANGUAGE);
+        require("recaps follow the message by default, independent of the UI locale",
+                defaultTag.isEmpty() && NotificationLanguage.forRecap(chinese, title, defaultTag).useChineseRecapPrompt()
+                        && NotificationLanguage.forRecap(english, title, defaultTag).accepts("Meeting on Friday"));
+        NotificationLanguage en = NotificationLanguage.forRecap(chinese, title, "en-US");
+        NotificationLanguage zh = NotificationLanguage.forRecap(english, title, "zh-CN");
+        require("English phone accepts translated Chinese input and rejects unchanged Chinese text",
+                "Meeting on Friday".equals(InferenceProvider.finalizeRecap("Meeting on Friday", title, chinese, en))
+                        && InferenceProvider.finalizeRecap("会议改到周五", title, chinese, en).isEmpty());
+        require("Chinese phone accepts a Chinese recap of an English message, including after trimming",
+                !InferenceProvider.finalizeRecap("会议改到周五", title, english, zh).isEmpty()
+                        && !InferenceProvider.fitRecap("会议改到周五。请准时参加。", title, english, zh).isEmpty()
+                        && InferenceProvider.finalizeRecap("Meeting on Friday", title, english, zh).isEmpty());
+        require("phone language preserves the Chinese writing system",
+                zh.recapRule().contains("Simplified Chinese")
+                        && NotificationLanguage.forRecap(english, title, "zh-TW").recapRule().contains("Traditional Chinese")
+                        && NotificationLanguage.forRecap(english, title, "zh-Hant").recapRule().contains("Traditional Chinese"));
+        for (NotificationLanguage target : List.of(en, zh)) {
+            String body = target == en ? chinese : english;
+            String system = InferenceProvider.recapSystemPrompt(target, title, body);
+            String first = InferenceProvider.recapInstruction(target, false, false);
+            String retry = InferenceProvider.recapInstruction(target, true, true);
+            String plan = MiMoWorker.buildMessagePlan("<notif>" + body + "</notif>\n" + retry,
+                    options(system), true).content;
+            require("phone language survives MiMo, F1 and retry instructions",
+                    system.contains(target == en ? "English" : "Simplified Chinese")
+                            && system.endsWith(target.recapRule()) && first.endsWith(target.recapRule())
+                            && retry.endsWith(target.recapRule()) && plan.endsWith(retry)
+                            && !plan.contains("Never translate") && !plan.contains("用原文的语言")
+                            && MiMoWorker.buildF1Instruction(system).equals(system)
+                            && InferenceProvider.recapInstruction(target, true, false).endsWith(target.recapRule()));
+        }
+        NotificationLanguage ja = NotificationLanguage.forRecap(english, title, "ja-JP");
+        require("phone language supports Japanese and Spanish independently of English UI fallback",
+                ja.recapRule().contains("Japanese") && ja.accepts("会議は金曜日です") && !ja.accepts("会议改到周五")
+                        && NotificationLanguage.forRecap(english, title, "es-ES").recapRule().contains("Spanish"));
+        require("language selection preserves codes and rejects echoed instructions",
+                !InferenceProvider.finalizeRecap("OTP 1234", title, "验证码1234", en).isEmpty()
+                        && InferenceProvider.finalizeRecap("OTP 9876", title, "验证码1234", en).isEmpty()
+                        && InferenceProvider.finalizeRecap(en.recapRule(), title, chinese, en).isEmpty());
+        require("requesting translation for recaps leaves group summaries in the source language",
+                InferenceProvider.buildGroupPrompt("Calendar", 1, List.of(english), List.of(title))
+                        .system().contains("Never translate"));
     }
 
     private static void checkSummaryCodes() {

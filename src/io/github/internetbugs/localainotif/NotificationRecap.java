@@ -1,6 +1,7 @@
 package io.github.internetbugs.localainotif;
 
 import android.app.Notification;
+import android.content.res.Resources;
 import android.os.Bundle;
 
 import java.util.ArrayList;
@@ -9,12 +10,19 @@ final class NotificationRecap {
     static final String METHOD = "summarize_recap";
     static final String TITLE = "title";
     static final String BODY = "body";
+    static final String LANGUAGE_TAG = "language_tag";
     static final String MIN_LENGTH = "min_length";
     static final String EXTRA = "localai.notification_recap";
     static final String EXTRA_IN_FLIGHT = "localai.notification_recap_in_flight";
     static final int MAX_INPUT_LENGTH = 2400;
 
     private NotificationRecap() {}
+
+    // An empty tag follows the original, even if the phone language changes during generation.
+    static String languageTag(boolean usePhoneLanguage) {
+        if (!usePhoneLanguage) return "";
+        return Resources.getSystem().getConfiguration().getLocales().get(0).toLanguageTag();
+    }
 
     static String body(Notification notification) {
         Bundle extras = notification.extras;

@@ -3,9 +3,10 @@ package io.github.internetbugs.localainotif;
 import java.lang.Character.UnicodeScript;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
-/** Choose instructions from notification bodies, independently of the phone or app language. */
+/** Determine the expected language from notification bodies or an explicit recap target. */
 final class NotificationLanguage {
     static final String KEEP_LANGUAGE =
             "Write in the original language of each message body. Never translate it. "
@@ -16,21 +17,75 @@ final class NotificationLanguage {
             + "Do not invent or infer facts. Output only the result, without headings or lists. ";
     static final String SUMMARY_PROMPT = "Write a short notification summary in the third person."
             + DATA_RULES + KEEP_LANGUAGE;
-    static final String RECAP_PROMPT = "Write a short notification recap. Give the latest result or change, "
+    static final String RECAP_PREFIX = "Write a short notification recap. Give the latest result or change, "
             + "then any required action stated in the message. Omit older plans and minor details."
-            + DATA_RULES + KEEP_LANGUAGE;
+            + DATA_RULES;
     static final String CODE_RULE = " Keep the exact code, its purpose and any related time or place.";
 
-    static boolean usesOriginalLanguagePrompt(String system) {
-        return system.startsWith(SUMMARY_PROMPT) || system.startsWith(RECAP_PROMPT);
+    static boolean hasLanguageInstructions(String system) {
+        return system.startsWith(SUMMARY_PROMPT) || system.startsWith(RECAP_PREFIX);
     }
 
     private static final Pattern URL = Pattern.compile("(?i)\\b(?:https?://|www\\.)\\S+");
     // MessagingStyle flattens turns to "sender：body；sender：body".
     private static final Pattern SENDER = Pattern.compile("(?:^|；)[^：；\\n]{1,40}：");
-    private static final Pattern HAN_RUN = Pattern.compile("\\p{IsHan}+");
+    private static final Pattern HAN_RUN = Pattern.compile("\\p{sc=Han}+");
     private final EnumSet<UnicodeScript> scripts = EnumSet.noneOf(UnicodeScript.class);
     private final StringBuilder original = new StringBuilder();
+
+    private final Locale target;
+
+    NotificationLanguage() {
+        this(null);
+    }
+
+    private NotificationLanguage(Locale target) {
+        this.target = target;
+    }
+
+    static NotificationLanguage forRecap(String body, String title, String languageTag) {
+        if (languageTag.isEmpty()) return of(body, title);
+        Locale locale = Locale.forLanguageTag(languageTag);
+        if (locale.getLanguage().isEmpty()) return of(body, title);
+        NotificationLanguage language = new NotificationLanguage(locale);
+        // Use the native language name for the script, except where it only contains kanji
+        // or the user explicitly selected a different writing system (e.g. Serbian Latin).
+        UnicodeScript script = switch (locale.getLanguage()) {
+            case "zh" -> UnicodeScript.HAN;
+            case "ja" -> UnicodeScript.HIRAGANA;
+            case "ko" -> UnicodeScript.HANGUL;
+            default -> localeScript(locale);
+        };
+        if (script != null) language.scripts.add(script);
+        language.original.append(title).append('\n').append(body);
+        return language;
+    }
+
+    private static UnicodeScript localeScript(Locale locale) {
+        if (!locale.getScript().isEmpty()) {
+            try {
+                return UnicodeScript.forName(locale.getScript());
+            } catch (IllegalArgumentException ignored) {
+                // Some BCP 47 script tags represent a combination of Unicode scripts.
+            }
+        }
+        return primaryScript(locale.getDisplayLanguage(locale));
+    }
+
+    boolean useChineseRecapPrompt() {
+        return target == null && chinese();
+    }
+
+    String recapRule() {
+        if (target == null) return KEEP_LANGUAGE;
+        String language = target.getDisplayName(Locale.ENGLISH);
+        if ("zh".equals(target.getLanguage())) {
+            boolean traditional = "Hant".equals(target.getScript()) || (target.getScript().isEmpty()
+                    && java.util.Set.of("TW", "HK", "MO").contains(target.getCountry()));
+            language = traditional ? "Traditional Chinese" : "Simplified Chinese";
+        }
+        return "Write the recap in " + language + ". Translate the message if needed.";
+    }
 
     static NotificationLanguage of(String body, String title) {
         NotificationLanguage language = new NotificationLanguage();
@@ -58,7 +113,8 @@ final class NotificationLanguage {
     // If the model switches scripts, let the caller keep the original notification instead.
     boolean accepts(String output) {
         if (output == null || output.isEmpty()) return false;
-        if (chinese()) return HAN_RUN.matcher(output).find();
+        if (chinese()) return target == null ? HAN_RUN.matcher(output).find()
+                : primaryScript(output) == UnicodeScript.HAN;
         if (scripts.isEmpty()) return false;
         if (!scripts.contains(UnicodeScript.HAN) && !scripts.contains(UnicodeScript.HIRAGANA)) {
             // Allow names copied verbatim from a title or message, but no invented Chinese prose.

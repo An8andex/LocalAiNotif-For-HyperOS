@@ -81,6 +81,7 @@ final class NotificationSummaries {
     private final ArrayDeque<PendingTransientRetry> pendingTransientRetries = new ArrayDeque<>();
     private final Runnable delayedTransientRetryRunner = this::drainTransientRetries;
     private String recapModelPath;
+    private String recapLanguageTag;
     private long recapGeneration;
     private boolean recapInFlight;
     private String recapInFlightKey;
@@ -171,6 +172,7 @@ final class NotificationSummaries {
         filter.addAction(android.content.Intent.ACTION_SCREEN_ON);
         filter.addAction(android.content.Intent.ACTION_SCREEN_OFF);
         filter.addAction(android.content.Intent.ACTION_USER_UNLOCKED);
+        filter.addAction(Intent.ACTION_LOCALE_CHANGED);
         filter.addAction(Config.ACTION_CONFIG_CHANGED);
         filter.addAction(Config.ACTION_PING_SYSTEM_HOOK);
         BroadcastReceiver systemReceiver = new android.content.BroadcastReceiver() {
@@ -302,6 +304,7 @@ final class NotificationSummaries {
         state.putBooleanArray("cg_pending", pending);
 
         state.putString("recap_model", recapModelPath);
+        state.putString("recap_language", recapLanguageTag);
         Map<String, Long> recaps = new HashMap<>();
         synchronized (lock) {
             for (Map.Entry<String, Object> entry : recapAttempts.entrySet()) {
@@ -352,6 +355,7 @@ final class NotificationSummaries {
             }
         }
         recapModelPath = state.getString("recap_model");
+        recapLanguageTag = state.getString("recap_language");
         Map<String, Long> recaps = new HashMap<>();
         readTimes(state, "recap", recaps);
         synchronized (lock) {
@@ -779,6 +783,11 @@ final class NotificationSummaries {
             return listRevision.get() == revision ? batches : List.of();
     }
 
+    private static String recapLanguageTag(Bundle settings) {
+        return NotificationRecap.languageTag(settings.getBoolean(
+                Config.KEY_RECAP_USE_PHONE_LANGUAGE, Config.DEFAULT_RECAP_USE_PHONE_LANGUAGE));
+    }
+
     private void reconcileRecaps(List<Entry> snapshot, Bundle settings, long revision, boolean interactive)
             throws ReflectiveOperationException {
         boolean recapEnabled = settings.getBoolean(Config.KEY_NOTIFICATION_RECAP, Config.DEFAULT_NOTIFICATION_RECAP);
@@ -787,15 +796,18 @@ final class NotificationSummaries {
                 settings.getInt(Config.KEY_RECAP_MIN_LENGTH, Config.DEFAULT_RECAP_MIN_LENGTH));
         String modelPath = recapEnabled && modelReady
                 ? settings.getString(Config.KEY_MODEL_PATH, Config.DEFAULT_MODEL_PATH) : null;
+        String languageTag = recapLanguageTag(settings);
         boolean allowNewRecap = !interactive || recapScreenOn;
         Entry requested = null;
         String body = "";
         long generation;
         synchronized (lock) {
             if (listRevision.get() != revision) return;
-            boolean resetRecaps = !java.util.Objects.equals(modelPath, recapModelPath);
+            boolean resetRecaps = !java.util.Objects.equals(modelPath, recapModelPath)
+                    || !languageTag.equals(recapLanguageTag);
             if (resetRecaps) {
                 recapModelPath = modelPath;
+                recapLanguageTag = languageTag;
                 recapGeneration++;
                 recapAttempts.clear();
                 retriedTransientRecaps.clear();
@@ -863,6 +875,7 @@ final class NotificationSummaries {
                 input.putString(NotificationRecap.TITLE, LlmEngine.clip(target.title, 120));
                 input.putString(NotificationRecap.BODY, LlmEngine.clip(targetBody, NotificationRecap.MAX_INPUT_LENGTH));
                 input.putInt(NotificationRecap.MIN_LENGTH, targetMinLength);
+                input.putString(NotificationRecap.LANGUAGE_TAG, languageTag);
                 Bundle reply = ModuleMain.callProvider(context, NotificationRecap.METHOD, input);
                 transientFailure = (reply == null);
                 recap = reply != null && "0".equals(reply.getString("status"))
@@ -887,6 +900,7 @@ final class NotificationSummaries {
             Bundle currentSettings = settings();
             boolean canApply = !recap.isBlank()
                     && generation == recapGeneration
+                    && recapLanguageTag(currentSettings).equals(recapLanguageTag)
                     && currentSettings.getBoolean(Config.KEY_NOTIFICATION_RECAP, Config.DEFAULT_NOTIFICATION_RECAP)
                     && currentSettings.getBoolean(Config.KEY_MODEL_READY)
                     && java.util.Objects.equals(recapModelPath, currentSettings.getString(
