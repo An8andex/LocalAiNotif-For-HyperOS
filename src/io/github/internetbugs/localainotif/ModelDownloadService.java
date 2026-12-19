@@ -58,8 +58,8 @@ public final class ModelDownloadService extends Service implements ModelDownload
             if (nm == null) return;
             ensureChannel(nm);
             String text = autoActivated
-                    ? modelName + Messages.DOWNLOAD_AUTO_ENABLED.get()
-                    : modelName + Messages.DOWNLOAD_TAP_ENABLE.get();
+                    ? Messages.DOWNLOAD_AUTO_ENABLED.format(modelName)
+                    : Messages.DOWNLOAD_TAP_ENABLE.format(modelName);
             Notification notif = new Notification.Builder(context, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.stat_sys_download_done)
                     .setContentTitle(Messages.MODEL_DOWNLOADED.get())
@@ -80,8 +80,8 @@ public final class ModelDownloadService extends Service implements ModelDownload
             ensureChannel(nm);
             Notification notif = new Notification.Builder(context, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.stat_notify_error)
-                    .setContentTitle(modelName + Messages.DOWNLOAD_INTERRUPTED.get())
-                    .setContentText(reason != null ? reason : Messages.DOWNLOAD_PREPARING.get())
+                    .setContentTitle(Messages.DOWNLOAD_INTERRUPTED.format(modelName))
+                    .setContentText(reason != null ? reason : Messages.DOWNLOAD_RESUME_HINT.get())
                     .setAutoCancel(true)
                     .setContentIntent(openDownloadPageIntent(context))
                     .build();
@@ -200,11 +200,11 @@ public final class ModelDownloadService extends Service implements ModelDownload
         int percent = 0;
 
         if (snap == null || snap.state == ModelDownloadManager.State.FETCHING_META) {
-            title = Messages.DOWNLOAD_LISTING.get() + name;
-            detail = Messages.DOWNLOAD_VERIFYING.get();
+            title = Messages.DOWNLOAD_PREPARING.format(name);
+            detail = Messages.DOWNLOAD_LISTING.get();
             indeterminate = true;
         } else if (snap.state == ModelDownloadManager.State.VERIFYING) {
-            title = Messages.VERIFYING_MODEL.get() + name;
+            title = Messages.VERIFYING_MODEL.format(name);
             detail = Messages.DOWNLOAD_CHECKING_FILES.get();
             indeterminate = true;
         } else {

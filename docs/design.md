@@ -143,6 +143,8 @@ Authority：`content://io.github.internetbugs.localainotif.provider`（独立 `:
 
 单条概括的 `recap_use_phone_language` 默认为 `false`（跟随消息原文语言）。`system_server` 在派发 `summarize_recap` 时传入 `language_tag`，空字符串表示跟随原文，其他值为手机当前首选语言的 BCP 47 标签。未传此字段的调用按保存的配置解析。切换模式或在跟随手机时切换系统语言，会清除旧概括、丢弃旧请求的迟到结果，按原有亮屏和长度条件重新生成。
 
+模块界面语言由 Android 的 `LocaleManager` 保存。`get_config` 返回 `module_language`，空字符串代表跟随系统，显式语言使用 `res/xml/locales_config.xml` 声明的标签。`set_config` 单独提交这一项。系统设置和 SystemUI 通过配置读取选择，只改变模块文案，不改变宿主进程的语言。`ACTION_LOCALE_CHANGED` 会通知 SystemUI 刷新文案并请求刷新控制中心磁贴。概括选择跟随手机时仍读取系统语言。
+
 ### 3.2 内存驻留、墓碑冻结重试与卡死自愈
 
 - **模型常驻（`ModelKeepAliveService`）**：`always_load_model = true`（默认）且 MNN 模型就绪时，`system_server` 以 `BIND_AUTO_CREATE | BIND_NOT_FOREGROUND` 静默绑定 `:inference` 进程并触发预加载；`onBindingDied` 后 `2s` 自动重连。关闭常驻时，引擎按需加载并在无活跃推理后空闲 **`180s`（3 分钟）** 自动卸载。
@@ -199,6 +201,7 @@ Authority：`content://io.github.internetbugs.localainotif.provider`（独立 `:
 
 ## 6. UI 视觉、诊断导出与发版工程链
 
+- **界面国际化** 由 `tools/i18n.py` 在构建时将 [翻译文件](../i18n/README.md) 生成为 `Messages.java`，设置页、服务和注入的系统进程共用一份文案。
 - **设置页与光效系统**：纯 Java View 实现 HyperOS 4 规范（`HyperSettingsUi`、`MainActivity`、`SummarySettingsActivity`、`ModelDownloadActivity`、`AboutActivity`），支持「超级小爱流光（`xiaoai`，默认）」与「星云极光（`nebula`）」跨进程热切换（`GlowStyle`）。
 - **脱敏诊断与日志导出（`DiagnosticLog` + `LogExporter`）**：各进程维护内存环形缓冲区，导出时经 `ACTION_DUMP_LOGS` 广播汇聚 `app` / `:inference` / `system_server` / `com.android.systemui` / `com.miui.notification` / `com.android.settings` / `com.xiaomi.aiservice` 日志，自动隐藏通知标题，支持分享、保存到 `下载/LocalAiNotif` 与 SAF 另存为。
 - **构建、测试与发版**：
