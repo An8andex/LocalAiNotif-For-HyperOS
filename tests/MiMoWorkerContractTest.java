@@ -207,6 +207,7 @@ public final class MiMoWorkerContractTest {
 
         checkSummaryCodes();
         checkNotificationLanguages();
+        checkJapaneseKoreanOutput();
         checkOutputLanguageSetting();
         checkModuleLanguage();
 
@@ -471,6 +472,105 @@ public final class MiMoWorkerContractTest {
         } finally {
             Locale.setDefault(original);
         }
+    }
+
+    private static void checkJapaneseKoreanOutput() {
+        String english = "The meeting moved to Friday at 3 PM.";
+        String japanese = "明日の会議は午後二時から午後四時に変更になりました。";
+        String korean = "내일 회의는 오후 두 시에서 오후 네 시로 변경되었습니다.";
+        List<String> messages = List.of(english, "Use room 302 and bring your notes.");
+        List<String> titles = List.of("Calendar", "Sam");
+        for (String tag : List.of("ja-JP", "ko-KR")) {
+            boolean ja = tag.startsWith("ja");
+            String name = ja ? "日本語" : "한국어";
+            NotificationLanguage language = NotificationLanguage.of(english, "Calendar", tag);
+            String system = InferenceProvider.recapSystemPrompt(language, "Calendar", english);
+            String first = InferenceProvider.recapInstruction(language, false, false);
+            String retry = InferenceProvider.recapInstruction(language, true, true);
+            require("native recap and retry stay in " + tag,
+                    system.contains(name) && first.contains(name) && retry.contains(name) && !first.equals(retry)
+                            && MiMoWorker.buildF1Instruction(system).equals(system));
+            var group = InferenceProvider.buildGroupPrompt("Calendar", 2, messages, titles, tag);
+            for (boolean qualcomm : new boolean[]{true, false}) {
+                String plan = MiMoWorker.buildMessagePlan(group.user(), options(group.system()), qualcomm).content;
+                require("native group keeps source, names and language without list markers " + tag,
+                        plan.contains(english) && plan.contains("Sam: Use room 302") && !plan.contains("1. Calendar")
+                                && plan.contains(name) && !plan.contains("用原文的语言") && !plan.contains("/no_think"));
+            }
+            require("accept equivalent clock and reject changed minutes or weekdays " + tag,
+                    language.accepts(ja ? "金曜 15:00 に変更" : "금요일 오후 3시로 변경")
+                            && !language.accepts(ja ? "金曜15時30分に変更" : "금요일 오후 3 시 30 분 회의")
+                            && !language.accepts(ja ? "木曜午後3時に変更" : "금일 오후 3시 회의"));
+            String bad = ja ? "2025 年 1 月 15 日 12:00 会議の開始" : "[2024-05-10] 1. 팀 회의가 금요일로 변경";
+            require("invented dates fail both paths " + tag,
+                    InferenceProvider.finalizeRecap(bad, "Calendar", english, language).isEmpty()
+                            && InferenceProvider.finalizeGroupSummary(bad, "Calendar", 2, 2, messages, titles, tag) == null);
+            require("accept correct room but reject a swapped number " + tag,
+                    InferenceProvider.finalizeGroupSummary(ja ? "金曜15時に302号室で会議" : "금요일 15:00 302호 회의",
+                            "Calendar", 2, 2, messages, titles, tag) != null
+                            && InferenceProvider.finalizeGroupSummary(ja ? "金曜に203号室で会議" : "금요일 203호 회의",
+                            "Calendar", 2, 2, messages, titles, tag) == null);
+        }
+        require("original mode selects only a single Japanese or Korean message language",
+                NotificationLanguage.of(japanese, "日历").nativePrompt() == JapaneseKoreanPrompt.JAPANESE
+                        && NotificationLanguage.of(korean, "日历").nativePrompt() == JapaneseKoreanPrompt.KOREAN
+                        && NotificationLanguage.of(english, "カレンダー").nativePrompt() == null);
+        require("real time intervals are preserved",
+                JapaneseKoreanFacts.prepare("午後二時から午後四時まで").equals("午後二時から午後四時まで")
+                        && JapaneseKoreanFacts.prepare("오후 두 시에서 오후 네 시까지").equals("오후 두 시에서 오후 네 시까지"));
+        require("reschedules use only the replacement time and reject a fabricated range",
+                !JapaneseKoreanFacts.prepare(japanese).contains("二時") && !JapaneseKoreanFacts.prepare(korean).contains("두 시")
+                        && NotificationLanguage.of(japanese, "").accepts("明日の会議が16時に変更")
+                        && NotificationLanguage.of(korean, "").accepts("내일 오후 4시로 변경")
+                        && !NotificationLanguage.of(japanese, "").accepts("午後2時〜4時に変更")
+                        && !NotificationLanguage.of(korean, "").accepts("내일 팀 회의 14:00~16:00"));
+        require("reject leftover headings and truncated Japanese/Korean output",
+                !NotificationLanguage.of(japanese, "").accepts("要約：会議は明日です")
+                        && !NotificationLanguage.of(korean, "").accepts("내일 회의 *Summary:**")
+                        && !NotificationLanguage.of(korean, "").accepts("내일 회의 시간 변경…"));
+        require("a request cannot be rewritten as a completed task",
+                !NotificationLanguage.of("Bring your notes.", "", "ja").accepts("資料の準備が完了した")
+                        && !NotificationLanguage.of("Bring your notes.", "", "ko").accepts("자료 준비 완료")
+                        && NotificationLanguage.of("Payment completed.", "", "ko").accepts("결제 완료"));
+        for (String tag : List.of("zh-CN", "zh-Hant", "en-US", "es", "fr")) {
+            NotificationLanguage other = NotificationLanguage.of(japanese, "", tag);
+            var prompt = InferenceProvider.buildGroupPrompt("Test", 2, List.of(japanese, korean), titles, tag);
+            require("explicit non-target keeps exact original rules and numbered input " + tag,
+                    other.nativePrompt() == null && prompt.system().equals(NotificationLanguage.SUMMARY_PREFIX + other.summaryRule())
+                            && prompt.user().contains("1. Calendar: " + japanese + "\n2. Sam: " + korean)
+                            && InferenceProvider.recapSystemPrompt(other, "", japanese)
+                                    .equals(NotificationLanguage.RECAP_PREFIX + other.recapRule()));
+        }
+        var mixed = InferenceProvider.buildGroupPrompt("Test", 2, List.of(japanese, english), titles);
+        require("mixed groups retain the general original-language instructions",
+                mixed.system().equals(NotificationLanguage.SUMMARY_PREFIX + NotificationLanguage.KEEP_LANGUAGE)
+                        && mixed.user().contains("1. Calendar: " + japanese) && mixed.retry() == null
+                        && NotificationLanguage.of("Please read the article about カメラ tomorrow.", "").nativePrompt() == null);
+        int[] calls = {0};
+        String retried = InferenceProvider.generateGroup((s, u, n) -> {
+            if (++calls[0] == 1) return "금요일 오후 3시 30분 회의";
+            require("retry preserves both sender names", u.contains("Calendar: ") && u.contains("Sam: "));
+            return "금요일 15:00 302호 회의";
+        }, "Calendar", 2, 2, messages, titles, "ko");
+        require("one targeted retry can rescue a rejected native group", calls[0] == 2 && retried != null);
+        calls[0] = 0;
+        require("invalid native group retries only once and keeps the original notification",
+                InferenceProvider.generateGroup((s, u, n) -> {
+                    calls[0]++;
+                    return "金曜17時に変更";
+                }, "Calendar", 2, 2, messages, titles, "ja") == null && calls[0] == 2);
+        calls[0] = 0;
+        require("group retries stay disabled for other languages",
+                InferenceProvider.generateGroup((s, u, n) -> {
+                    calls[0]++;
+                    return "金曜17時に変更";
+                }, "Calendar", 2, 2, messages, titles, "en") == null && calls[0] == 1);
+        require("date hints cannot combine separate notifications",
+                !InferenceProvider.buildGroupPrompt("Calendar", 2, List.of("See you Friday.", "Delivery at 3 PM."),
+                        titles, "ja").user().contains("15:00"));
+        require("monetary values preserve decimals and allow grouping separators",
+                NotificationLanguage.of("決済金額は1,280.50円です。", "").accepts("1280.50円の支払い")
+                        && !NotificationLanguage.of("결제 금액은 12,800원입니다.", "").accepts("결제 1,280원"));
     }
 
     private static void checkModuleLanguage() {

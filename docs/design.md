@@ -143,6 +143,8 @@ Authority：`content://io.github.internetbugs.localainotif.provider`（独立 `:
 
 「AI 输出语言」同时控制单条概括、普通分组摘要和重要通知分组摘要。沿用 `recap_use_phone_language` 保存用户原有选择，默认 `false`（跟随消息原文语言）。`system_server` 在同一次扫描中为 `summarize_recap` 和 `summarize_group` 传入相同的 `language_tag`。空字符串表示跟随原文，其他值为手机当前首选语言的 BCP 47 标签。未传此字段的调用按保存的配置解析。切换模式或在跟随手机时切换系统语言后，旧概括和分组摘要失效，迟到的旧语言结果会被丢弃。系统按各自的亮屏、长度和调度条件重新生成。分组摘要的缓存指纹包含输出语言，通知分类和 SystemUI 的内容版本指纹不变。
 
+仅当目标输出是日语或韩语时，单条概括和分组摘要使用对应语言的提示词，并核对常见日期、时刻和数字。跟随原文时按正文判断，多语混合分组沿用通用规则。明确改期的通知只向模型提供新时刻，真实时间段保留。分组结果未通过校验时，可在剩余推理时间内用简短提示词重试一次，仍不合格就保留原生预览。此逻辑与模块界面语言、通知分类无关。
+
 模块界面语言由 Android 的 `LocaleManager` 保存。`get_config` 返回 `module_language`，空字符串代表跟随系统，显式语言使用 `res/xml/locales_config.xml` 声明的标签。`set_config` 单独提交这一项。系统设置和 SystemUI 通过配置读取选择，只改变模块文案，不改变宿主进程的语言。`ACTION_LOCALE_CHANGED` 会通知 SystemUI 刷新文案并请求刷新控制中心磁贴。AI 输出选择跟随手机时仍读取系统语言。
 
 ### 3.2 内存驻留、墓碑冻结重试与卡死自愈
