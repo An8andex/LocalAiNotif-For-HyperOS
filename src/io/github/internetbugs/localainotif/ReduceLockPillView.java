@@ -35,8 +35,7 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
     private final Path logoPath = new Path();
     private final Paint logoPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final String baseLabel;
-    private final boolean chinese;
+    private String baseLabel;
     private final float logoSize;
     private final float iconTextGap;
     private final float padTop;
@@ -46,9 +45,7 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         super(context);
         this.header = header;
         float density = context.getResources().getDisplayMetrics().density;
-        String language = context.getResources().getConfiguration().getLocales().get(0).getLanguage();
-        chinese = "zh".equals(language);
-        baseLabel = chinese ? "减少干扰" : "Reduce Interruptions";
+        baseLabel = UiText.REDUCE.get();
 
         logoSize = 20.5f * density;
         iconTextGap = 5.5f * density;
@@ -71,6 +68,17 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         setFocusable(false);
         // Keep the established description stable for accessibility and island hit-testing.
         setContentDescription(baseLabel);
+    }
+
+    @Override
+    protected void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        String next = UiText.REDUCE.get();
+        if (next.equals(baseLabel)) return;
+        baseLabel = next;
+        setContentDescription(next);
+        requestLayout();
+        invalidate();
     }
 
     @Override protected void onAttachedToWindow() {

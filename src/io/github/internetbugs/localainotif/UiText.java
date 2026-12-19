@@ -7,6 +7,7 @@ record UiText(String zh, String en) {
     static final UiText SUMMARY = new UiText("AI 摘要", "AI summary");
     static final UiText RECAP = new UiText("AI 概括", "AI recap");
     static final UiText PRIORITY = new UiText("重要通知", "Priority notifications");
+    static final UiText PROMOTIONS = new UiText("推广通知", "Promotions");
     static final UiText REDUCE = new UiText("减少干扰", "Reduce interruptions");
     static final UiText MODELS = new UiText("本地模型", "Local models");
     static final UiText MODEL = new UiText("端侧模型", "On-device model");
@@ -18,6 +19,10 @@ record UiText(String zh, String en) {
 
     String get() {
         return tr(zh, en);
+    }
+
+    String describe(String body) {
+        return get() + tr("：", ": ") + body;
     }
 
     // Android updates the process locale on a language change. Never cache the resolved language.

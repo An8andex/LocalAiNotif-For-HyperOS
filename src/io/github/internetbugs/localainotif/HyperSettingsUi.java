@@ -3561,7 +3561,7 @@ final class HyperSettingsUi {
      * Nebula sparkle badge, rounded chevron, and a one-shot Nebula sheen sweep when toggled ON.
      */
     static final class PromotionPreviewView extends OneShotPreviewView {
-        private final String mPromotionTitle = tr("推广通知", "Promotions");
+        private final String mPromotionTitle = UiText.PROMOTIONS.get();
         private final String mAdTagLabel = tr("推广", "Ad");
 
         private final Paint mTagPaint = new Paint(Paint.ANTI_ALIAS_FLAG);

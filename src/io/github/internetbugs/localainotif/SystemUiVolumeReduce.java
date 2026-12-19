@@ -595,7 +595,7 @@ final class SystemUiVolumeReduce {
             binding.buttonParts = new View[]{button, label, binding.icon};
             binding.moonButtonParts = new View[]{moonColumn.findViewById(button.getId()),
                     moonColumn.findViewById(label.getId()), moonColumn.findViewById(binding.icon.getId())};
-            label.setContentDescription("减少干扰");
+            label.setContentDescription(UiText.REDUCE.get());
             label.setAccessibilityDelegate(new View.AccessibilityDelegate() {
                 @Override
                 public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {

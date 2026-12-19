@@ -1614,7 +1614,7 @@ final class SystemUiPrioritySection {
         private static final float ICON_SIZE_DP = 15.8f;
         private static final float ICON_TEXT_GAP_DP = 6.5f;
 
-        private final String label;
+        private String label;
         private final float density;
         private final float footerHeightPx;
         private final float contentInsetPx;
@@ -1636,8 +1636,7 @@ final class SystemUiPrioritySection {
         PriorityFooterView(Context context) {
             super(context);
             density = context.getResources().getDisplayMetrics().density;
-            String language = context.getResources().getConfiguration().getLocales().get(0).getLanguage();
-            label = "zh".equals(language) ? "重要通知" : "Priority Notifications";
+            label = UiText.PRIORITY.get();
 
             footerHeightPx = FOOTER_HEIGHT_DP * density;
             contentInsetPx = CONTENT_INSET_DP * density;
@@ -1658,6 +1657,17 @@ final class SystemUiPrioritySection {
             setClickable(false);
             setFocusable(false);
             applyInkStyle();
+        }
+
+        @Override
+        protected void onConfigurationChanged(android.content.res.Configuration config) {
+            super.onConfigurationChanged(config);
+            String next = UiText.PRIORITY.get();
+            if (next.equals(label)) return;
+            label = next;
+            setContentDescription(next);
+            requestLayout();
+            invalidate();
         }
 
         void setCardHorizontalSpan(float localLeft, float localRight) {

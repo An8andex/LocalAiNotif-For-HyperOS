@@ -30,9 +30,6 @@ import java.util.function.Consumer;
  * and Settings previews ({@link HyperSettingsUi}).
  */
 final class NebulaSummaryVisuals {
-    static final String LABEL = "AI 摘要";
-    static final String RECAP_LABEL = NotificationRecap.LABEL;
-
     // --- Nebula Aurora (cool) stops ---
     static final int DARK_CYAN = 0xFF7CEBFF;
     static final int DARK_AZURE = 0xFF8CC4FF;
@@ -563,7 +560,7 @@ final class NebulaSummaryVisuals {
     static final class InlineBadgeSpan extends ReplacementSpan {
         private final float density;
         private final boolean singleSparkle;
-        private final String label;
+        private String label;
         private final float minRadiusDp;
         private final float radiusRatio;
         private final float gapAfterSparkleDp;
@@ -595,18 +592,18 @@ final class NebulaSummaryVisuals {
         private float cachedHairlineHalfH;
 
         static InlineBadgeSpan forGroupSummary(float density) {
-            return new InlineBadgeSpan(density, false, LABEL, 4.4f, 0.355f, 3.0f);
+            return new InlineBadgeSpan(density, false, 4.4f, 0.355f, 3.0f);
         }
 
         static InlineBadgeSpan forRecap(float density) {
-            return new InlineBadgeSpan(density, true, RECAP_LABEL, 4.7f, 0.38f, 2.8f);
+            return new InlineBadgeSpan(density, true, 4.7f, 0.38f, 2.8f);
         }
 
-        private InlineBadgeSpan(float density, boolean singleSparkle, String label,
+        private InlineBadgeSpan(float density, boolean singleSparkle,
                 float minRadiusDp, float radiusRatio, float gapAfterSparkleDp) {
             this.density = density;
             this.singleSparkle = singleSparkle;
-            this.label = label;
+            label = currentLabel();
             this.minRadiusDp = minRadiusDp;
             this.radiusRatio = radiusRatio;
             this.gapAfterSparkleDp = gapAfterSparkleDp;
@@ -646,6 +643,18 @@ final class NebulaSummaryVisuals {
             sparkleBloom = bloom;
             glintProgress = glintPos;
             glintIntensity = glintInt;
+        }
+
+        private String currentLabel() {
+            return (singleSparkle ? UiText.RECAP : UiText.SUMMARY).get();
+        }
+
+        boolean refreshLabel() {
+            String next = currentLabel();
+            if (next.equals(label)) return false;
+            label = next;
+            invalidateShaders();
+            return true;
         }
 
         void invalidateShaders() {

@@ -861,7 +861,8 @@ final class SystemUiGroupText {
         float fontScale = cfg.fontScale;
         int nightMask = cfg.uiMode & Configuration.UI_MODE_NIGHT_MASK;
         float textSizePx = state.view.getTextSize();
-        boolean appearanceChanged = state.darkSurface != darkSurface
+        boolean labelChanged = state.view.badgeSpan.refreshLabel();
+        boolean appearanceChanged = labelChanged || state.darkSurface != darkSurface
                 || state.xiaoAiStyle != xiaoAi
                 || state.fontScale != fontScale
                 || state.nightMask != nightMask
@@ -869,7 +870,8 @@ final class SystemUiGroupText {
 
         if (!resolved.summaryText.equals(state.rawText) || !Objects.equals(resolved.deviceName, state.deviceName)
                 || appearanceChanged) {
-            boolean metricChanged = state.fontScale != fontScale || Math.abs(state.textSizePx - textSizePx) > 0.5f;
+            boolean metricChanged = labelChanged || state.fontScale != fontScale
+                    || Math.abs(state.textSizePx - textSizePx) > 0.5f;
             state.rawText = resolved.summaryText;
             state.deviceName = resolved.deviceName;
             state.darkSurface = darkSurface;
@@ -881,9 +883,11 @@ final class SystemUiGroupText {
             state.view.setDarkSurface(darkSurface);
             state.view.setGlowStyle(xiaoAi);
             String displayText = formatForDisplay(resolved.summaryText, isMiuiStyle());
-            if (resolved.deviceName != null) displayText = "来自 " + resolved.deviceName + " · " + displayText;
+            if (resolved.deviceName != null) {
+                displayText = UiText.tr("来自 ", "From ") + resolved.deviceName + " · " + displayText;
+            }
             state.view.setText(state.view.buildSummarySpannable(displayText));
-            state.view.setContentDescription(NebulaSummaryVisuals.LABEL + "：" + displayText);
+            state.view.setContentDescription(UiText.SUMMARY.describe(displayText));
             layoutSpecChanged = true;
         }
         if (layoutSpecChanged) {

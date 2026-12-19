@@ -1,5 +1,7 @@
 package io.github.internetbugs.localainotif;
 
+import static io.github.internetbugs.localainotif.UiText.tr;
+
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -39,6 +41,12 @@ public final class ReduceInterruptionsTileService extends TileService {
             renderTile();
         }
     };
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        if (receiverRegistered) renderTile();
+    }
 
     @Override
     public void onTileAdded() {
@@ -134,15 +142,15 @@ public final class ReduceInterruptionsTileService extends TileService {
     private void renderTile() {
         Tile tile = getQsTile();
         if (tile == null) return;
-        tile.setLabel("减少干扰");
+        tile.setLabel(UiText.REDUCE.get());
         tile.setIcon(ReduceInterruptions.createTileIcon(this));
         tile.setState(active ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         if (!modelReady) {
-            tile.setSubtitle(active ? "未下载模型，当前等同勿扰" : "未下载模型");
+            tile.setSubtitle(active ? tr("未下载模型，当前等同勿扰", "No model · Do Not Disturb") : tr("未下载模型", "No model"));
         } else if (active) {
-            tile.setSubtitle(lockScreenOnly ? "仅锁屏生效" : "放行重要通知");
+            tile.setSubtitle(lockScreenOnly ? tr("仅锁屏生效", "Lock screen only") : tr("放行重要通知", "Priority alerts only"));
         } else {
-            tile.setSubtitle("已关闭");
+            tile.setSubtitle(tr("已关闭", "Off"));
         }
         tile.updateTile();
     }

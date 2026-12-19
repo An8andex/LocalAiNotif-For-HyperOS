@@ -199,8 +199,9 @@ final class SystemUiPromotions {
         module.hook(appearance).intercept(chain -> {
             TextView title = (TextView) headerTitle.get(chain.getThisObject());
             if (detail) {
-                title.setText(PromotionNotification.TITLE);
-            } else if (PromotionNotification.TITLE.contentEquals(title.getText())) {
+                title.setText(UiText.PROMOTIONS.get());
+            } else if (UiText.PROMOTIONS.zh().contentEquals(title.getText())
+                    || UiText.PROMOTIONS.en().contentEquals(title.getText())) {
                 title.setText(id("string", "miui_unimportant_notifications"));
             }
             return chain.proceed();
@@ -379,7 +380,7 @@ final class SystemUiPromotions {
             throws ReflectiveOperationException {
         RemoteViews content = new RemoteViews(SYSTEM_UI, id("layout", "unimportant_notification"));
         int title = id("id", "aggregate_title");
-        content.setTextViewText(title, PromotionNotification.TITLE);
+        content.setTextViewText(title, UiText.PROMOTIONS.get());
         content.setTextColor(title, context.getColor(id("color", glass
                 ? "fold_notif_entrance_text_color_glass" : "fold_notif_entrance_text_color")));
         boolean dark = (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
@@ -402,7 +403,7 @@ final class SystemUiPromotions {
         PendingIntent click = PendingIntent.getBroadcast(context, 0, new Intent(TAG).setPackage(SYSTEM_UI),
                 PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(context, "id_aggregate").setSmallIcon(id("drawable", "icon"))
-                .setContentTitle(PromotionNotification.TITLE).setCustomContentView(content).setContentIntent(click)
+                .setContentTitle(UiText.PROMOTIONS.get()).setCustomContentView(content).setContentIntent(click)
                 .addExtras(extras).setVisibility(Notification.VISIBILITY_SECRET).setOnlyAlertOnce(true)
                 .setLocalOnly(true).setOngoing(true).build();
     }

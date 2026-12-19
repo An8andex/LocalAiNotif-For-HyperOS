@@ -645,7 +645,7 @@ final class SystemUiReduceInterruptions {
         ModeIndicator(TextView clock) {
             super(clock.getContext());
             this.clock = clock;
-            setContentDescription("减少干扰");
+            setContentDescription(UiText.REDUCE.get());
             setImageDrawable(ReduceInterruptions.createStatusBarDrawable(getContext()));
             tint = clock.getCurrentTextColor();
             getDrawable().setTint(tint);

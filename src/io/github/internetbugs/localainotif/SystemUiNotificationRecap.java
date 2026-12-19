@@ -370,7 +370,8 @@ final class SystemUiNotificationRecap {
         boolean stillApplied = slot.hasAppliedText()
                 && slot.view() == body
                 && TextUtils.equals(slot.displayString, body.getText());
-        boolean appearanceChanged = slot.darkSurface != darkSurface
+        boolean appearanceChanged = (slot.badgeSpan != null && slot.badgeSpan.refreshLabel())
+                || slot.darkSurface != darkSurface
                 || slot.xiaoAiStyle != xiaoAi
                 || slot.tintedInk != tintedInk;
 
@@ -414,7 +415,7 @@ final class SystemUiNotificationRecap {
         }
 
         body.setText(styled);
-        body.setContentDescription(NotificationRecap.LABEL + "：" + recap);
+        body.setContentDescription(UiText.RECAP.describe(recap));
         slot.bindApplied(body, original, originalDesc, displayString, darkSurface, xiaoAi, tintedInk);
 
         if (oldSnapshot != null) {
