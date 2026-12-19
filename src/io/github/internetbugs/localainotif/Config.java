@@ -85,6 +85,8 @@ public final class Config {
     };
     public static final String KEY_SHOW_IN_SYSTEM_SETTINGS = "show_in_system_settings";
     public static final boolean DEFAULT_SHOW_IN_SYSTEM_SETTINGS = false;
+    static final String KEY_MODULE_LANGUAGE = "module_language";
+    static final String ACTION_MODULE_LANGUAGE_CHANGED = "io.github.internetbugs.localainotif.MODULE_LANGUAGE_CHANGED";
     public static final String KEY_GLOW_STYLE = "glow_style";
     public static final String GLOW_STYLE_XIAOAI = "xiaoai";
     public static final String GLOW_STYLE_NEBULA = "nebula";

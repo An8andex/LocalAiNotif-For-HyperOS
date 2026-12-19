@@ -384,6 +384,12 @@ public final class InferenceProvider extends ContentProvider {
         out.putBoolean(Config.KEY_HEXAGON_SUPPORTED, !mimoBackend && LlmEngine.hasHexagonSkel(context, hexArch));
         out.putBoolean(Config.KEY_SHOW_IN_SYSTEM_SETTINGS, prefs.getBoolean(
                 Config.KEY_SHOW_IN_SYSTEM_SETTINGS, Config.DEFAULT_SHOW_IN_SYSTEM_SETTINGS));
+        try {
+            out.putString(Config.KEY_MODULE_LANGUAGE, ModuleLanguage.read(context).tag);
+        } catch (RuntimeException e) {
+            // Locale service unavailability must not block other settings or notification processing.
+            DiagnosticLog.w(TAG, "Could not read the app language", e);
+        }
         out.putString(Config.KEY_GLOW_STYLE, Config.sanitizeGlowStyle(
                 prefs.getString(Config.KEY_GLOW_STYLE, Config.DEFAULT_GLOW_STYLE)));
         String mimoStatus = mimoBackend && mMiMoBroker != null
@@ -422,6 +428,22 @@ public final class InferenceProvider extends ContentProvider {
             return error("missing settings");
         }
         Context context = getContext();
+        if (input.containsKey(Config.KEY_MODULE_LANGUAGE)) {
+            // Android owns this setting. Never partially commit a mixed preferences/locale update.
+            String tag = input.getString(Config.KEY_MODULE_LANGUAGE);
+            ModuleLanguage language = ModuleLanguage.fromTag(tag);
+            if (input.size() != 1 || !language.tag.equals(tag)) return error("invalid module language");
+            try {
+                language.apply(context);
+            } catch (RuntimeException e) {
+                DiagnosticLog.w(TAG, "Could not change the app language", e);
+                return error("could not change module language");
+            }
+            Bundle result = getConfig();
+            if (!tag.equals(result.getString(Config.KEY_MODULE_LANGUAGE))) return error("language not applied");
+            result.putString(OUT_STATUS, STATUS_OK);
+            return result;
+        }
         SharedPreferences prefs = context.getSharedPreferences(Config.PREFS_NAME, Context.MODE_PRIVATE);
         SharedPreferences.Editor editor = prefs.edit();
         boolean changed = false;
@@ -958,7 +980,7 @@ public final class InferenceProvider extends ContentProvider {
         return sb.toString().trim();
     }
 
-    private static void requestTileRefresh(Context context) {
+    static void requestTileRefresh(Context context) {
         try {
             TileService.requestListeningState(
                     context, new ComponentName(context, ReduceInterruptionsTileService.class));
@@ -1172,8 +1194,11 @@ public final class InferenceProvider extends ContentProvider {
         body = untag(body);
         String languageTag = input.getString(NotificationRecap.LANGUAGE_TAG);
         if (languageTag == null) {
-            languageTag = NotificationRecap.languageTag(prefs.getBoolean(
-                    Config.KEY_RECAP_USE_PHONE_LANGUAGE, Config.DEFAULT_RECAP_USE_PHONE_LANGUAGE));
+            boolean usePhone = prefs.getBoolean(
+                    Config.KEY_RECAP_USE_PHONE_LANGUAGE, Config.DEFAULT_RECAP_USE_PHONE_LANGUAGE);
+            // Direct calls lack system_server's snapshot. Read the phone locale outside our app override.
+            languageTag = usePhone ? getContext().getSystemService(android.app.LocaleManager.class)
+                    .getSystemLocales().get(0).toLanguageTag() : "";
         }
         NotificationLanguage language = NotificationLanguage.forRecap(body, title, languageTag);
         String source = language.useChineseRecapPrompt()
