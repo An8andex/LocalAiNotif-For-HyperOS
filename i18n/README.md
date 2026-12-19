@@ -17,4 +17,4 @@
 3. 为 Android 系统读取的应用名、模块说明和磁贴名称添加对应的 `res/values-fr/strings.xml`，参考 `res/values-en/strings.xml`。系统在选择磁贴时可能还没有启动模块。
 4. 在仓库根目录执行 `python tools/i18n.py --strict` 和 `python -B tests/test_i18n.py`。日常构建会对缺少的翻译发出警告并回退到英文。严格检查会列出漏译并失败。重复键、未知键或参数不匹配均会阻止构建。
 
-`build.sh` 与 `tests/run_mimo_contract_test.sh` 都会自动生成并编译 `Messages.java`。单独运行 `javac` 时，可先运行 `python tools/i18n.py build/locale-check/Messages.java` 并将该文件加入编译输入。生成文件无需提交。
+`build.sh` 与 `tests/run_mimo_contract_test.sh` 都会自动生成并编译文案和版本常量。单独运行 `javac` 编译项目时，先运行 `python tools/i18n.py build/locale-check/Messages.java` 和 `python tools/generate_version.py build/locale-check/ModuleVersion.java`，再将这两个文件加入编译输入。生成文件无需提交。

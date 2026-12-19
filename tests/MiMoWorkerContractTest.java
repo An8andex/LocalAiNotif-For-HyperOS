@@ -1,7 +1,10 @@
 package io.github.internetbugs.localainotif;
 
+import java.io.File;
 import java.util.List;
 import java.util.Locale;
+
+import javax.xml.parsers.DocumentBuilderFactory;
 
 /** Pure-JVM assertions for MiMo prompt, snapshot, deadline and fail-closed contracts. */
 public final class MiMoWorkerContractTest {
@@ -18,6 +21,12 @@ public final class MiMoWorkerContractTest {
     }
 
     public static void main(String[] args) throws Exception {
+        var manifest = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(new File("AndroidManifest.xml")).getDocumentElement();
+        require("system hook reports the installed APK version code",
+                Integer.toString(Config.MODULE_VERSION_CODE).equals(manifest.getAttribute("android:versionCode")));
+        require("module diagnostics use the installed APK version name",
+                Config.MODULE_VERSION_NAME.equals(manifest.getAttribute("android:versionName")));
         require("MiMo honors XRING SoC and board identifiers",
                 Config.isXringDevice("Xiaomi", "unknown", "Xiaomi XRING O1")
                         && Config.isXringDevice("Xiaomi", "unknown", "O1_asic")
