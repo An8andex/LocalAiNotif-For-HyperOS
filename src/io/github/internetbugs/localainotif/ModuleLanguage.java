@@ -53,13 +53,16 @@ final class ModuleLanguage {
     }
 
     private static ModuleLanguage match(Locale locale) {
+        String script = LocaleScripts.of(locale);
+        ModuleLanguage scriptMatch = SYSTEM;
         ModuleLanguage fallback = SYSTEM;
         for (ModuleLanguage option : Messages.LANGUAGES) {
-            if (option == SYSTEM) continue;
+            if (option == SYSTEM || !option.locale.getLanguage().equals(locale.getLanguage())) continue;
             if (option.locale.equals(locale)) return option;
-            if (option.locale.getLanguage().equals(locale.getLanguage()) && fallback == SYSTEM) fallback = option;
+            if (scriptMatch == SYSTEM && script.equals(LocaleScripts.of(option.locale))) scriptMatch = option;
+            if (fallback == SYSTEM) fallback = option;
         }
-        return fallback;
+        return scriptMatch != SYSTEM ? scriptMatch : fallback;
     }
 
     static ModuleLanguage read(Context context) {

@@ -80,9 +80,7 @@ final class NotificationLanguage {
         if (target == null) return KEEP_LANGUAGE;
         String language = target.getDisplayName(Locale.ENGLISH);
         if ("zh".equals(target.getLanguage())) {
-            boolean traditional = "Hant".equals(target.getScript()) || (target.getScript().isEmpty()
-                    && java.util.Set.of("TW", "HK", "MO").contains(target.getCountry()));
-            language = traditional ? "Traditional Chinese" : "Simplified Chinese";
+            language = "Hant".equals(LocaleScripts.of(target)) ? "Traditional Chinese" : "Simplified Chinese";
         }
         return "Write the recap in " + language + ". Translate the message if needed.";
     }

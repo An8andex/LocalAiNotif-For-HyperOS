@@ -530,6 +530,9 @@ public final class MiMoWorkerContractTest {
                 zh.recapRule().contains("Simplified Chinese")
                         && NotificationLanguage.forRecap(english, title, "zh-TW").recapRule().contains("Traditional Chinese")
                         && NotificationLanguage.forRecap(english, title, "zh-Hant").recapRule().contains("Traditional Chinese"));
+        require("explicit Chinese script takes precedence over phone region",
+                NotificationLanguage.forRecap(english, title, "zh-Hans-HK").recapRule().contains("Simplified Chinese")
+                        && NotificationLanguage.forRecap(english, title, "zh-Hant-CN").recapRule().contains("Traditional Chinese"));
         for (NotificationLanguage target : List.of(en, zh)) {
             String body = target == en ? chinese : english;
             String system = InferenceProvider.recapSystemPrompt(target, title, body);
