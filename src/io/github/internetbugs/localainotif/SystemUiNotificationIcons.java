@@ -7,6 +7,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,11 +35,15 @@ final class SystemUiNotificationIcons {
     private final Method newFlow;
     private final Method getValue;
     private final Method setValue;
+    private final Class<?> flowType;
     private Object iconFlow;
     private Object nativeStore;
     private List<?> rendered = List.of();
     private Set<String> allowedVersions;
     private final Map<Object[], Object> originalFlows = new WeakHashMap<>();
+    // Reinstalled hooks can create a flow before the old state is restored. Collectors may
+    // therefore hold both that new flow and the pre-reload flow, so neither can be discarded.
+    private final Set<Object> iconFlows = Collections.newSetFromMap(new WeakHashMap<>());
 
     SystemUiNotificationIcons(ModuleMain module, ClassLoader loader, Consumer<Context> initialize)
             throws ReflectiveOperationException {
@@ -58,7 +63,7 @@ final class SystemUiNotificationIcons {
         individualKey = keyType.getField("key");
         individuals = store.getField("individuals");
         newStore = store.getConstructor(Map.class, Map.class, Map.class, List.class, Map.class);
-        Class<?> flowType = loader.loadClass("kotlinx.coroutines.flow.StateFlowImpl");
+        flowType = loader.loadClass("kotlinx.coroutines.flow.StateFlowImpl");
         getValue = flowType.getMethod("getValue");
         setValue = flowType.getMethod("setValue", Object.class);
         newFlow = loader.loadClass("kotlinx.coroutines.flow.StateFlowKt").getMethod("MutableStateFlow", Object.class);
@@ -120,12 +125,13 @@ final class SystemUiNotificationIcons {
                 new ArrayList<>(rendered),
                 allowedVersions == null ? null : new ArrayList<>(allowedVersions),
                 new ArrayList<>(originalFlows.keySet()),
-                iconFlow
+                iconFlow,
+                new ArrayList<>(iconFlows)
         };
     }
 
     synchronized void restoreHotReloadState(Object state) {
-        if (!(state instanceof Object[] arr) || arr.length < 3 || arr.length > 5) return;
+        if (!(state instanceof Object[] arr) || arr.length < 3 || arr.length > 6) return;
         nativeStore = arr[0];
         if (arr[1] instanceof List<?> list) rendered = new ArrayList<>(list);
         if (arr[2] instanceof List<?> list) {
@@ -136,8 +142,19 @@ final class SystemUiNotificationIcons {
             allowedVersions = restored;
         }
         // Existing collectors hold the host's StateFlow directly, even after the source
-        // array is restored. Keep publishing into that same flow across module reloads.
-        if (arr.length == 5 && getValue.getDeclaringClass().isInstance(arr[4])) iconFlow = arr[4];
+        // array is restored. Keep every live flow: a new one may have been created by a
+        // reinstalled hook while this restored state was waiting to be applied.
+        if (arr.length >= 5 && flowType.isInstance(arr[4])) {
+            iconFlow = arr[4];
+            iconFlows.add(arr[4]);
+        }
+        if (arr.length == 6 && arr[5] instanceof List<?> savedFlows) {
+            for (Object flow : savedFlows) {
+                if (!flowType.isInstance(flow)) continue;
+                iconFlows.add(flow);
+                if (iconFlow == null) iconFlow = flow;
+            }
+        }
         if (arr.length >= 4 && arr[3] instanceof List<?> savedArrays) {
             for (Object item : savedArrays) {
                 if (!(item instanceof Object[] inputs) || inputs.length == 0 || inputs[0] == null) continue;
@@ -159,6 +176,7 @@ final class SystemUiNotificationIcons {
         originalFlows.putIfAbsent(inputs, inputs[0]);
         if (iconFlow == null) {
             iconFlow = newFlow.invoke(null, getValue.invoke(inputs[0]));
+            iconFlows.add(iconFlow);
             publish();
         }
         inputs[0] = iconFlow;
@@ -172,11 +190,12 @@ final class SystemUiNotificationIcons {
             }
         }
         originalFlows.clear();
+        iconFlows.clear();
         iconFlow = null;
     }
 
     private void publish() throws ReflectiveOperationException {
-        if (iconFlow == null || nativeStore == null) return;
+        if (iconFlows.isEmpty() || nativeStore == null) return;
         Object next = nativeStore;
         if (allowedVersions != null) {
             Map<?, ?> models = (Map<?, ?>) individuals.get(nativeStore);
@@ -190,7 +209,9 @@ final class SystemUiNotificationIcons {
             }
             next = newStore.newInstance(Map.of(), Map.of(), visible, keys, Map.of());
         }
-        setValue.invoke(iconFlow, next);
+        for (Object flow : new ArrayList<>(iconFlows)) {
+            setValue.invoke(flow, next);
+        }
     }
 
     private void collectAllowed(Object entry, Map<?, ?> models, Map<String, Object> visible)
