@@ -206,6 +206,7 @@ public final class MiMoWorkerContractTest {
                         && summary.content.contains("最多48个汉字"));
 
         checkSummaryCodes();
+        checkNotificationLanguages();
 
         MiMoWorker.MessagePlan recap = MiMoWorker.buildMessagePlan(
                 "只写一至两句，保留原文明示的行动。\n/no_think",
@@ -381,6 +382,77 @@ public final class MiMoWorkerContractTest {
         System.out.println("OK assertions=" + assertions);
     }
 
+    private static void checkNotificationLanguages() {
+        String body = "Please note that the team meeting has moved to Friday at 3 PM.";
+        List<String> messages = List.of(body, "Please use the west meeting room.");
+        List<String> senders = List.of("张三", "李四");
+        Locale original = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.CHINA);
+            String single = InferenceProvider.generateSingle((system, user, tokens) -> {
+                require("English body overrides Chinese sender, app and device language",
+                        system.contains("Never translate") && user.contains("Body: " + body)
+                                && !user.contains("应用:") && !system.contains("code"));
+                return "Summary: Meeting moved to Friday at 3 PM";
+            }, "日历", "张三", body);
+            require("single English summaries keep complete words and times",
+                    "✨Meeting moved to Friday at 3 PM".equals(single));
+            require("MessagingStyle sender names do not change short English turns to Chinese",
+                    NotificationLanguage.of("小明：Hi；小陈：OK", "聊天").accepts("Hi there"));
+            require("a translated single summary is discarded",
+                    InferenceProvider.generateSingle((s, u, n) -> "会议改到周五", "日历", "张三", body) == null);
+            String group = InferenceProvider.generateGroup((system, user, tokens) -> {
+                for (boolean qualcomm : new boolean[]{false, true}) {
+                    String plan = MiMoWorker.buildMessagePlan(user, options(system), qualcomm).content;
+                    require("MiMo keeps foreign language instructions and original data",
+                            plan.contains(body) && plan.endsWith(NotificationLanguage.KEEP_LANGUAGE)
+                                    && !plan.contains("极简摘要") && !plan.contains("/no_think"));
+                }
+                require("F1 does not append Chinese instructions to an English summary",
+                        MiMoWorker.buildF1Instruction(system).equals(system));
+                return "张三 moved the meeting to Friday at 3 PM in the west room.";
+            }, "日历", 9, 2, messages, senders);
+            require("a copied Chinese name does not change the language of a group count",
+                    group != null && group.endsWith("(9 notifications total)"));
+            require("translated group text never replaces a foreign notification",
+                    InferenceProvider.finalizeGroupSummary("张三把会议改到了周五", "日历",
+                            2, 2, messages, senders) == null);
+            require("recap and retry instructions keep the source language on both backends",
+                    InferenceProvider.recapInstruction(false, false, false).contains("Never translate")
+                            && InferenceProvider.recapInstruction(false, true, true).contains("Never translate")
+                            && InferenceProvider.recapInstruction(false, true, false).contains("Never translate")
+                            && !MiMoWorker.buildF1Instruction(NotificationLanguage.RECAP_PROMPT).contains("指令"));
+            require("the recap guard rejects Chinese translations but allows the English result",
+                    InferenceProvider.finalizeRecap("会议改到周五", "日历", body).isEmpty()
+                            && "Friday at 3 PM".equals(InferenceProvider.finalizeRecap("Recap: Friday at 3 PM", "日历", body)));
+            require("foreign language code prompts preserve the required digits",
+                    InferenceProvider.generateSingle((s, u, n) -> {
+                        require("OTP instruction is present for an explicit code", s.contains("exact code"));
+                        return "OTP 9876";
+                    }, "Mail", "Login", "Your OTP is 1234") == null);
+            require("Japanese kanji with kana must not be rewritten in Chinese",
+                    !InferenceProvider.finalizeRecap("会議は金曜日です", "予定", "金曜日に会議があります").isEmpty()
+                            && InferenceProvider.finalizeRecap("星期五开会", "予定", "金曜日に会議があります").isEmpty());
+            require("Arabic, Korean and Cyrillic notifications retain their scripts",
+                    NotificationLanguage.of("تغير موعد الاجتماع", "").accepts("الاجتماع غدا")
+                            && !NotificationLanguage.of("회의 시간이 변경되었습니다", "").accepts("会议时间变更")
+                            && !NotificationLanguage.of("Встреча завтра", "").accepts("Meeting tomorrow"));
+            require("mixed notifications cannot be translated wholesale into Chinese",
+                    InferenceProvider.finalizeGroupSummary("会议明天在西楼举行", "日历", 2, 2,
+                            List.of("请前往西楼", body), senders) == null);
+            Locale.setDefault(Locale.US);
+            require("Chinese message bodies keep their original prompt under English UI",
+                    InferenceProvider.buildGroupPrompt("Calendar", 1, List.of("会议改到周五"), List.of("Sam"))
+                            .system().contains("手机通知摘要引擎"));
+            require("old notifications outside the prompt do not influence language",
+                    InferenceProvider.buildGroupPrompt("Calendar", 9,
+                            List.of("历史消息", body, body, body, body, body, body, body, body),
+                            java.util.Collections.nCopies(9, "Sam")).system().contains("Never translate"));
+        } finally {
+            Locale.setDefault(original);
+        }
+    }
+
     private static void checkSummaryCodes() {
         String delivery = "尾号3821的包裹正在派送，请保持电话畅通。";
         List<String> messages = List.of(delivery, "预计今晚送达");
@@ -391,11 +463,11 @@ public final class MiMoWorkerContractTest {
             return "取件码未提供";
         }, "快递", "物流更新", delivery);
         require("single summaries reject invented fields", single == null);
-        String prompt = InferenceProvider.buildGroupUserPrompt("快递", 2, messages, titles);
+        String prompt = InferenceProvider.buildGroupPrompt("快递", 2, messages, titles).user();
         require("short groups do not prompt for absent codes",
                 !prompt.contains("取件码") && !prompt.contains("验证码") && !prompt.contains("代码"));
-        String coded = InferenceProvider.buildGroupUserPrompt("快递", 2,
-                List.of("取件码为：3-12-456", "请到驿站领取"), titles);
+        String coded = InferenceProvider.buildGroupPrompt("快递", 2,
+                List.of("取件码为：3-12-456", "请到驿站领取"), titles).user();
         String adapted = MiMoWorker.buildMessagePlan(coded, options("你是手机通知摘要引擎。")).content;
         require("MiMo keeps the code instruction when the source includes a code",
                 adapted.contains("完整保留原文明示的代码") && adapted.contains("3-12-456"));
