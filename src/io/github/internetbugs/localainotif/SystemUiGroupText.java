@@ -112,6 +112,7 @@ final class SystemUiGroupText {
 
     private final WeakHashMap<ViewGroup, WeakReference<OverlayState>> overlays = new WeakHashMap<>();
     private final Set<View> hiddenHybrids = Collections.newSetFromMap(new WeakHashMap<>());
+    private Set<ViewGroup> checkedAfterReload;
     private volatile boolean disposed;
     private final Runnable glowStyleListener = this::onGlowStyleChanged;
     private final Map<String, String> revealedSummaries = new LinkedHashMap<>(32, 0.75f, true) {
@@ -162,12 +163,13 @@ final class SystemUiGroupText {
     static void restoreAfterHotReload(Object state) {
         SystemUiGroupText inst = sInstance;
         if (inst == null || inst.disposed) return;
+        // Older snapshots omit containers. Inspect each live container on its first bind only.
+        inst.checkedAfterReload = Collections.newSetFromMap(new WeakHashMap<>());
         for (Object item : ModuleMain.restoreRevealCache(state, inst.revealedSummaries)) {
             if (!(item instanceof ViewGroup container)) continue;
             try {
                 Object parent = inst.containingRow.get(container);
                 if (parent == null || inst.getChildrenContainer.invoke(parent) != container) continue;
-                removeStaleOverlays(container);
                 inst.update(parent, false);
                 container.requestLayout();
                 container.invalidate();
@@ -571,6 +573,9 @@ final class SystemUiGroupText {
             return;
         }
 
+        if (checkedAfterReload != null && checkedAfterReload.add(container)) {
+            removeStaleOverlays(container);
+        }
         OverlayState state = overlayFor(container);
         GroupState resolved = resolveState(container, parent, children, state);
         if (resolved.mode == Mode.NONE) {

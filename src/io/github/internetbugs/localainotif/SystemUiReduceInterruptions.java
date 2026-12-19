@@ -36,6 +36,7 @@ import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -891,7 +892,7 @@ final class SystemUiReduceInterruptions {
     }
 
     private void ensureInitialized(Context ctx) {
-        if (ctx == null) return;
+        if (disposed || ctx == null) return;
         Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
         appContext = app;
         DiagnosticLog.installDumpReceiverOnce(app, "com.android.systemui");
@@ -994,16 +995,7 @@ final class SystemUiReduceInterruptions {
 
         // Ask the controller for full live state (incl. timed deadline); the provider seed
         // above is only a fallback for the case the broadcast path is unavailable.
-        ioExecutor.execute(() -> {
-            try {
-                Intent query = new Intent(ReduceInterruptions.ACTION_REQUEST_MODE)
-                        .setPackage("android")
-                        .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
-                        .putExtra(ReduceInterruptions.EXTRA_MODE, ReduceInterruptions.MODE_QUERY);
-                app.sendBroadcast(query);
-            } catch (Throwable ignored) {
-            }
-        });
+        requestSystemMode(app, ReduceInterruptions.MODE_QUERY);
     }
 
     private void registerRestartReceiver(Context app) {
@@ -1032,6 +1024,7 @@ final class SystemUiReduceInterruptions {
     }
 
     private void loadStartupConfigWhenUnlocked(Context app) {
+        if (disposed) return;
         // SystemUI starts before the provider's credential-protected settings are
         // available. A stale copy could enable conflicting hooks for the entire boot.
         try {
@@ -1070,15 +1063,28 @@ final class SystemUiReduceInterruptions {
         }
     }
 
+    private void executeIo(Runnable action) {
+        if (disposed) return;
+        try {
+            ioExecutor.execute(action);
+        } catch (RejectedExecutionException error) {
+            // Teardown can close the executor between the check and submission.
+            if (!disposed) throw error;
+        }
+    }
+
     private void loadStartupConfig(Context app, int attempt) {
-        ioExecutor.execute(() -> {
+        executeIo(() -> {
             Bundle config = ModuleMain.callProvider(app, "get_config", null);
+            if (disposed) return;
             if (config == null) {
                 if (attempt < 2) {
                     mainHandler.postDelayed(() -> loadStartupConfig(app, attempt + 1), 10_000L);
                 } else {
                     DiagnosticLog.w(TAG, "SystemUI startup configuration is unavailable");
-                    mainHandler.post(this::stopDateCapture);
+                    mainHandler.post(() -> {
+                        if (!disposed) stopDateCapture();
+                    });
                 }
                 return;
             }
@@ -1086,6 +1092,7 @@ final class SystemUiReduceInterruptions {
                     Config.DEFAULT_DISABLE_REDUCE_LOCKSCREEN);
             boolean initialActive = config.getBoolean(Config.KEY_REDUCE_ENABLED, false) && isPriorityMode(app);
             mainHandler.post(() -> {
+                if (disposed) return;
                 // A controller broadcast may already have delivered a newer mode. It never
                 // decides whether the dedicated lockscreen hooks are installed.
                 if (!receivedControllerState) {
@@ -1140,6 +1147,7 @@ final class SystemUiReduceInterruptions {
 
     private void refreshUiAfterStateChange() {
         mainHandler.post(() -> {
+            if (disposed) return;
             updateStatusIndicators();
             if (hyperMusicCoverDate != null) hyperMusicCoverDate.refresh();
             ArrayList<Object> tilesCopy;
@@ -1247,7 +1255,7 @@ final class SystemUiReduceInterruptions {
     }
 
     private void requestSystemMode(Context ctx, int mode) {
-        ioExecutor.execute(() -> {
+        executeIo(() -> {
             try {
                 Intent intent = new Intent(ReduceInterruptions.ACTION_REQUEST_MODE)
                         .setPackage("android")

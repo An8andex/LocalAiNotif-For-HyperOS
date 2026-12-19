@@ -53,6 +53,7 @@ final class SystemUiPromotions {
     private final Field dismissal;
     private final Object activeState;
     private final Field notificationManager;
+    private final Field backgroundHandler;
     private final Field material;
     private final Field iconSize;
     private final Field iconMargin;
@@ -62,7 +63,6 @@ final class SystemUiPromotions {
     private Object tracker;
     private Object builder;
     private Context context;
-    private Handler background;
     private KeyguardManager keyguard;
     private boolean locked;
     private boolean nativeFold;
@@ -137,7 +137,7 @@ final class SystemUiPromotions {
         Field finalizeFilters = requireField(collection, "mNotifFinalizeFilters");
         Field foldContext = requireField(fold, "context");
         Field foldManager = requireField(fold, "foldNotifManagerImpl");
-        Field backgroundHandler = requireField(fold, "bgHandler");
+        backgroundHandler = requireField(fold, "bgHandler");
         Field userTracker = requireField(fold, "userTracker");
         notificationManager = requireField(fold, "mNm$delegate");
         iconSize = requireField(fold, "iconSize");
@@ -174,7 +174,6 @@ final class SystemUiPromotions {
                 context = (Context) foldContext.get(controller);
                 manager = foldManager.get(controller);
                 tracker = userTracker.get(controller);
-                background = (Handler) backgroundHandler.get(controller);
                 keyguard = context.getSystemService(KeyguardManager.class);
                 return result;
             });
@@ -220,7 +219,7 @@ final class SystemUiPromotions {
             return chain.proceed();
         });
         module.hook(filterList).setPriority(XposedInterface.PRIORITY_LOWEST).intercept(chain -> {
-            if (controller == null) return chain.proceed();
+            if (disposed || controller == null) return chain.proceed();
             List<?> filters = (List<?>) chain.getArg(2);
             if (filters == preGroup.get(chain.getThisObject())) {
                 try {
@@ -326,6 +325,7 @@ final class SystemUiPromotions {
     }
 
     private void finishPass() throws ReflectiveOperationException {
+        if (disposed) return;
         if (detail && (locked || !hasActivePromotions)) main.post(this::closeDetail);
         if (!locked && !nativeFold && entranceVisible != entranceReached) {
             entranceVisible = entranceReached;
@@ -337,9 +337,12 @@ final class SystemUiPromotions {
         Appearance target = new Appearance(user, List.copyOf(icons.keySet()), config.hashCode(), glass);
         if (target.equals(requested)) return;
         if (icons.isEmpty() && !entrancePosted && requested == null) return;
-        requested = target;
+        // A restored FoldNotifControllerImpl already exists and won't run its constructor again.
+        Handler background = (Handler) backgroundHandler.get(controller);
         List<StatusBarNotification> examples = List.copyOf(icons.values());
-        background.post(() -> publish(target, examples));
+        if (background != null && background.post(() -> publish(target, examples))) {
+            requested = target;
+        }
     }
 
     private void closeDetail() {
@@ -352,6 +355,7 @@ final class SystemUiPromotions {
     }
 
     private void publish(Appearance target, List<StatusBarNotification> examples) {
+        if (disposed) return;
         try {
             Object notifications = getLazy.invoke(notificationManager.get(controller));
             if (examples.isEmpty()) {
