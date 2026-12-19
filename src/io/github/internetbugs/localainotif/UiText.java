@@ -26,9 +26,25 @@ record UiText(String zh, String en) {
         return get() + tr("：", ": ") + body;
     }
 
-    // Android updates the process locale on a language change. Never cache the resolved language.
+    // Only the injected Settings and SystemUI copies use this override. Never change a host locale.
+    private static volatile ModuleLanguage hostLanguage = ModuleLanguage.SYSTEM;
+
+    static boolean setHostLanguage(ModuleLanguage language) {
+        if (hostLanguage == language) return false;
+        hostLanguage = language;
+        return true;
+    }
+
+    static boolean isChinese() {
+        return switch (hostLanguage) {
+            case CHINESE -> true;
+            case ENGLISH -> false;
+            case SYSTEM -> "zh".equals(Locale.getDefault().getLanguage());
+        };
+    }
+
     static String tr(String zh, String en) {
-        return "zh".equals(Locale.getDefault().getLanguage()) ? zh : en;
+        return isChinese() ? zh : en;
     }
 
     static String fmt(String zh, String en, Object... args) {

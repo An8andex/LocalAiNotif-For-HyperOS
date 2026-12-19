@@ -1614,6 +1614,7 @@ final class SystemUiPrioritySection {
         private static final float ICON_SIZE_DP = 15.8f;
         private static final float ICON_TEXT_GAP_DP = 6.5f;
 
+        private final Runnable languageListener = this::refreshLanguage;
         private String label;
         private final float density;
         private final float footerHeightPx;
@@ -1653,6 +1654,7 @@ final class SystemUiPrioritySection {
             textPaint.setLetterSpacing(0.01f);
 
             setContentDescription(label);
+            GlowStyle.addListener(languageListener);
             setAccessibilityHeading(true);
             setClickable(false);
             setFocusable(false);
@@ -1662,6 +1664,10 @@ final class SystemUiPrioritySection {
         @Override
         protected void onConfigurationChanged(android.content.res.Configuration config) {
             super.onConfigurationChanged(config);
+            refreshLanguage();
+        }
+
+        private void refreshLanguage() {
             String next = UiText.PRIORITY.get();
             if (next.equals(label)) return;
             label = next;

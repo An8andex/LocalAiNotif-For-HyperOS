@@ -76,7 +76,10 @@ final class SystemUiPromotions {
     private UserHandle user;
     private Appearance requested;
     private record IconKey(UserHandle user, String pkg) {}
-    private record Appearance(UserHandle user, List<IconKey> icons, int configuration, boolean glass) {}
+    private final Runnable languageListener = () -> {
+        if (!disposed && relevant) requestRebuild();
+    };
+    private record Appearance(UserHandle user, List<IconKey> icons, int configuration, boolean glass, String title) {}
 
     static void install(ModuleMain module, ClassLoader loader) {
         try {
@@ -243,6 +246,7 @@ final class SystemUiPromotions {
             return result;
         });
         installSettingsButton(module, loader, header);
+        GlowStyle.addListener(languageListener);
     }
 
     private void installSettingsButton(ModuleMain module, ClassLoader loader, Class<?> header)
@@ -335,7 +339,8 @@ final class SystemUiPromotions {
         if ((locked || (nativeFold && !detail)) && hasActivePromotions) return;
         boolean glass = !icons.isEmpty() && (boolean) glassMaterial.invoke(material.get(controller));
         Configuration config = context.getResources().getConfiguration();
-        Appearance target = new Appearance(user, List.copyOf(icons.keySet()), config.hashCode(), glass);
+        Appearance target = new Appearance(user, List.copyOf(icons.keySet()), config.hashCode(), glass,
+                UiText.PROMOTIONS.get());
         if (target.equals(requested)) return;
         if (icons.isEmpty() && !entrancePosted && requested == null) return;
         // A restored FoldNotifControllerImpl already exists and won't run its constructor again.

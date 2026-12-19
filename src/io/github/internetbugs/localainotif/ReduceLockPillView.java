@@ -35,6 +35,7 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
     private final Path logoPath = new Path();
     private final Paint logoPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Runnable languageListener = this::refreshLanguage;
     private String baseLabel;
     private final float logoSize;
     private final float iconTextGap;
@@ -68,11 +69,16 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         setFocusable(false);
         // Keep the established description stable for accessibility and island hit-testing.
         setContentDescription(baseLabel);
+        GlowStyle.addListener(languageListener);
     }
 
     @Override
     protected void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
+        refreshLanguage();
+    }
+
+    private void refreshLanguage() {
         String next = UiText.REDUCE.get();
         if (next.equals(baseLabel)) return;
         baseLabel = next;

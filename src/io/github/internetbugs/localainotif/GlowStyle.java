@@ -346,10 +346,16 @@ final class GlowStyle {
         try {
             DiagnosticLog.installDumpReceiverOnce(receiverCtx, "com.android.systemui");
             IntentFilter filter = new IntentFilter(Config.ACTION_GLOW_STYLE_CHANGED);
+            filter.addAction(Config.ACTION_MODULE_LANGUAGE_CHANGED);
             BroadcastReceiver receiver = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context ctx, Intent intent) {
                     if (sDisposed || intent == null) return;
+                    if (Config.ACTION_MODULE_LANGUAGE_CHANGED.equals(intent.getAction())) {
+                        // The broadcast is only a signal. Resolve the selection from the module itself.
+                        loadAppearance(receiverCtx, false);
+                        return;
+                    }
                     String raw = intent.getStringExtra(Config.KEY_GLOW_STYLE);
                     if (raw != null) {
                         DiagnosticLog.i(TAG, "Live glow style switched to: " + raw);
@@ -363,18 +369,29 @@ final class GlowStyle {
             DiagnosticLog.w(TAG, "Failed to register glow style receiver", t);
         }
 
+        loadAppearance(receiverCtx, true);
+    }
+
+    private static void loadAppearance(Context receiverCtx, boolean initial) {
         try {
             sIoExecutor.execute(() -> {
                 if (sDisposed) return;
                 try {
                     Bundle cfg = ModuleMain.callProvider(receiverCtx, "get_config", null);
-                    if (!sDisposed && cfg != null && cfg.containsKey(Config.KEY_GLOW_STYLE)) {
-                        String raw = cfg.getString(Config.KEY_GLOW_STYLE, Config.DEFAULT_GLOW_STYLE);
-                        DiagnosticLog.i(TAG, "Loaded initial glow style: " + raw);
-                        setCurrent(raw);
-                    }
+                    if (sDisposed || cfg == null) return;
+                    sMainHandler.post(() -> {
+                        if (sDisposed) return;
+                        boolean changed = cfg.containsKey(Config.KEY_MODULE_LANGUAGE)
+                                && UiText.setHostLanguage(ModuleLanguage.fromTag(cfg.getString(Config.KEY_MODULE_LANGUAGE)));
+                        if (initial && cfg.containsKey(Config.KEY_GLOW_STYLE)) {
+                            boolean style = Config.isXiaoAiGlow(cfg.getString(Config.KEY_GLOW_STYLE));
+                            changed |= style != sXiaoAi;
+                            sXiaoAi = style;
+                        }
+                        if (changed) notifyListenersOnMain();
+                    });
                 } catch (Throwable t) {
-                    DiagnosticLog.w(TAG, "Failed to load initial glow style", t);
+                    DiagnosticLog.w(TAG, "Failed to load module appearance", t);
                 }
             });
         } catch (RuntimeException ignored) {

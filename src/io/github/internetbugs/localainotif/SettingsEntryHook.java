@@ -121,7 +121,7 @@ final class SettingsEntryHook {
         MAIN_HANDLER.post(() -> {
             Object frag = fragmentRef.get();
             if (frag == null || !isFragmentActive(frag)) return;
-            applyEntryState(frag, cl, show);
+            syncEntry(frag, cl);
         });
     }
 
@@ -146,6 +146,9 @@ final class SettingsEntryHook {
             try {
                 Bundle cfg = queryCtx.getContentResolver().call(PROVIDER, "get_config", null, null);
                 if (cfg != null) {
+                    if (cfg.containsKey(Config.KEY_MODULE_LANGUAGE)) {
+                        UiText.setHostLanguage(ModuleLanguage.fromTag(cfg.getString(Config.KEY_MODULE_LANGUAGE)));
+                    }
                     show = cfg.getBoolean(
                             Config.KEY_SHOW_IN_SYSTEM_SETTINGS,
                             Config.DEFAULT_SHOW_IN_SYSTEM_SETTINGS);

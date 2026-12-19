@@ -600,6 +600,7 @@ final class SystemUiVolumeReduce {
                 @Override
                 public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
                     super.onInitializeAccessibilityNodeInfo(host, info);
+                    info.setContentDescription(UiText.REDUCE.get());
                     info.setClassName(Button.class.getName());
                     info.setCheckable(true);
                     info.setChecked(reduceActive);

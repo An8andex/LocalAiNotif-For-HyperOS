@@ -32,7 +32,7 @@ final class KeyguardCount {
     }
 
     void show(int value, boolean dozing) {
-        boolean chinese = "zh".equals(count.getResources().getConfiguration().getLocales().get(0).getLanguage());
+        boolean chinese = UiText.isChinese();
         if (label == null || value != lastValue || chinese != lastChinese) {
             lastValue = value;
             lastChinese = chinese;
