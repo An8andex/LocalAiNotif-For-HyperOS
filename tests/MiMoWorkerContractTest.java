@@ -350,11 +350,11 @@ public final class MiMoWorkerContractTest {
             require("status labels follow a system language change without restarting",
                     "未下发".equals(MiMoProtocol.modelLabel(MiMoProtocol.UNAVAILABLE))
                             && "F1 可用".equals(MiMoProtocol.modelLabel(MiMoProtocol.F1_READY)));
-            Locale.setDefault(Locale.JAPAN);
+            Locale.setDefault(Locale.FRANCE);
             require("English fallback for the UI is independent of the phone language used for recaps",
                     "AI summary".equals(Messages.SUMMARY.get())
                             && NotificationLanguage.forRecap("Hello", "", Locale.getDefault().toLanguageTag())
-                                    .recapRule().contains("Japanese"));
+                                    .recapRule().contains("French"));
         } finally {
             Locale.setDefault(original);
         }
@@ -533,6 +533,22 @@ public final class MiMoWorkerContractTest {
             Locale.setDefault(Locale.forLanguageTag("zh-HK"));
             require("system language follows Hong Kong Chinese after clearing the manual override",
                     ModuleLanguage.current() == hant && "更多設定".equals(Messages.MORE_SETTINGS.get()));
+            Locale.setDefault(Locale.JAPAN);
+            ModuleLanguage ja = ModuleLanguage.fromTag("ja");
+            require("Japanese system locale selects Japanese labels and updates pending messages",
+                    ModuleLanguage.current() == ja && "日本語".equals(ja.label())
+                            && "AI 通知まとめ".equals(Messages.SETTINGS_ENTRY.get())
+                            && "通知を抑える".equals(Messages.REDUCE_INTERRUPTIONS.get())
+                            && "通知 3 件".equals(Messages.KEYGUARD_COUNT_OTHER.format(3))
+                            && "Qwen をインポートしました".equals(notice.get())
+                            && "Qwen をダウンロード中（42%）".equals(Messages.DOWNLOAD_PROGRESS.format("Qwen", 42)));
+            ModuleLanguage.setHostLanguage(ja);
+            Locale.setDefault(Locale.US);
+            require("manual Japanese keeps the English phone locale and message body intact",
+                    Locale.US.equals(Locale.getDefault()) && "モジュールの言語".equals(Messages.MODULE_LANGUAGE.get())
+                            && "デバイスの言語".equals(UiText.recapLanguage(true))
+                            && "メッセージの言語".equals(UiText.recapLanguage(false))
+                            && "AI 要約：Hello".equals(Messages.RECAP.describe("Hello")));
         } finally {
             ModuleLanguage.setHostLanguage(ModuleLanguage.SYSTEM);
             Locale.setDefault(previous);
