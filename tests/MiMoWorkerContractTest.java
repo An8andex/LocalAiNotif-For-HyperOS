@@ -339,14 +339,14 @@ public final class MiMoWorkerContractTest {
             require("English settings, notification labels and recap choices use the current locale",
                     "Recommended".equals(badge.get())
                             && "AI recap: Hello".equals(Messages.RECAP.describe("Hello"))
-                            && "Phone language".equals(UiText.recapLanguage(true))
-                            && "Original language".equals(UiText.recapLanguage(false)));
+                            && "Phone language".equals(UiText.outputLanguage(true))
+                            && "Original language".equals(UiText.outputLanguage(false)));
             Locale.setDefault(Locale.SIMPLIFIED_CHINESE);
             require("changing the UI language keeps the original text and refreshes cached labels",
                     "推荐".equals(badge.get())
                             && "AI 概括：Hello".equals(Messages.RECAP.describe("Hello"))
-                            && "跟随手机语言".equals(UiText.recapLanguage(true))
-                            && "跟随消息原文语言".equals(UiText.recapLanguage(false)));
+                            && "跟随手机语言".equals(UiText.outputLanguage(true))
+                            && "跟随消息原文语言".equals(UiText.outputLanguage(false)));
             require("status labels follow a system language change without restarting",
                     "未下发".equals(MiMoProtocol.modelLabel(MiMoProtocol.UNAVAILABLE))
                             && "F1 可用".equals(MiMoProtocol.modelLabel(MiMoProtocol.F1_READY)));
@@ -509,8 +509,8 @@ public final class MiMoWorkerContractTest {
             ModuleLanguage.setHostLanguage(hant);
             require("manual Traditional Chinese leaves the host and recap language choices independent",
                     Locale.CHINA.equals(Locale.getDefault()) && "模組語言".equals(Messages.MODULE_LANGUAGE.get())
-                            && "跟隨手機語言".equals(UiText.recapLanguage(true))
-                            && "跟隨訊息原文語言".equals(UiText.recapLanguage(false))
+                            && "跟隨手機語言".equals(UiText.outputLanguage(true))
+                            && "跟隨訊息原文語言".equals(UiText.outputLanguage(false))
                             && "正在下載 Qwen（42%）".equals(Messages.DOWNLOAD_PROGRESS.format("Qwen", 42))
                             && NotificationLanguage.of("hello", "", "zh-CN").recapRule().contains("Simplified Chinese")
                             && NotificationLanguage.of("hello", "", "").accepts("Hello"));
@@ -546,15 +546,15 @@ public final class MiMoWorkerContractTest {
             Locale.setDefault(Locale.US);
             require("manual Japanese keeps the English phone locale and message body intact",
                     Locale.US.equals(Locale.getDefault()) && "モジュールの言語".equals(Messages.MODULE_LANGUAGE.get())
-                            && "デバイスの言語".equals(UiText.recapLanguage(true))
-                            && "メッセージの言語".equals(UiText.recapLanguage(false))
+                            && "デバイスの言語".equals(UiText.outputLanguage(true))
+                            && "メッセージの言語".equals(UiText.outputLanguage(false))
                             && "AI 要約：Hello".equals(Messages.RECAP.describe("Hello")));
             ModuleLanguage ko = ModuleLanguage.fromTag("ko");
             ModuleLanguage.setHostLanguage(ko);
             require("switching to Korean refreshes the UI while retaining Japanese message text",
                     "한국어".equals(ko.label()) && "모듈 언어".equals(Messages.MODULE_LANGUAGE.get())
-                            && "기기 언어".equals(UiText.recapLanguage(true))
-                            && "메시지 원문 언어".equals(UiText.recapLanguage(false))
+                            && "기기 언어".equals(UiText.outputLanguage(true))
+                            && "메시지 원문 언어".equals(UiText.outputLanguage(false))
                             && "AI 개별 요약: こんにちは".equals(Messages.RECAP.describe("こんにちは"))
                             && Messages.PROMOTIONS.matches("プロモーション")
                             && "Qwen 가져오기 완료".equals(notice.get()));

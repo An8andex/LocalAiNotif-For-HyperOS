@@ -41,7 +41,7 @@ final class UiText {
         return get() + Messages.SEPARATOR.get() + body;
     }
 
-    static String recapLanguage(boolean usePhoneLanguage) {
+    static String outputLanguage(boolean usePhoneLanguage) {
         return (usePhoneLanguage ? Messages.PHONE_LANGUAGE : Messages.ORIGINAL_LANGUAGE).get();
     }
 

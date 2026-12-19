@@ -54,8 +54,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     private HyperSettingsUi.SwitchRowParts mRecapRow;
     private HyperSettingsUi.SwitchRowParts mRecapScreenOnRow;
     private HyperSettingsUi.NavRowParts mRecapMinLengthRow;
-    private RecapLanguageRow mRecapLanguage;
     private ModuleLanguageRow mModuleLanguage;
+    private OutputLanguageRow mOutputLanguage;
     private HyperSettingsUi.SwitchRowParts mPriorityRow;
     private HyperSettingsUi.SwitchRowParts mPromotionRow;
     private HyperSettingsUi.PromotionPreviewView mPromotionPreview;
@@ -528,6 +528,10 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         otherCard.addView(mModuleLanguage.view());
         otherCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
+        mOutputLanguage = new OutputLanguageRow(this, mPalette, OPTION_IO);
+        otherCard.addView(mOutputLanguage.view());
+        otherCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+
         HyperSettingsUi.NavRowParts aboutRow = HyperSettingsUi.createNavRow(
                 this,
                 mPalette,
@@ -584,10 +588,6 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 false);
         bindSwitchOption(mRecapScreenOnRow, Config.KEY_RECAP_SCREEN_ON);
         card.addView(mRecapScreenOnRow.row);
-        card.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
-
-        mRecapLanguage = new RecapLanguageRow(this, mPalette, OPTION_IO);
-        card.addView(mRecapLanguage.view());
         card.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mRecapMinLengthRow = HyperSettingsUi.createDropdownRow(
@@ -1155,7 +1155,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
 
     private void applyConfigBundle(Bundle config, boolean animate) {
         mModuleLanguage.bind(config);
-        mRecapLanguage.bind(config);
+        mOutputLanguage.bind(config);
         mLastConfig = config;
         if (!mBackendBusy) {
             setInferenceEngineVisual(config.getString(
