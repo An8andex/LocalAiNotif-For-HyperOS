@@ -551,11 +551,24 @@ final class ReduceInterruptionsController {
         state.putBoolean("config_initialized", configInitialized);
         state.putLong("reduce_deadline", reduceDeadline);
         state.putBoolean("volume_shortcut_visible", volumeShortcutVisible);
-        state.putLong("alert_seq_gen", alertSeqGen.get());
-        putStringMap(state, "pre_existing", preExistingFingerprints);
-        putStringMap(state, "resolved", resolvedFingerprints);
         synchronized (lock) {
+            state.putLong("alert_seq_gen", alertSeqGen.get());
+            putStringMap(state, "pre_existing", preExistingFingerprints);
+            putStringMap(state, "resolved", resolvedFingerprints);
             putStringMap(state, "granted_icons", grantedIconVersions);
+            Bundle pending = new Bundle();
+            for (Map.Entry<String, String> entry : pendingFingerprints.entrySet()) {
+                String key = entry.getKey();
+                Object record = recordsByKey.get(key);
+                StatusBarNotification sbn = safeGetSbn(record);
+                if (sbn == null) continue;
+                Bundle candidate = new Bundle();
+                candidate.putString("fingerprint", entry.getValue());
+                candidate.putLong("post_time", sbn.getPostTime());
+                candidate.putBoolean("sound", deferredSoundRecords.get(key) == record);
+                pending.putBundle(key, candidate);
+            }
+            if (!pending.isEmpty()) state.putBundle("pending", pending);
         }
         return state;
     }
@@ -569,15 +582,34 @@ final class ReduceInterruptionsController {
         configInitialized = state.getBoolean("config_initialized", false);
         reduceDeadline = state.getLong("reduce_deadline", 0L);
         volumeShortcutVisible = state.getBoolean("volume_shortcut_visible", Config.DEFAULT_REDUCE_VOLUME_SHORTCUT);
-        long savedSeq = state.getLong("alert_seq_gen", 1L);
-        if (savedSeq > alertSeqGen.get()) alertSeqGen.set(savedSeq);
-        readStringMap(state, "pre_existing", preExistingFingerprints);
-        readStringMap(state, "resolved", resolvedFingerprints);
         synchronized (lock) {
+            alertSeqGen.accumulateAndGet(state.getLong("alert_seq_gen", 1L), Math::max);
+            readStringMap(state, "pre_existing", preExistingFingerprints);
+            readStringMap(state, "resolved", resolvedFingerprints);
             readStringMap(state, "granted_icons", grantedIconVersions);
+            restorePendingLocked(state.getBundle("pending"));
         }
         if (reduceActive && reduceDeadline > 0L) {
             scheduleReduceDeadline(reduceDeadline);
+        }
+    }
+
+    private void restorePendingLocked(Bundle pending) {
+        if (!reduceActive || pending == null) return;
+        // The first scan after configuration loads resubmits these candidates. An app can
+        // replace a notification under the same key while the old hooks are being removed.
+        for (String key : pending.keySet()) {
+            Bundle candidate = pending.getBundle(key);
+            Object record = recordsByKey.get(key);
+            StatusBarNotification sbn = safeGetSbn(record);
+            if (candidate == null || sbn == null
+                    || candidate.getLong("post_time", -1L) != sbn.getPostTime()
+                    || ReduceInterruptions.isBreakthrough(sbn)) continue;
+            String fingerprint = candidate.getString("fingerprint");
+            if (fingerprint == null || !fingerprint.equals(GroupSummaryData.itemFingerprint(sbn))
+                    || fingerprint.equals(resolvedFingerprints.get(key))) continue;
+            pendingFingerprints.put(key, fingerprint);
+            if (candidate.getBoolean("sound")) deferredSoundRecords.put(key, record);
         }
     }
 
@@ -853,7 +885,7 @@ final class ReduceInterruptionsController {
     }
 
     private void trackInterceptedCandidate(StatusBarNotification sbn) {
-        if (!reduceActive || !isEffectiveNow()) return;
+        if (disposed || !isEffectiveNow()) return;
         Notification notification = sbn.getNotification();
         if (!ReduceInterruptions.isEligibleForClassification(notification)) return;
 
@@ -955,6 +987,7 @@ final class ReduceInterruptionsController {
      */
     void onClassifiedLocked(String key, String fingerprint, boolean classified, boolean vip,
             Object record, StatusBarNotification sbn) {
+        if (disposed) return;
         String pendingFp = pendingFingerprints.get(key);
         if (pendingFp == null || !pendingFp.equals(fingerprint)) {
             return;
@@ -978,7 +1011,9 @@ final class ReduceInterruptionsController {
 
         try {
             if (deferredSound != null && !(boolean) recordIsIntercepted.invoke(record)) {
-                if (normalSounds && deferredSound == record) notificationSounds.playApprovedSound(record, key);
+                if (normalSounds && deferredSound == record && notificationSounds != null) {
+                    notificationSounds.playApprovedSound(record, key);
+                }
                 return;
             }
             long seq = alertSeqGen.incrementAndGet();

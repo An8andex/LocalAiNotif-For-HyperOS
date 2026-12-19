@@ -29,6 +29,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -181,7 +182,10 @@ final class SystemUiReduceInterruptions {
                 Boolean.valueOf(inst.keyguardShowing),
                 Boolean.valueOf(inst.lockRevealed),
                 savedZenSlots,
-                savedIndicators
+                savedIndicators,
+                new HashMap<>(inst.alertedBreakthroughSeqs),
+                new HashMap<>(inst.soundWakeSeqByKey),
+                inst.alertViewBoundListener
         };
     }
 
@@ -254,12 +258,22 @@ final class SystemUiReduceInterruptions {
 
     static void restoreAfterHotReload(ModuleMain module, Object state) {
         SystemUiReduceInterruptions inst = sInstance;
-        if (inst == null || !(state instanceof Object[] arr) || (arr.length != 8 && arr.length != 14)) return;
+        if (inst == null || !(state instanceof Object[] arr)
+                || (arr.length != 8 && arr.length != 14 && arr.length != 17)) return;
+        // Restore before enabling the hooks. A row update can carry an already handled sequence.
+        if (arr.length == 17) {
+            restoreAlertSequences(arr[14], inst.alertedBreakthroughSeqs);
+            restoreAlertSequences(arr[15], inst.soundWakeSeqByKey);
+            if (inst.alertViewBoundListener == null && inst.alertOnViewBound != null
+                    && inst.alertOnViewBound.getDeclaringClass().isInstance(arr[16])) {
+                inst.alertViewBoundListener = arr[16];
+            }
+        }
         if (arr[1] instanceof Boolean b) inst.reduceActive = b;
         if (arr[2] instanceof Boolean b) inst.lockScreenOnly = b;
         if (arr[3] instanceof Boolean b) inst.filterIcons = b;
         if (arr[4] instanceof Long l) inst.reduceDeadline = l;
-        if (arr.length == 14) {
+        if (arr.length >= 14) {
             if (arr[8] instanceof List<?> tiles) {
                 synchronized (inst.quietTiles) {
                     inst.quietTiles.addAll(tiles);
@@ -284,7 +298,7 @@ final class SystemUiReduceInterruptions {
                 inst.installLockscreenHooks(app);
             }
         }
-        if (arr.length == 14) {
+        if (arr.length >= 14) {
             ModuleMain.runOnMainSync(() -> {
                 if (arr[12] instanceof List<?> savedSlots) {
                     for (Object item : savedSlots) {
@@ -315,6 +329,15 @@ final class SystemUiReduceInterruptions {
             });
         }
         inst.refreshUiAfterStateChange();
+    }
+
+    private static void restoreAlertSequences(Object saved, Map<String, Long> target) {
+        if (!(saved instanceof Map<?, ?> sequences)) return;
+        for (Map.Entry<?, ?> entry : sequences.entrySet()) {
+            if (entry.getKey() instanceof String key && entry.getValue() instanceof Long seq && seq > 0L) {
+                target.merge(key, seq, Math::max);
+            }
+        }
     }
 
     private SystemUiReduceInterruptions(ModuleMain module, ClassLoader loader) {
@@ -747,6 +770,7 @@ final class SystemUiReduceInterruptions {
                 if (onViewBound != null) {
                     alertOnViewBound = onViewBound;
                     module.hook(onViewBound).intercept(chain -> {
+                        if (disposed) return chain.proceed();
                         alertViewBoundListener = chain.getThisObject();
                         Object entry = chain.getArg(0);
                         StatusBarNotification sbn = entrySbn(entry);
@@ -787,7 +811,7 @@ final class SystemUiReduceInterruptions {
                 module.hook(onEntryUpdated).intercept(chain -> {
                     Object entry = chain.getArg(0);
                     StatusBarNotification sbn = entrySbn(entry);
-                    if (!reduceActive || sbn == null) {
+                    if (disposed || !reduceActive || sbn == null) {
                         return chain.proceed();
                     }
                     long seq = ReduceInterruptions.alertSeq(sbn);
@@ -831,7 +855,7 @@ final class SystemUiReduceInterruptions {
         // Wait briefly so if BindEventManager already invokes AlertCoordinator.onViewBound$1
         // on the updated row, we do not double-trigger sound/vibration.
         mainHandler.postDelayed(() -> {
-            if (!reduceActive) return;
+            if (disposed || !reduceActive) return;
             if (Long.valueOf(seq).equals(soundWakeSeqByKey.get(key))) return;
             StatusBarNotification currentSbn = entrySbn(entry);
             if (currentSbn == null || ReduceInterruptions.alertSeq(currentSbn) != seq
@@ -947,9 +971,9 @@ final class SystemUiReduceInterruptions {
                     long deadline = intent.getLongExtra(ReduceInterruptions.EXTRA_DEADLINE, 0L);
                     SystemUiVolumeReduce.setShortcutVisible(intent.getBooleanExtra(
                             Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT));
-                    boolean changed = forceRefreshOnNextState
-                            || (active != reduceActive) || (lockOnly != lockScreenOnly)
+                    boolean changed = (active != reduceActive) || (lockOnly != lockScreenOnly)
                             || (deadline != reduceDeadline) || (filter != filterIcons);
+                    boolean refresh = changed || forceRefreshOnNextState;
                     forceRefreshOnNextState = false;
                     reduceActive = active;
                     filterIcons = filter;
@@ -966,9 +990,11 @@ final class SystemUiReduceInterruptions {
                         SystemUiReduceIsland.onReduceChanged(active);
                     }
                     if (changed) {
-                        if (keyguardZenRow != null) keyguardZenRow.setReduceActive(reduceActive);
                         lockRevealed = false;
                         lockIslandTouchActive = false;
+                    }
+                    if (refresh) {
+                        if (keyguardZenRow != null) keyguardZenRow.setReduceActive(reduceActive);
                         if (lockscreenEnabled && keyguardShowing) {
                             SystemUiPrioritySection.requestListInvalidation();
                         }
