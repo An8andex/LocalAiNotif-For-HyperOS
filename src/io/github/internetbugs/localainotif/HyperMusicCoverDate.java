@@ -100,9 +100,37 @@ final class HyperMusicCoverDate {
         unhook(unregisterHook);
     }
 
+    synchronized Object captureHotReloadState() {
+        // The extension registers these objects only once, sometimes before unlock.
+        // Only hand off its live callbacks and the framework resolver, never our hooks.
+        return new Object[]{
+                registration == null ? null : registration.resolver(),
+                registration == null ? null : registration.observer(),
+                islandScreenReceiver,
+                existingIsland.get()
+        };
+    }
+
+    synchronized void restoreAfterHotReload(Object state) {
+        if (stopped || !(state instanceof Object[] saved) || saved.length != 4) return;
+        if (islandScreenReceiver == null && saved[2] instanceof BroadcastReceiver receiver) {
+            islandScreenReceiver = receiver;
+        }
+        if (existingIsland.get() == null && saved[3] instanceof View island && island.isAttachedToWindow()) {
+            existingIsland = new WeakReference<>(island);
+        }
+        if (registration == null && registering.isEmpty()
+                && saved[0] instanceof ContentResolver resolver && saved[1] instanceof ContentObserver observer) {
+            registration = new Registration(resolver, observer);
+            if (enabled) bind(registration);
+        }
+    }
+
     synchronized void shutdown() {
         stopped = true;
         registering.clear();
+        islandScreenReceiver = null;
+        existingIsland.clear();
         try {
             unbind();
         } catch (Throwable ignored) {

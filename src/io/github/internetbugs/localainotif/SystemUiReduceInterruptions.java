@@ -185,7 +185,8 @@ final class SystemUiReduceInterruptions {
                 savedIndicators,
                 new HashMap<>(inst.alertedBreakthroughSeqs),
                 new HashMap<>(inst.soundWakeSeqByKey),
-                inst.alertViewBoundListener
+                inst.alertViewBoundListener,
+                inst.hyperMusicCoverDate == null ? null : inst.hyperMusicCoverDate.captureHotReloadState()
         };
     }
 
@@ -259,9 +260,9 @@ final class SystemUiReduceInterruptions {
     static void restoreAfterHotReload(ModuleMain module, Object state) {
         SystemUiReduceInterruptions inst = sInstance;
         if (inst == null || !(state instanceof Object[] arr)
-                || (arr.length != 8 && arr.length != 14 && arr.length != 17)) return;
+                || (arr.length != 8 && arr.length != 14 && arr.length < 17)) return;
         // Restore before enabling the hooks. A row update can carry an already handled sequence.
-        if (arr.length == 17) {
+        if (arr.length >= 17) {
             restoreAlertSequences(arr[14], inst.alertedBreakthroughSeqs);
             restoreAlertSequences(arr[15], inst.soundWakeSeqByKey);
             if (inst.alertViewBoundListener == null && inst.alertOnViewBound != null
@@ -300,6 +301,9 @@ final class SystemUiReduceInterruptions {
         }
         if (arr.length >= 14) {
             ModuleMain.runOnMainSync(() -> {
+                if (arr.length >= 18 && inst.hyperMusicCoverDate != null) {
+                    inst.hyperMusicCoverDate.restoreAfterHotReload(arr[17]);
+                }
                 if (arr[12] instanceof List<?> savedSlots) {
                     for (Object item : savedSlots) {
                         if (!(item instanceof Object[] entry) || entry.length != 3) continue;
