@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HyperDigest</string>
+    <string name="description">デバイス上の AI で HyperOS の通知を分類・要約するモジュール</string>
+    <string name="reduce_interruptions">通知を抑える</string>
+</resources>

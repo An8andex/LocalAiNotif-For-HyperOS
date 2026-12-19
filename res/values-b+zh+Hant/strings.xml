@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HyperDigest · AI通知總結</string>
+    <string name="description">HyperDigest — HyperOS 端側 AI 通知總結模組</string>
+    <string name="reduce_interruptions">減少干擾</string>
+</resources>

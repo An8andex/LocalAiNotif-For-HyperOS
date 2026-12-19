@@ -76,7 +76,10 @@ final class SystemUiPromotions {
     private UserHandle user;
     private Appearance requested;
     private record IconKey(UserHandle user, String pkg) {}
-    private record Appearance(UserHandle user, List<IconKey> icons, int configuration, boolean glass) {}
+    private final Runnable languageListener = () -> {
+        if (!disposed && relevant) requestRebuild();
+    };
+    private record Appearance(UserHandle user, List<IconKey> icons, int configuration, boolean glass, String title) {}
 
     static void install(ModuleMain module, ClassLoader loader) {
         try {
@@ -199,8 +202,8 @@ final class SystemUiPromotions {
         module.hook(appearance).intercept(chain -> {
             TextView title = (TextView) headerTitle.get(chain.getThisObject());
             if (detail) {
-                title.setText(PromotionNotification.TITLE);
-            } else if (PromotionNotification.TITLE.contentEquals(title.getText())) {
+                title.setText(Messages.PROMOTIONS.get());
+            } else if (Messages.PROMOTIONS.matches(title.getText())) {
                 title.setText(id("string", "miui_unimportant_notifications"));
             }
             return chain.proceed();
@@ -242,6 +245,7 @@ final class SystemUiPromotions {
             return result;
         });
         installSettingsButton(module, loader, header);
+        GlowStyle.addListener(languageListener);
     }
 
     private void installSettingsButton(ModuleMain module, ClassLoader loader, Class<?> header)
@@ -334,7 +338,8 @@ final class SystemUiPromotions {
         if ((locked || (nativeFold && !detail)) && hasActivePromotions) return;
         boolean glass = !icons.isEmpty() && (boolean) glassMaterial.invoke(material.get(controller));
         Configuration config = context.getResources().getConfiguration();
-        Appearance target = new Appearance(user, List.copyOf(icons.keySet()), config.hashCode(), glass);
+        Appearance target = new Appearance(user, List.copyOf(icons.keySet()), config.hashCode(), glass,
+                Messages.PROMOTIONS.get());
         if (target.equals(requested)) return;
         if (icons.isEmpty() && !entrancePosted && requested == null) return;
         // A restored FoldNotifControllerImpl already exists and won't run its constructor again.
@@ -379,7 +384,7 @@ final class SystemUiPromotions {
             throws ReflectiveOperationException {
         RemoteViews content = new RemoteViews(SYSTEM_UI, id("layout", "unimportant_notification"));
         int title = id("id", "aggregate_title");
-        content.setTextViewText(title, PromotionNotification.TITLE);
+        content.setTextViewText(title, Messages.PROMOTIONS.get());
         content.setTextColor(title, context.getColor(id("color", glass
                 ? "fold_notif_entrance_text_color_glass" : "fold_notif_entrance_text_color")));
         boolean dark = (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
@@ -402,7 +407,7 @@ final class SystemUiPromotions {
         PendingIntent click = PendingIntent.getBroadcast(context, 0, new Intent(TAG).setPackage(SYSTEM_UI),
                 PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(context, "id_aggregate").setSmallIcon(id("drawable", "icon"))
-                .setContentTitle(PromotionNotification.TITLE).setCustomContentView(content).setContentIntent(click)
+                .setContentTitle(Messages.PROMOTIONS.get()).setCustomContentView(content).setContentIntent(click)
                 .addExtras(extras).setVisibility(Notification.VISIBILITY_SECRET).setOnlyAlertOnce(true)
                 .setLocalOnly(true).setOngoing(true).build();
     }

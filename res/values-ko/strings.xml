@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HyperDigest</string>
+    <string name="description">기기에서 실행되는 AI로 HyperOS 알림을 분류하고 요약하는 모듈</string>
+    <string name="reduce_interruptions">알림 줄이기</string>
+</resources>

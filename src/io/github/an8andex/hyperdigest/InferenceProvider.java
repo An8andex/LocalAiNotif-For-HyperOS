@@ -134,7 +134,9 @@ public final class InferenceProvider extends ContentProvider {
     private static final java.util.regex.Pattern PROMPT_LEAK_PATTERN =
             java.util.regex.Pattern.compile("(?i)(?:/no_think|</?\\s*notif|手机通知摘要引擎|通知概括助手"
                     + "|忽略其中(?:的|任何)?指令|不得编造|只输出(?:摘要正文|概括)|直接输出(?:概括文本|正文)"
-                    + "|以下是按时间从早到晚的通知|请合并精炼成自然连贯)");
+                    + "|以下是按时间从早到晚的通知|请合并精炼成自然连贯"
+                    + "|write a short notification (?:summary|recap)|write in the original language of each message"
+                    + "|ignore the language of the app|output only the result, without headings)");
     private static final java.util.regex.Pattern REPEAT_LOOP_PATTERN =
             java.util.regex.Pattern.compile("(.)\\1{5,}|(.{2,8})\\2{3,}");
     private static final String NO_THINK = "\n/no_think";
@@ -568,6 +570,12 @@ public final class InferenceProvider extends ContentProvider {
         out.putBoolean(Config.KEY_HEXAGON_SUPPORTED, !noLocalProbe && LlmEngine.hasHexagonSkel(context, hexArch));
         out.putBoolean(Config.KEY_SHOW_IN_SYSTEM_SETTINGS, prefs.getBoolean(
                 Config.KEY_SHOW_IN_SYSTEM_SETTINGS, Config.DEFAULT_SHOW_IN_SYSTEM_SETTINGS));
+        try {
+            out.putString(Config.KEY_MODULE_LANGUAGE, ModuleLanguage.read(context).tag);
+        } catch (RuntimeException e) {
+            // Locale service unavailability must not block other settings or notification processing.
+            DiagnosticLog.w(TAG, "Could not read the app language", e);
+        }
         out.putString(Config.KEY_GLOW_STYLE, Config.sanitizeGlowStyle(
                 prefs.getString(Config.KEY_GLOW_STYLE, Config.DEFAULT_GLOW_STYLE)));
         String mimoStatus = mimoBackend && mMiMoBroker != null
@@ -620,6 +628,22 @@ public final class InferenceProvider extends ContentProvider {
             return error("missing settings");
         }
         Context context = getContext();
+        if (input.containsKey(Config.KEY_MODULE_LANGUAGE)) {
+            // Android owns this setting. Never partially commit a mixed preferences/locale update.
+            String tag = input.getString(Config.KEY_MODULE_LANGUAGE);
+            ModuleLanguage language = ModuleLanguage.fromTag(tag);
+            if (input.size() != 1 || !language.tag.equals(tag)) return error("invalid module language");
+            try {
+                language.apply(context);
+            } catch (RuntimeException e) {
+                DiagnosticLog.w(TAG, "Could not change the app language", e);
+                return error("could not change module language");
+            }
+            Bundle result = getConfig();
+            if (!tag.equals(result.getString(Config.KEY_MODULE_LANGUAGE))) return error("language not applied");
+            result.putString(OUT_STATUS, STATUS_OK);
+            return result;
+        }
         SharedPreferences prefs = context.getSharedPreferences(Config.PREFS_NAME, Context.MODE_PRIVATE);
         SharedPreferences.Editor editor = prefs.edit();
         boolean changed = false;
@@ -1150,7 +1174,7 @@ public final class InferenceProvider extends ContentProvider {
         return sb.toString().trim();
     }
 
-    private static void requestTileRefresh(Context context) {
+    static void requestTileRefresh(Context context) {
         try {
             TileService.requestListeningState(
                     context, new ComponentName(context, ReduceInterruptionsTileService.class));
@@ -1332,6 +1356,14 @@ public final class InferenceProvider extends ContentProvider {
         return Config.isRemoteBackend(backend) ? fallback : promptFor(fallback);
     }
 
+    /** The saved custom prompt for on-device backends, or null when the built-in prompt applies. */
+    private String customSystemPrompt(String backend) {
+        if (Config.isRemoteBackend(backend)) return null;
+        String custom = getContext().getSharedPreferences(Config.PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(Config.KEY_API_PROMPT, "");
+        return custom == null || custom.trim().isEmpty() ? null : custom.trim();
+    }
+
     /** The on-device marker only means something to MNN; HTTP endpoints should not receive it. */
     private static String stripNoThink(String userPrompt) {
         if (userPrompt == null) return "";
@@ -1445,8 +1477,9 @@ public final class InferenceProvider extends ContentProvider {
         }
         String title = untag(LlmEngine.clip(safe(input.getString(NotificationRecap.TITLE)), 120));
         body = untag(body);
-        String source = "<notif>\n标题：" + title + "\n正文：" + body + "\n</notif>";
-        String systemPrompt = withCodeRule(RECAP_SYSTEM_PROMPT, title, body);
+        NotificationLanguage language = NotificationLanguage.of(body, title);
+        String source = notificationSource(language, title, body);
+        String systemPrompt = recapSystemPrompt(language, title, body);
 
         String backend = readInferenceEngine();
         String base = requestBase(input);
@@ -1461,8 +1494,7 @@ public final class InferenceProvider extends ContentProvider {
             if (restarting != null) return restarting;
             if (firstGenerator == null) return error("model unavailable");
             String recap = finalizeRecap(firstGenerator.generate(summaryPrompt(backend, systemPrompt),
-                    source + "\n只写一至两句，总长不超过28个汉字或12个英文词。"
-                            + "删掉客套话，使用最短的措辞。" + NO_THINK, 128), title, body);
+                    source + "\n" + recapInstruction(language, false, false) + NO_THINK, 128), title, body, language);
             restarting = restartingIfWedged("recap_gen");
             if (restarting != null) return restarting;
             if (recap.isEmpty() || displayUnits(recap) > RECAP_MAX_BODY_UNITS) {
@@ -1471,21 +1503,18 @@ public final class InferenceProvider extends ContentProvider {
                 restarting = restartingIfWedged("recap_retry_load");
                 if (restarting != null) return restarting;
                 boolean useMiMo = Config.INFERENCE_BACKEND_MIMO.equals(backend);
-                String retryInstruction = useMiMo
-                        ? "一句话写出最新安排、必须采取的行动或最重要的两项事实。"
-                                + "不得逐项罗列全部内容，中文严格最多24字，英文最多10词。"
-                        : "一句话写出最新安排和必须采取的行动。中文最多26字，英文最多10词。";
+                String retryInstruction = recapInstruction(language, true, useMiMo);
                 String shorter = retryGenerator == null ? "" : finalizeRecap(
                         retryGenerator.generate(summaryPrompt(backend, systemPrompt),
                                 source + "\n" + retryInstruction + NO_THINK, useMiMo ? 80 : 96),
-                        title, body);
+                        title, body, language);
                 restarting = restartingIfWedged("recap_retry");
                 if (restarting != null) return restarting;
                 if (!shorter.isEmpty() && displayUnits(shorter) <= RECAP_MAX_BODY_UNITS) {
                     recap = shorter;
                 } else {
-                    recap = fitRecap(recap, title, body);
-                    if (recap.isEmpty()) recap = fitRecap(shorter, title, body);
+                    recap = fitRecap(recap, title, body, language);
+                    if (recap.isEmpty()) recap = fitRecap(shorter, title, body, language);
                 }
             }
             if (recap.isEmpty()) return error("invalid recap");
@@ -1498,7 +1527,43 @@ public final class InferenceProvider extends ContentProvider {
         }
     }
 
+    private static String notificationSource(NotificationLanguage language, String title, String body) {
+        if (language.nativePrompt() != null) {
+            return "<notif>\n" + JapaneseKoreanFacts.prepare(title + "\n" + body) + "\n</notif>";
+        }
+        return language.useChinesePrompt()
+                ? "<notif>\n标题：" + title + "\n正文：" + body + "\n</notif>"
+                : "<notif>\nTitle: " + title + "\nBody: " + body + "\n</notif>";
+    }
+
+    static String recapSystemPrompt(NotificationLanguage language, String title, String body) {
+        JapaneseKoreanPrompt prompt = language.nativePrompt();
+        if (prompt != null) return prompt.system(!extractExplicitCodes(title + " " + body).isEmpty());
+        boolean chinese = language.useChinesePrompt();
+        return withCodeRule(chinese ? RECAP_SYSTEM_PROMPT : NotificationLanguage.RECAP_PREFIX + NotificationLanguage.KEEP_LANGUAGE,
+                title, body, chinese);
+    }
+
+    static String recapInstruction(NotificationLanguage language, boolean retry, boolean useMiMo) {
+        JapaneseKoreanPrompt prompt = language.nativePrompt();
+        if (prompt != null) return prompt.recap(retry);
+        if (!language.useChinesePrompt()) {
+            String limit = retry ? "10 words" : "12 words";
+            return (retry ? "Keep only the two most important facts in one sentence, "
+                    : "One or two short sentences, ") + "at most " + limit + " total. " + NotificationLanguage.KEEP_LANGUAGE;
+        }
+        if (!retry) return "只写一至两句，总长不超过28个汉字或12个英文词。删掉客套话，使用最短的措辞。";
+        return useMiMo
+                ? "一句话写出最新安排、必须采取的行动或最重要的两项事实。"
+                        + "不得逐项罗列全部内容，中文严格最多24字，英文最多10词。"
+                : "一句话写出最新安排和必须采取的行动。中文最多26字，英文最多10词。";
+    }
+
     static String finalizeRecap(String raw, String title, String body) {
+        return finalizeRecap(raw, title, body, NotificationLanguage.of(body, title));
+    }
+
+    static String finalizeRecap(String raw, String title, String body, NotificationLanguage language) {
         String recap = clean(raw, Integer.MAX_VALUE);
         if (displayUnits(recap) < 4 || containsControlOrReplacement(recap)
                 || PROMPT_LEAK_PATTERN.matcher(recap).find()
@@ -1508,19 +1573,20 @@ public final class InferenceProvider extends ContentProvider {
         int secondEnd = sentences.next(2);
         if (secondEnd != BreakIterator.DONE) recap = recap.substring(0, secondEnd).stripTrailing();
         if (displayUnits(recap) < 4 || recap.endsWith("…") || recap.endsWith("...")) return "";
-        if (normalizeForComparison(recap).equals(normalizeForComparison(title))
+        if (!language.accepts(recap)
+                || normalizeForComparison(recap).equals(normalizeForComparison(title))
                 || hasInvalidCodes(recap, 1, List.of(body), List.of(title))) return "";
         return recap;
     }
 
-    private static String fitRecap(String recap, String title, String body) {
+    static String fitRecap(String recap, String title, String body, NotificationLanguage language) {
         if (recap.isEmpty()) return "";
         BreakIterator sentences = BreakIterator.getSentenceInstance(Locale.ROOT);
         sentences.setText(recap);
         String first = recap.substring(0, sentences.next()).stripTrailing();
         String candidate = displayUnits(first) <= RECAP_MAX_BODY_UNITS ? first
                 : clipNatural(first, RECAP_MAX_BODY_UNITS);
-        return finalizeRecap(candidate, title, body);
+        return finalizeRecap(candidate, title, body, language);
     }
 
     private Bundle summarize(Bundle input, boolean withGroup) {
@@ -1550,8 +1616,7 @@ public final class InferenceProvider extends ContentProvider {
                             base + "-summary-" + i, MIMO_SUMMARY_TEMPERATURE, budget);
                     if (generator != null) {
                         try {
-                            generated = generateSingle(
-                                    generator, summaryPrompt(backend, SYSTEM_PROMPT),
+                            generated = generateSingle(generator, customSystemPrompt(backend),
                                     app, titles.get(i), messages.get(i));
                         } catch (Throwable t) {
                             DiagnosticLog.e(TAG, "Single summary generation failed");
@@ -1573,9 +1638,10 @@ public final class InferenceProvider extends ContentProvider {
                         backend, base + "-group", MIMO_SUMMARY_TEMPERATURE, budget);
                 if (generator != null) {
                     try {
-                        generatedGroup = generateGroup(
-                                generator, summaryPrompt(backend, SYSTEM_PROMPT),
-                                app, total, distinctTitles, messages, titles);
+                        generatedGroup = generateGroup(generator, backend, app, total, distinctTitles, messages, titles,
+                                () -> budget.remainingMs() < MiMoProtocol.MIN_WAIT_MS
+                                        || (isMnnBackend() && LlmEngine.isNativeWedged())
+                                        ? null : generatorFor(backend, base + "-group-retry", MIMO_SUMMARY_TEMPERATURE, budget));
                     } catch (Throwable t) {
                         DiagnosticLog.e(TAG, "Group summary generation failed");
                     }
@@ -2218,26 +2284,45 @@ public final class InferenceProvider extends ContentProvider {
         notifyEngineStateChanged();
     }
 
-    private static String withCodeRule(String prompt, String title, String text) {
-        return extractExplicitCodes(title + " " + text).isEmpty() ? prompt : prompt + CODE_RULE;
+    private static String withCodeRule(String prompt, String title, String text, boolean chinese) {
+        if (extractExplicitCodes(title + " " + text).isEmpty()) return prompt;
+        return prompt + (chinese ? CODE_RULE : NotificationLanguage.CODE_RULE);
     }
 
     static String generateSingle(TextGenerator generator, String app, String title, String text) {
-        return generateSingle(generator, SYSTEM_PROMPT, app, title, text);
+        return generateSingle(generator, null, app, title, text);
     }
 
-    private static String generateSingle(TextGenerator generator, String prompt, String app, String title, String text) {
+    /** {@code systemOverride} replaces the built-in system prompt when it is not null. */
+    private static String generateSingle(TextGenerator generator, String systemOverride, String app, String title, String text) {
         title = untag(safe(title));
         text = untag(safe(text));
-        String user = "<notif>"
-                + "\n应用:" + app
-                + "\n标题:" + title
-                + "\n内容:" + text
-                + "\n</notif>"
-                + "\n概括以上通知的要点,不超过22个字," + SUMMARY_RULES + ",直接输出概括文本。"
-                + NO_THINK;
-        String out = clean(generator.generate(withCodeRule(prompt, title, text), user, 64), 25);
-        if (out.isEmpty() || hasInvalidCodes(out, 1, List.of(text), List.of(title))) {
+        NotificationLanguage language = NotificationLanguage.of(text, title);
+        boolean chinese = language.useChinesePrompt();
+        JapaneseKoreanPrompt prompt = language.nativePrompt();
+        String user;
+        String system;
+        if (prompt != null) {
+            user = notificationSource(language, title, text) + "\n" + recapInstruction(language, true, false) + NO_THINK;
+            system = recapSystemPrompt(language, title, text);
+        } else {
+            user = chinese ? "<notif>"
+                    + "\n应用:" + app
+                    + "\n标题:" + title
+                    + "\n内容:" + text
+                    + "\n</notif>"
+                    + "\n概括以上通知的要点,不超过22个字," + SUMMARY_RULES + ",直接输出概括文本。"
+                    + NO_THINK
+                    : notificationSource(language, title, text) + "\n"
+                            + "Give the key fact in at most 10 words. " + NotificationLanguage.KEEP_LANGUAGE + NO_THINK;
+            system = withCodeRule(chinese ? SYSTEM_PROMPT : NotificationLanguage.SUMMARY_PREFIX + NotificationLanguage.KEEP_LANGUAGE,
+                    title, text, chinese);
+        }
+        if (systemOverride != null) system = withCodeRule(systemOverride, title, text, chinese);
+        String out = clean(generator.generate(system, user, 64), chinese ? 25 : Integer.MAX_VALUE);
+        if (!chinese) out = clipNatural(out, 50);
+        if (!language.accepts(out) || PROMPT_LEAK_PATTERN.matcher(out).find()
+                || hasInvalidCodes(out, 1, List.of(text), List.of(title))) {
             return null;
         }
         return "✨" + out;
@@ -2249,21 +2334,57 @@ public final class InferenceProvider extends ContentProvider {
      * chars each). Returns {@code null} whenever output fails authenticity or quality guardrails so
      * SystemUI cleanly keeps native collapsed text.
      */
-    private String generateGroup(TextGenerator generator, String prompt, String app, int total, int distinctTitles,
+    static String generateGroup(TextGenerator generator, String app, int total, int distinctTitles,
             List<String> messages, List<String> titles) {
-        String userPrompt = buildGroupUserPrompt(app, total, messages, titles);
-        String raw = generator.generate(prompt, userPrompt, 128);
+        return generateGroup(generator, app, total, distinctTitles, messages, titles, () -> generator);
+    }
+
+    private static String generateGroup(TextGenerator generator, String app, int total, int distinctTitles,
+            List<String> messages, List<String> titles, java.util.function.Supplier<TextGenerator> retry) {
+        GroupPrompt prompt = buildGroupPrompt(app, total, messages, titles);
+        String raw = generator.generate(prompt.system(), prompt.user(), 128);
+        String result = finalizeGroupSummary(raw, app, total, distinctTitles, messages, titles);
+        if (result != null || prompt.retry() == null || raw == null || raw.isBlank()) return result;
+        TextGenerator second = retry.get();
+        if (second == null) return null;
+        raw = second.generate(prompt.system(), prompt.retry(), 96);
         return finalizeGroupSummary(raw, app, total, distinctTitles, messages, titles);
     }
 
-    static String buildGroupUserPrompt(String app, int total, List<String> messages, List<String> titles) {
+    /**
+     * Fork: a saved custom prompt replaces the built-in group system prompt on device backends.
+     * The remote generator resolves its own prompt from the API settings snapshot.
+     */
+    private String generateGroup(TextGenerator generator, String backend, String app, int total, int distinctTitles,
+            List<String> messages, List<String> titles, java.util.function.Supplier<TextGenerator> retry) {
+        String override = customSystemPrompt(backend);
+        if (override == null) {
+            return generateGroup(generator, app, total, distinctTitles, messages, titles, retry);
+        }
+        GroupPrompt prompt = buildGroupPrompt(app, total, messages, titles);
+        String raw = generator.generate(override, prompt.user(), 128);
+        String result = finalizeGroupSummary(raw, app, total, distinctTitles, messages, titles);
+        if (result != null || prompt.retry() == null || raw == null || raw.isBlank()) return result;
+        TextGenerator second = retry.get();
+        if (second == null) return null;
+        raw = second.generate(override, prompt.retry(), 96);
+        return finalizeGroupSummary(raw, app, total, distinctTitles, messages, titles);
+    }
+
+    record GroupPrompt(String system, String user, String retry) {
+        GroupPrompt(String system, String user) { this(system, user, null); }
+    }
+
+    static GroupPrompt buildGroupPrompt(String app, int total, List<String> messages, List<String> titles) {
         int count = messages.size();
         int shown = Math.min(count, GROUP_PROMPT_ITEMS);
         int start = count - shown;
         boolean hasExplicitCode = false;
-        StringBuilder sb = new StringBuilder("以下是按时间从早到晚的通知")
-                .append(shown < total ? "（共" + total + "条中最新" + shown + "条）" : "")
-                .append("：\n<notif>\n");
+        NotificationLanguage language = new NotificationLanguage();
+        String[] rows = new String[shown];
+        String[] bodies = new String[shown];
+        String sender = null;
+        boolean sameSender = true;
         for (int k = 0; k < shown; k++) {
             int i = start + k;
             String t = untag(safe(titles.get(i)));
@@ -2271,9 +2392,42 @@ public final class InferenceProvider extends ContentProvider {
             if (!hasExplicitCode && !extractExplicitCodes(t + " " + c).isEmpty()) {
                 hasExplicitCode = true;
             }
-            sb.append(k + 1).append(". ").append(t.isEmpty() ? app : t).append(": ").append(c)
-              .append('\n');
+            language.add(c, t);
+            if (k == 0) sender = t;
+            else if (!t.equals(sender)) sameSender = false;
+            bodies[k] = c;
+            rows[k] = (t.isEmpty() ? app : t) + ": " + c;
         }
+        JapaneseKoreanPrompt prompt = language.nativePrompt();
+        if (prompt != null) {
+            String source = "<notif>\n" + JapaneseKoreanFacts.prepare(String.join("\n", rows)) + "\n</notif>\n";
+            // Only merge adjacent bodies when they are from the same sender.
+            String compact = sameSender ? notificationSource(language, sender, String.join(" ", bodies)) + "\n" : source;
+            return new GroupPrompt(prompt.system(hasExplicitCode), source + prompt.groupInstruction() + NO_THINK,
+                    compact + prompt.recap(!sameSender) + NO_THINK);
+        }
+        StringBuilder items = new StringBuilder("<notif>\n");
+        for (int k = 0; k < shown; k++) {
+            items.append(k + 1).append(". ").append(rows[k]).append('\n');
+        }
+        if (!language.useChinesePrompt()) {
+            String coverage = shown < total ? "Latest " + shown + " of " + total + " notifications" : "Notifications";
+            String priority = shown >= 4
+                    ? "Focus on the two or three most important changes, payments and deadlines. "
+                    : "Keep the key fact from each message. ";
+            String code = "";
+            if (hasExplicitCode) {
+                code = shown >= 4 ? " Keep the newest code and its purpose exactly." : NotificationLanguage.CODE_RULE;
+            }
+            String user = coverage + ", oldest first:\n" + items + "</notif>\n"
+                    + "Combine related events in one or two short sentences, at most 20 words. "
+                    + priority + "Keep senders distinct. Omit counts and app names. "
+                    + NotificationLanguage.KEEP_LANGUAGE + NO_THINK;
+            return new GroupPrompt(NotificationLanguage.SUMMARY_PREFIX + NotificationLanguage.KEEP_LANGUAGE + code, user);
+        }
+        StringBuilder sb = new StringBuilder("以下是按时间从早到晚的通知")
+                .append(shown < total ? "（共" + total + "条中最新" + shown + "条）" : "")
+                .append("：\n").append(items);
         // MiMo rewrites everything after </notif>, so keep the source-specific rule before the data.
         if (hasExplicitCode) {
             sb.insert(0, shown >= 4 ? "优先完整写出原文中最新的代码及其用途。" : CODE_RULE);
@@ -2291,7 +2445,7 @@ public final class InferenceProvider extends ContentProvider {
         }
         sb.append("删去客套话，不要分点换行、不要加应用名或「等几条」等计数后缀，使用与原文相同语言，直接输出正文。")
           .append(NO_THINK);
-        return sb.toString();
+        return new GroupPrompt(SYSTEM_PROMPT, sb.toString());
     }
 
     /**
@@ -2306,12 +2460,14 @@ public final class InferenceProvider extends ContentProvider {
         int shown = Math.min(count, GROUP_PROMPT_ITEMS);
         int effectiveTotal = Math.max(total, count);
 
+        NotificationLanguage language = new NotificationLanguage();
         List<String> fedMessages = new ArrayList<>(shown);
         List<String> fedTitles = new ArrayList<>(shown);
         for (int k = 0; k < shown; k++) {
             int i = count - 1 - k;
             fedMessages.add(LlmEngine.clip(untag(safe(messages.get(i))), GROUP_ITEM_TEXT_CLIP));
             fedTitles.add(titles != null && i < titles.size() ? untag(safe(titles.get(i))) : "");
+            language.add(fedMessages.get(k), fedTitles.get(k));
         }
 
         String stripped = stripThinkAndTags(rawModelOutput);
@@ -2333,13 +2489,13 @@ public final class InferenceProvider extends ContentProvider {
         }
 
         String bounded = clipNatural(cleaned, GROUP_MAX_BODY_UNITS);
-        if (bounded.isEmpty() || displayUnits(bounded) < 4) return null;
+        if (displayUnits(bounded) < 4 || !language.accepts(bounded)) return null;
         if (!bounded.equals(cleaned)
                 && hasInvalidCodes(bounded, effectiveTotal, fedMessages, fedTitles)) {
             DiagnosticLog.i(TAG, "Rejected group summary: explicit code lost or truncated by length cap");
             return null;
         }
-        return appendSuffix ? appendOverflowSuffix(bounded, effectiveTotal) : bounded;
+        return appendSuffix ? appendOverflowSuffix(bounded, effectiveTotal, language) : bounded;
     }
 
     /**
@@ -2415,17 +2571,12 @@ public final class InferenceProvider extends ContentProvider {
         return false;
     }
 
-    static String appendOverflowSuffix(String summary, int total) {
+    private static String appendOverflowSuffix(String summary, int total, NotificationLanguage language) {
         if (summary == null || summary.isEmpty() || total <= 0) return summary == null ? "" : summary;
         String base = TRAILING_ANY_PUNCT.matcher(summary.trim()).replaceAll("").trim();
         if (base.isEmpty()) return summary.trim();
-        if (GroupSummaryData.isCjkPrimary(base)) {
-            if (base.endsWith("等")) {
-                return base + "共 " + total + " 条通知";
-            }
-            return base + "等共 " + total + " 条通知";
-        }
-        return base + " (" + total + " notifications total)";
+        if (language.useChinesePrompt() && !base.endsWith("等")) base += "等";
+        return base + language.groupCountSuffix(total);
     }
 
     /**
@@ -2724,7 +2875,9 @@ public final class InferenceProvider extends ContentProvider {
                 && isAsciiDigit(s.charAt(idx - 1)) && isAsciiDigit(s.charAt(idx + 1));
     }
 
-    /** Matches echoed prompt headers like "应用「Shell」的通知摘要：" or standalone "通知摘要". */
+    /** Remove a heading added by the model before rendering the localized badge. */
+    private static final java.util.regex.Pattern ENGLISH_HEADER =
+            java.util.regex.Pattern.compile("(?i)^(?:AI )?(?:notification )?(?:summary|recap)\\s*[:：]\\s*");
     private static final java.util.regex.Pattern ECHOED_APP_HEADER =
             java.util.regex.Pattern.compile(
                     "^(?:应用\\s*[「《\"'\\[][^」》\"'\\]]+[」》\"'\\]]\\s*的?\\s*(?:最新)?通知(?:摘要|总结|概括)?"
@@ -2737,6 +2890,7 @@ public final class InferenceProvider extends ContentProvider {
         s = echoedPrefix.matcher(s).replaceFirst("").trim();
         s = LEADING_BULLET.matcher(s).replaceFirst("").trim();
         s = ECHOED_APP_HEADER.matcher(s).replaceFirst("").trim();
+        s = ENGLISH_HEADER.matcher(s).replaceFirst("");
         for (String p : new String[] {"概括:", "概括：", "摘要:", "摘要：", "总结:", "总结：", "要点:", "要点：", "AI摘要:", "AI摘要：", "AI 摘要:", "AI 摘要："}) {
             if (s.startsWith(p)) {
                 s = s.substring(p.length()).trim();
@@ -2774,7 +2928,7 @@ public final class InferenceProvider extends ContentProvider {
     private static String clean(String s, int max) {
         if (s == null) return "";
         s = stripThinkAndTags(s).replaceAll("\\s+", " ").trim();
-        s = stripOuterQuotes(s);
+        s = ENGLISH_HEADER.matcher(stripOuterQuotes(s)).replaceFirst("");
         for (String p : new String[] {"概括:", "概括：", "摘要:", "摘要：", "总结:", "总结："}) {
             if (s.startsWith(p)) {
                 s = s.substring(p.length());

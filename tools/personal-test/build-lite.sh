@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# Build LocalAiNotif v2.3.0-fix.9 from source without aapt2.
+# Build HyperDigest from source without aapt2.
 #
 # Rationale: Google only ships an x86_64 aapt2, this host is aarch64 and has no
 # x86_64 runtime. resources/ and resources.arsc are therefore taken byte-for-byte
-# from the official v2.3.0 release, and only AndroidManifest.xml is patched at the
-# AXML level (versionCode 56, versionName 2.7.0, allowBackup=false, plus one
+# from the official upstream release, and only AndroidManifest.xml is patched at the
+# AXML level (versionCode 57, versionName 2.8.0, allowBackup=false, plus one
 # unexported <activity>). Native libraries and the Xposed metadata are copied and
 # hash-verified against that same official APK.
+#
+# The UI translations and the module version constants are generated from i18n/*.json
+# and AndroidManifest.xml before javac, exactly like the upstream build.sh.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-OFFICIAL_APK=${OFFICIAL_APK:?set OFFICIAL_APK to the upstream v2.3.0 release APK}
-OFFICIAL_SHA256=6b4b4f6cd8476e792031f85354e27fc876ac1dca7e8abe8cecc0c039f13e42f7
+OFFICIAL_APK=${OFFICIAL_APK:?set OFFICIAL_APK to the upstream v2.3.5 release APK}
+OFFICIAL_SHA256=56b217ef49e3661ed768716a19f344bce08472627e5205b43f894f37227f31b9
 ANDROID_JAR=${ANDROID_JAR:?set ANDROID_JAR to API 36 android.jar}
 D8_JAR=${D8_JAR:?set D8_JAR to the R8/D8 JAR}
 APKSIGNER_JAR=${APKSIGNER_JAR:-}
@@ -20,7 +23,7 @@ APKSIGNER_JAR=${APKSIGNER_JAR:-}
 KEYSTORE=${KEYSTORE:-$HOME/.localai-personal-test/testkey.jks}
 KS_ALIAS=${KS_ALIAS:-localai}
 UNSIGNED_ONLY=${UNSIGNED_ONLY:-0}
-APK_NAME=${APK_NAME:-HyperDigest-v2.7.0.apk}
+APK_NAME=${APK_NAME:-HyperDigest-v2.8.0.apk}
 OUT_DIR=${OUT_DIR:-$ROOT/.personal-test-output}
 
 echo "[0/6] verify inputs"
@@ -45,7 +48,10 @@ trap cleanup EXIT
 mkdir "$BUILD/classes" "$BUILD/dex"
 
 echo "[1/6] javac"
+python3 "$ROOT/tools/i18n.py" "$BUILD/gen/Messages.java"
+python3 "$ROOT/tools/generate_version.py" "$BUILD/gen/ModuleVersion.java"
 find "$ROOT/src" -name '*.java' | LC_ALL=C sort > "$BUILD/sources.txt"
+printf '%s\n' "$BUILD/gen/Messages.java" "$BUILD/gen/ModuleVersion.java" >> "$BUILD/sources.txt"
 javac --release 17 -encoding UTF-8 -nowarn \
     -cp "$ANDROID_JAR:$ROOT/libs/libxposed-api-102.jar" \
     -d "$BUILD/classes" @"$BUILD/sources.txt"

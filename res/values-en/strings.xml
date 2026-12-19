@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An explicit English match takes precedence over a secondary Chinese system locale. -->
+<resources>
+    <string name="app_name">HyperDigest</string>
+    <string name="description">HyperDigest — on-device AI notification digest for HyperOS</string>
+    <string name="reduce_interruptions">Reduce interruptions</string>
+</resources>

@@ -15,13 +15,16 @@ sources="$out/sources"
 sep=:
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*)
+        PYTHON="${PYTHON:-python}"
         android_jar=$(cygpath -am "$android_jar")
         classes=$(cygpath -am "$classes")
         sources=$(cygpath -am "$sources")
         sep=';' ;;
 esac
+"${PYTHON:-python3}" tools/i18n.py "$out/Messages.java"
+"${PYTHON:-python3}" tools/generate_version.py "$out/ModuleVersion.java"
 classpath="${android_jar}${sep}${libxposed}"
 javac --release 17 -proc:none -encoding UTF-8 -cp "$classpath" \
-    -d "$classes" @"$sources"
+    -d "$classes" @"$sources" "$out/Messages.java" "$out/ModuleVersion.java"
 java -Xverify:all -cp "${classes}${sep}${classpath}" \
     io.github.an8andex.hyperdigest.MiMoWorkerContractTest

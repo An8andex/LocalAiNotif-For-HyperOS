@@ -640,12 +640,14 @@ final class SystemUiReduceInterruptions {
 
     private static final class ModeIndicator extends ImageView implements ViewTreeObserver.OnPreDrawListener {
         final TextView clock;
+        private final Runnable languageListener = () -> setContentDescription(Messages.REDUCE_INTERRUPTIONS.get());
         int tint;
 
         ModeIndicator(TextView clock) {
             super(clock.getContext());
             this.clock = clock;
-            setContentDescription("减少干扰");
+            languageListener.run();
+            GlowStyle.addListener(languageListener);
             setImageDrawable(ReduceInterruptions.createStatusBarDrawable(getContext()));
             tint = clock.getCurrentTextColor();
             getDrawable().setTint(tint);

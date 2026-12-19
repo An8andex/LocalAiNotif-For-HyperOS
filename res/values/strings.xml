@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">HyperDigest</string>
     <string name="description">HyperDigest — on-device AI notification digest for HyperOS</string>
+    <string name="reduce_interruptions">Reduce interruptions</string>
 </resources>

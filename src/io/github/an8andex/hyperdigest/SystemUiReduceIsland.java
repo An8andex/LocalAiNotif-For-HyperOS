@@ -337,7 +337,8 @@ final class SystemUiReduceIsland {
         try {
             boolean xiaoAi = GlowStyle.isXiaoAi();
             String accent = active ? GlowStyle.islandFallbackHighlightHex(xiaoAi) : "#B4BAC6";
-            String title = active ? "减少干扰已开启" : "减少干扰已关闭";
+            String title = active ? Messages.REDUCE_ON.get()
+                    : Messages.REDUCE_OFF.get();
 
             Bundle pics = new Bundle();
             pics.putParcelable(PIC_KEY, islandIcon(active));

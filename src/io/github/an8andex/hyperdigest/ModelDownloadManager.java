@@ -62,7 +62,7 @@ final class ModelDownloadManager {
         final int completedFiles;
         final int totalFiles;
         final long speedBytesPerSec;
-        final String errorMessage;
+        final UiText errorMessage;
         final String source;
 
         Snapshot(
@@ -73,7 +73,7 @@ final class ModelDownloadManager {
                 int completedFiles,
                 int totalFiles,
                 long speedBytesPerSec,
-                String errorMessage,
+                UiText errorMessage,
                 String source) {
             this.modelId = modelId;
             this.state = state;
@@ -138,7 +138,7 @@ final class ModelDownloadManager {
     private volatile boolean mPauseRequested;
     private volatile boolean mCancelRequested;
     private volatile HttpURLConnection mCurrentConn;
-    private volatile String mLastCompletionNotice;
+    private volatile UiText mLastCompletionNotice;
     private volatile boolean mImporting;
     private final Object mInstallLock = new Object();
 
@@ -153,9 +153,9 @@ final class ModelDownloadManager {
         new Thread(() -> {
             try {
                 String name = LocalModels.importTree(mAppContext, tree);
-                mLastCompletionNotice = "已导入 " + name;
+                mLastCompletionNotice = Messages.IMPORT_SUCCESS.withArgs(name);
             } catch (IOException | RuntimeException error) {
-                mLastCompletionNotice = "导入失败：" + error.getLocalizedMessage();
+                mLastCompletionNotice = Messages.IMPORT_FAILED.withArgs(error.getLocalizedMessage());
             } finally {
                 mImporting = false;
                 notifyListeners();
@@ -208,9 +208,9 @@ final class ModelDownloadManager {
     }
 
     String consumeLastCompletionNotice() {
-        String msg = mLastCompletionNotice;
+        UiText msg = mLastCompletionNotice;
         mLastCompletionNotice = null;
-        return msg;
+        return msg == null ? null : msg.get();
     }
 
     boolean isOnUnmeteredWifi() {
@@ -248,14 +248,14 @@ final class ModelDownloadManager {
     synchronized String startDownload(String modelId, String source) {
         ModelCatalog.ModelSpec spec = ModelCatalog.findById(modelId);
         if (spec == null) {
-            return "未找到该模型配置";
+            return Messages.MODEL_NOT_FOUND.get();
         }
         if (mActiveModelId != null && !mActiveModelId.equals(modelId)) {
             Snapshot other = mSnapshots.get(mActiveModelId);
             if (other != null && other.isActive()) {
                 ModelCatalog.ModelSpec otherSpec = ModelCatalog.findById(mActiveModelId);
                 String otherName = otherSpec != null ? otherSpec.displayName : mActiveModelId;
-                return "正在下载 " + otherName + "，请先暂停或取消当前任务";
+                return Messages.DOWNLOAD_BUSY.format(otherName);
             }
         }
         if (mActiveModelId != null && mActiveModelId.equals(modelId)
@@ -386,19 +386,19 @@ final class ModelDownloadManager {
 
         try {
             if (!hasActiveNetwork()) {
-                throw new DownloadException("当前无网络连接，请检查网络后重试");
+                throw new DownloadException(Messages.NO_CONNECTION);
             }
             if (!modelsRoot.exists() && !modelsRoot.mkdirs()) {
-                throw new DownloadException("无法创建本地模型目录");
+                throw new DownloadException(Messages.MODEL_FOLDER_FAILED);
             }
             if (!staging.exists() && !staging.mkdirs()) {
-                throw new DownloadException("无法创建下载缓存目录");
+                throw new DownloadException(Messages.DOWNLOAD_CACHE_FAILED);
             }
             ensureIncompleteMarker(staging);
 
             List<RemoteFile> files = fetchFileTree(spec, source);
             if (files.isEmpty()) {
-                throw new DownloadException("未从下载源获取到有效模型文件，可切换下载源重试");
+                throw new DownloadException(Messages.SOURCE_NO_FILES);
             }
 
             boolean hasConfig = false;
@@ -420,7 +420,7 @@ final class ModelDownloadManager {
                 }
             }
             if (!hasConfig || !hasMnn) {
-                throw new DownloadException("下载源目录缺少 MNN 模型核心文件，请切换下载源");
+                throw new DownloadException(Messages.SOURCE_MISSING_FILES);
             }
             totalBytes = computedTotal > 0L ? computedTotal : spec.estimatedSizeBytes;
             lastDownloaded = alreadyDone;
@@ -429,7 +429,7 @@ final class ModelDownloadManager {
             long avail = ModelCatalog.availableStorageBytes(mAppContext);
             if (avail >= 0L && avail < remaining + STORAGE_HEADROOM_BYTES) {
                 long need = remaining + STORAGE_HEADROOM_BYTES;
-                throw new DownloadException("存储空间不足，至少需要保留 " + ModelCatalog.formatBytes(need));
+                throw new DownloadException(Messages.STORAGE_INSUFFICIENT.withArgs(ModelCatalog.formatBytes(need)));
             }
 
             updateSnapshot(new Snapshot(
@@ -459,7 +459,7 @@ final class ModelDownloadManager {
                 }
                 File parent = finalFile.getParentFile();
                 if (parent != null && !parent.exists() && !parent.mkdirs()) {
-                    throw new DownloadException("无法创建子目录：" + rf.path);
+                    throw new DownloadException(Messages.CREATE_FOLDER_FAILED.withArgs(rf.path));
                 }
 
                 long fileBaseCompleted = downloadedSoFar;
@@ -493,13 +493,13 @@ final class ModelDownloadManager {
                         });
 
                 if (rf.size > 0L && fileBytes != rf.size) {
-                    throw new DownloadException("文件大小校验失败（" + rf.path + "），请重试");
+                    throw new DownloadException(Messages.SIZE_MISMATCH.withArgs(rf.path));
                 }
                 if (finalFile.exists() && !finalFile.delete()) {
-                    throw new DownloadException("无法覆盖缓存文件：" + rf.path);
+                    throw new DownloadException(Messages.REPLACE_CACHE_FAILED.withArgs(rf.path));
                 }
                 if (!partFile.renameTo(finalFile)) {
-                    throw new DownloadException("保存文件失败：" + rf.path);
+                    throw new DownloadException(Messages.FILE_SAVE_FAILED.withArgs(rf.path));
                 }
 
                 downloadedSoFar += fileBytes;
@@ -519,20 +519,20 @@ final class ModelDownloadManager {
                 checkInterrupted();
                 File f = new File(staging, rf.path);
                 if (!f.isFile() || (rf.size > 0L && f.length() != rf.size)) {
-                    throw new DownloadException("模型文件不完整，请重试下载");
+                    throw new DownloadException(Messages.MODEL_INCOMPLETE);
                 }
                 if (!rf.sha256.isEmpty() && rf.sha256.length() == 64) {
                     String actual = sha256Hex(f);
                     if (!rf.sha256.equals(actual)) {
                         f.delete();
-                        throw new DownloadException("文件校验未通过（" + rf.path + "），请重新下载");
+                        throw new DownloadException(Messages.VERIFICATION_FAILED.withArgs(rf.path));
                     }
                 }
             }
 
             new File(staging, ModelCatalog.MARKER_INCOMPLETE).delete();
             if (!ModelCatalog.isModelDirValid(staging)) {
-                throw new DownloadException("下载目录缺少有效的 config.json 或模型图文件");
+                throw new DownloadException(Messages.MODEL_INVALID);
             }
 
             // Swap directories through a backup so a failed rename restores the previous model.
@@ -544,17 +544,17 @@ final class ModelDownloadManager {
                     File backup = replacedBackupDir(target);
                     ModelCatalog.deleteRecursively(backup);
                     if (!target.renameTo(backup)) {
-                        throw new DownloadException("无法替换旧模型，请重试");
+                        throw new DownloadException(Messages.REPLACE_MODEL_FAILED);
                     }
                     if (!staging.renameTo(target)) {
                         if (!backup.renameTo(target)) {
                             DiagnosticLog.e(TAG, "Failed to restore previous model after install failure: " + target);
                         }
-                        throw new DownloadException("安装模型到私有目录失败，请重试");
+                        throw new DownloadException(Messages.INSTALL_MODEL_FAILED);
                     }
                     replacedBackup = backup;
                 } else if (!staging.renameTo(target)) {
-                    throw new DownloadException("安装模型到私有目录失败，请重试");
+                    throw new DownloadException(Messages.INSTALL_MODEL_FAILED);
                 }
             }
             if (replacedBackup != null) {
@@ -562,10 +562,9 @@ final class ModelDownloadManager {
             }
 
             boolean autoActivated = activateIfNoReadyModel(target);
-            String notice = autoActivated
-                    ? spec.displayName + " 下载完成并已自动启用"
-                    : spec.displayName + " 下载完成，可随时切换启用";
-            mLastCompletionNotice = notice;
+            mLastCompletionNotice = autoActivated
+                    ? Messages.DOWNLOADED_ENABLED.withArgs(spec.displayName)
+                    : Messages.DOWNLOADED_READY.withArgs(spec.displayName);
 
             synchronized (this) {
                 mSnapshots.put(spec.id, new Snapshot(
@@ -600,9 +599,9 @@ final class ModelDownloadManager {
             notifyListeners();
             ModelDownloadService.stopTracking(mAppContext);
         } catch (Throwable t) {
-            String msg = (t instanceof DownloadException)
-                    ? t.getMessage()
-                    : "连接下载源失败，请重试或切换下载源";
+            UiText msg = t instanceof DownloadException error
+                    ? error.detail
+                    : Messages.CONNECTION_FAILED;
             DiagnosticLog.e(TAG, "Model download failed (" + spec.id + "): " + t);
             long currentPartial = Math.max(lastDownloaded, ModelCatalog.directorySizeBytes(staging));
             synchronized (this) {
@@ -614,7 +613,7 @@ final class ModelDownloadManager {
                 }
             }
             notifyListeners();
-            ModelDownloadService.notifyFailed(mAppContext, spec.displayName, msg);
+            ModelDownloadService.notifyFailed(mAppContext, spec.displayName, msg.get());
         } finally {
             mCurrentConn = null;
         }
@@ -680,11 +679,11 @@ final class ModelDownloadManager {
                 mCurrentConn = conn;
                 code = conn.getResponseCode();
                 if (code != HttpURLConnection.HTTP_OK) {
-                    throw new DownloadException("下载源响应异常（HTTP " + code + "），可稍后重试或切换镜像");
+                    throw new DownloadException(Messages.DOWNLOAD_HTTP_ERROR.withArgs(code));
                 }
                 append = false;
             } else {
-                throw new DownloadException("下载源响应异常（HTTP " + code + "），可稍后重试或切换镜像");
+                throw new DownloadException(Messages.DOWNLOAD_HTTP_ERROR.withArgs(code));
             }
 
             long written = existing;
@@ -725,12 +724,12 @@ final class ModelDownloadManager {
         String body = httpGetString(ModelCatalog.modelScopeTreeUrl(spec));
         JSONObject root = new JSONObject(body);
         if (!root.optBoolean("Success", false)) {
-            throw new DownloadException("魔搭社区返回失败，可尝试切换 HF-Mirror");
+            throw new DownloadException(Messages.MODELSCOPE_FAILED);
         }
         JSONObject data = root.optJSONObject("Data");
         JSONArray files = data != null ? data.optJSONArray("Files") : null;
         if (files == null) {
-            throw new DownloadException("魔搭社区未返回文件列表");
+            throw new DownloadException(Messages.MODELSCOPE_NO_FILES);
         }
         List<RemoteFile> result = new ArrayList<>();
         for (int i = 0; i < files.length(); i++) {
@@ -777,7 +776,7 @@ final class ModelDownloadManager {
         try {
             int code = conn.getResponseCode();
             if (code != HttpURLConnection.HTTP_OK) {
-                throw new DownloadException("获取模型信息失败（HTTP " + code + "），可切换下载源重试");
+                throw new DownloadException(Messages.MODEL_HTTP_ERROR.withArgs(code));
             }
             try (InputStream in = new BufferedInputStream(conn.getInputStream());
                  ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -822,14 +821,14 @@ final class ModelDownloadManager {
                 String location = conn.getHeaderField("Location");
                 conn.disconnect();
                 if (location == null || location.isEmpty()) {
-                    throw new DownloadException("下载链接重定向异常");
+                    throw new DownloadException(Messages.DOWNLOAD_REDIRECT_INVALID);
                 }
                 currentUrl = new URL(url, location).toString();
                 continue;
             }
             return conn;
         }
-        throw new DownloadException("下载重定向次数过多");
+        throw new DownloadException(Messages.DOWNLOAD_REDIRECT_LIMIT);
     }
 
     private void ensureIncompleteMarker(File staging) {
@@ -920,8 +919,11 @@ final class ModelDownloadManager {
     private static final class CancelledSignal extends RuntimeException {}
 
     private static final class DownloadException extends Exception {
-        DownloadException(String message) {
-            super(message);
+        final UiText detail;
+
+        DownloadException(UiText detail) {
+            super(detail.get());
+            this.detail = detail;
         }
     }
 }

@@ -23,13 +23,13 @@ final class ModelCatalog {
     static final class ModelSpec {
         final String id;
         final String displayName;
-        final String badgeText;
-        final String shortSummary;
-        final String specFootnote;
-        final String detailDescription;
+        final UiText badgeText;
+        final UiText shortSummary;
+        final UiText specFootnote;
+        final UiText detailDescription;
         final String quantizationLabel;
-        final String peakRamLabel;
-        final String speedLabel;
+        final UiText peakRamLabel;
+        final UiText speedLabel;
         final String dirName;
         final String modelScopeRepo;
         final String huggingFaceRepo;
@@ -44,9 +44,9 @@ final class ModelCatalog {
          */
         final boolean npuMixedVerified;
         /** Extra "NPU 摘要后内存" spec row; null means the preset has no such measurement. */
-        final String npuSummaryRamLabel;
+        final UiText npuSummaryRamLabel;
         /** Full footnote below the spec block, worded per preset because only some are measured. */
-        final String measurementNote;
+        final UiText measurementNote;
         /**
          * Auto mode skips Vulkan for this preset and falls back straight to CPU; a matching NPU
          * graph still puts Hexagon first. Set when the preset's Vulkan cold start times out on the
@@ -57,13 +57,13 @@ final class ModelCatalog {
         ModelSpec(
                 String id,
                 String displayName,
-                String badgeText,
-                String shortSummary,
-                String specFootnote,
-                String detailDescription,
+                UiText badgeText,
+                UiText shortSummary,
+                UiText specFootnote,
+                UiText detailDescription,
                 String quantizationLabel,
-                String peakRamLabel,
-                String speedLabel,
+                UiText peakRamLabel,
+                UiText speedLabel,
                 String dirName,
                 String modelScopeRepo,
                 String huggingFaceRepo,
@@ -71,8 +71,8 @@ final class ModelCatalog {
                 long npuGraphBytes,
                 String npuGraphSha256,
                 boolean npuMixedVerified,
-                String npuSummaryRamLabel,
-                String measurementNote,
+                UiText npuSummaryRamLabel,
+                UiText measurementNote,
                 boolean preferCpu) {
             this.id = id;
             this.displayName = displayName;
@@ -102,13 +102,13 @@ final class ModelCatalog {
     static final ModelSpec RECOMMENDED = new ModelSpec(
             "qwen3.5-2b",
             "Qwen3.5-2B",
-            "推荐",
-            "用于中文通知分类和摘要，支持在骁龙 NPU 上运行模型主体和贪心采样。",
-            "约 1.27 GB，MNN 4 位量化",
-            "选择 Hexagon 时，NPU 运行 Transformer 并选出每个输出 token，CPU 负责分词。NPU 不可用时回退 CPU。",
+            Messages.RECOMMENDED,
+            Messages.QWEN_2B_SUMMARY,
+            Messages.QWEN_2B_SPECS,
+            Messages.QWEN_2B_DESCRIPTION,
             "MNN INT4",
-            "CPU 1,725 MiB\nGPU（Vulkan）2,208 MiB\nNPU（Hexagon）593.5 MiB",
-            "CPU 0.73 秒\nGPU（Vulkan）2.72 秒\nNPU（Hexagon）408 毫秒",
+            Messages.QWEN_2B_RAM,
+            Messages.QWEN_2B_SPEED,
             Config.RECOMMENDED_MODEL_DIR,
             "MNN/Qwen3.5-2B-MNN",
             "taobao-mnn/Qwen3.5-2B-MNN",
@@ -116,9 +116,8 @@ final class ModelCatalog {
             2_603_920L,
             NPU_BODY_SHA256,
             false,
-            "进程 RSS 279.3 MiB\n共享 DMA 缓冲区 1.07 GiB",
-            "小米 15 实测。峰值内存为进程 RSS，响应速度为模型就绪后生成一条短通知摘要的耗时，均取中位数。"
-                    + "NPU 采样版测八次，CPU 和 GPU 后端各测三次。NPU 加载含首次探测约 1.65 秒，解码约 34.9 token/s。共享缓冲区与进程 RSS 可能重叠。",
+            Messages.QWEN_2B_NPU_RAM,
+            Messages.QWEN_2B_MEASUREMENT,
             false
     );
 
@@ -127,13 +126,13 @@ final class ModelCatalog {
             new ModelSpec(
                     "qwen3-4b-instruct-2507",
                     "Qwen3-4B-Instruct-2507",
-                    "更强",
-                    "可选的大模型，中文通知分类和摘要质量更好，下载体积更大。",
-                    "约 2.47 GB，MNN 4 位量化",
-                    "质量强于 Qwen3.5-2B，适合更复杂的中文通知分类和摘要。选择 Hexagon 时，NPU 运行模型主体并选出每个输出 token，CPU 负责分词；NPU 不可用时回退 CPU。",
+                    Messages.HIGHER_QUALITY,
+                    Messages.QWEN_4B_SUMMARY,
+                    Messages.QWEN_4B_SPECS,
+                    Messages.QWEN_4B_DESCRIPTION,
                     "MNN INT4",
-                    "Hexagon NPU 约 117 MiB\nCPU 约 2,536 MiB",
-                    "Hexagon NPU 约 2.4 秒\nCPU 约 3.9 秒",
+                    Messages.QWEN_4B_RAM,
+                    Messages.QWEN_4B_SPEED,
                     "qwen3-4b-instruct-2507-mnn",
                     "MNN/Qwen3-4B-Instruct-2507-MNN",
                     "taobao-mnn/Qwen3-4B-Instruct-2507-MNN",
@@ -142,19 +141,19 @@ final class ModelCatalog {
                     "cadec4b36895cc98ce3996c0694644120e41a52584b750864d968cd1bc39b6fd",
                     false,
                     null,
-                    "小米 14 实测。峰值内存为进程 PSS，响应速度为模型就绪后生成一条短通知摘要的耗时，均取中位数。各后端测三次。",
+                    Messages.QWEN_4B_MEASUREMENT,
                     true
             ),
             new ModelSpec(
                     "qwen3.5-0.8b",
                     "Qwen3.5-0.8B",
                     null,
-                    "可选的小模型，下载体积更小。",
-                    "约 550 MB，MNN 4 位量化",
-                    "选择 Hexagon 时使用 NPU 与 CPU 混合推理。NPU 不可用时回退 CPU。",
+                    Messages.SMALL_MODEL_SUMMARY,
+                    Messages.SMALL_MODEL_SPECS,
+                    Messages.SMALL_MODEL_DESCRIPTION,
                     "MNN INT4",
-                    "CPU 924 MiB\nGPU（Vulkan）1,020 MiB\nNPU 混合 299 MiB",
-                    "CPU 0.36 秒\nGPU（Vulkan）0.68 秒\nNPU 混合 0.99 秒",
+                    Messages.SMALL_MODEL_RAM,
+                    Messages.SMALL_MODEL_SPEED,
                     "qwen3.5-0.8b-mnn",
                     "MNN/Qwen3.5-0.8B-MNN",
                     "taobao-mnn/Qwen3.5-0.8B-MNN",
@@ -163,7 +162,7 @@ final class ModelCatalog {
                     null,
                     true,
                     null,
-                    "小米 15 实测。峰值内存为进程 RSS，响应速度为模型就绪后生成一条短通知摘要的耗时，均取中位数。各后端测三次。",
+                    Messages.SMALL_MODEL_MEASUREMENT,
                     false
             )
     );
@@ -349,17 +348,17 @@ final class ModelCatalog {
         if (Config.DOWNLOAD_SOURCE_HUGGINGFACE.equals(source)) {
             return "Hugging Face";
         }
-        return "魔搭社区";
+        return Messages.MODELSCOPE.get();
     }
 
     static String sourceDisplaySubtitle(String source) {
         if (Config.DOWNLOAD_SOURCE_HF_MIRROR.equals(source)) {
-            return "Hugging Face 国内镜像节点";
+            return Messages.HF_MIRROR_HINT.get();
         }
         if (Config.DOWNLOAD_SOURCE_HUGGINGFACE.equals(source)) {
-            return "Hugging Face 官方直连（需良好国际网络）";
+            return Messages.HF_DIRECT_HINT.get();
         }
-        return "ModelScope 国内高速直连（推荐）";
+        return Messages.MODELSCOPE_HINT.get();
     }
 
     static String modelScopeTreeUrl(ModelSpec spec) {
@@ -392,7 +391,7 @@ final class ModelCatalog {
     }
 
     static String formatBytes(long bytes) {
-        if (bytes < 0L) return "未知";
+        if (bytes < 0L) return Messages.UNKNOWN.get();
         if (bytes < 1024L) return bytes + " B";
         double kb = bytes / 1024.0;
         if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb);

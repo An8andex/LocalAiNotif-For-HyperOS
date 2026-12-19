@@ -21,11 +21,14 @@ public final class SummarySettingsActivity extends Activity {
     private static final int[] MIN_LENGTH_OPTIONS = {0, 10, 15, 30, 50};
 
     private HyperSettingsUi.Palette mPalette;
+    private HyperSettingsUi.SummaryPreviewView mPreview;
+    private HyperSettingsUi.SwitchRowParts mMasterRow;
     private HyperSettingsUi.SwitchRowParts mScreenOnRow;
     private HyperSettingsUi.NavRowParts mWaitRow;
     private HyperSettingsUi.NavRowParts mThresholdRow;
     private HyperSettingsUi.NavRowParts mMinLengthRow;
 
+    private boolean mGroupSummary = Config.DEFAULT_GROUP_SUMMARY;
     private boolean mScreenOn = Config.DEFAULT_SUMMARIZE_SCREEN_ON;
     private int mWaitSeconds = Config.DEFAULT_WAIT_SECONDS;
     private int mThreshold = Config.DEFAULT_NOTIFICATION_THRESHOLD;
@@ -40,23 +43,57 @@ public final class SummarySettingsActivity extends Activity {
         HyperSettingsUi.configureEdgeToEdge(this, mPalette);
 
         setContentView(buildContentView());
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
         loadConfig();
     }
 
     private View buildContentView() {
         HyperSettingsUi.PageShell shell = HyperSettingsUi.buildPageShell(
-                this, mPalette, "摘要设置", true);
+                this, mPalette, Messages.SUMMARY_SETTINGS.get(), true);
         LinearLayout content = shell.content;
 
+        mPreview = new HyperSettingsUi.SummaryPreviewView(this, mPalette);
+        mPreview.setPreviewEnabled(mGroupSummary, false);
+        HyperSettingsUi.addFeaturePreview(content, mPalette, mPreview,
+                Messages.SUMMARY_DESCRIPTION.get());
+        LinearLayout masterCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
+        mMasterRow = HyperSettingsUi.createSwitchRow(
+                this,
+                mPalette,
+                Messages.ENABLE_SUMMARY.get(),
+                null,
+                mGroupSummary,
+                true,
+                true);
+        mMasterRow.row.setOnClickListener(view -> {
+            if (mMasterRow.isBusy()) return;
+            boolean target = !mMasterRow.toggle.isChecked();
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            applyMasterVisual(target, true);
+            mMasterRow.setBusy(true);
+            Bundle delta = new Bundle();
+            delta.putBoolean(Config.KEY_GROUP_SUMMARY, target);
+            saveConfig(delta, () -> mMasterRow.setBusy(false), () -> {
+                applyMasterVisual(!target, true);
+                mMasterRow.setBusy(false);
+            });
+        });
+        masterCard.addView(mMasterRow.row);
+        content.addView(masterCard);
+
         // Group 1: 触发时机
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "触发时机", 4));
+        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, Messages.TIMING.get(), 16));
         LinearLayout timingCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
 
         mScreenOnRow = HyperSettingsUi.createSwitchRow(
                 this,
                 mPalette,
-                "亮屏时生成摘要",
-                "关闭后仅在息屏时生成摘要，亮屏期间保持原文。",
+                Messages.SUMMARY_SCREEN_ON.get(),
+                Messages.SUMMARY_SCREEN_ON_HINT.get(),
                 mScreenOn,
                 true,
                 false);
@@ -64,12 +101,12 @@ public final class SummarySettingsActivity extends Activity {
             if (mScreenOnRow.isBusy()) return;
             boolean target = !mScreenOnRow.toggle.isChecked();
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            mScreenOnRow.toggle.setChecked(target, true);
+            applyScreenOnVisual(target, true);
             mScreenOnRow.setBusy(true);
             Bundle delta = new Bundle();
             delta.putBoolean(Config.KEY_SUMMARIZE_SCREEN_ON, target);
             saveConfig(delta, () -> mScreenOnRow.setBusy(false), () -> {
-                mScreenOnRow.toggle.setChecked(!target, true);
+                applyScreenOnVisual(!target, true);
                 mScreenOnRow.setBusy(false);
             });
         });
@@ -79,56 +116,77 @@ public final class SummarySettingsActivity extends Activity {
         mWaitRow = HyperSettingsUi.createDropdownRow(
                 this,
                 mPalette,
-                "合并等待时间",
-                "收到通知后延迟汇总，减少短时间内重复推理。",
+                Messages.SUMMARY_DELAY.get(),
+                Messages.SUMMARY_DELAY_HINT.get(),
                 formatWait(mWaitSeconds),
                 false,
                 false);
         mWaitRow.row.setOnClickListener(view -> showNumberMenu(
                 view, Config.KEY_WAIT_SECONDS, WAIT_OPTIONS, () -> mWaitSeconds,
-                value -> value == 0 ? "立即触发（0 秒）" : formatWait(value)));
+                value -> value == 0 ? Messages.IMMEDIATE_SECONDS.get() : formatWait(value)));
         timingCard.addView(mWaitRow.row);
         timingCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mThresholdRow = HyperSettingsUi.createDropdownRow(
                 this,
                 mPalette,
-                "最小触发数量",
-                "待处理通知达到设定数量后再启动调度。",
+                Messages.SUMMARY_THRESHOLD.get(),
+                Messages.SUMMARY_THRESHOLD_HINT.get(),
                 formatThreshold(mThreshold),
                 false,
                 true);
         mThresholdRow.row.setOnClickListener(view -> showNumberMenu(
                 view, Config.KEY_NOTIFICATION_THRESHOLD, THRESHOLD_OPTIONS, () -> mThreshold,
-                value -> formatThreshold(value) + (value == Config.DEFAULT_NOTIFICATION_THRESHOLD ? "（默认）" : "")));
+                value -> UiText.withDefault(formatThreshold(value), value == Config.DEFAULT_NOTIFICATION_THRESHOLD)));
         timingCard.addView(mThresholdRow.row);
         content.addView(timingCard);
 
         // Group 2: 内容门槛
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "内容门槛", 18));
+        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, Messages.CONTENT.get(), 16));
         LinearLayout scopeCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
 
         mMinLengthRow = HyperSettingsUi.createDropdownRow(
                 this,
                 mPalette,
-                "最小字数门槛",
-                "普通折叠通知总正文超过此字数才生成摘要，重要通知不受限制。",
+                Messages.SUMMARY_MIN_LENGTH.get(),
+                Messages.SUMMARY_MIN_LENGTH_HINT.get(),
                 formatMinLength(mMinLength),
                 true,
                 true);
         mMinLengthRow.row.setOnClickListener(view -> showNumberMenu(
                 view, Config.KEY_MIN_LENGTH, MIN_LENGTH_OPTIONS, () -> mMinLength,
-                value -> value == 0 ? "不限制（0 字）"
-                        : formatMinLength(value) + (value == Config.DEFAULT_MIN_LENGTH ? "（默认）" : "")));
+                value -> value == 0 ? Messages.NO_LIMIT_CHARACTERS.get()
+                        : UiText.withDefault(formatMinLength(value), value == Config.DEFAULT_MIN_LENGTH)));
         scopeCard.addView(mMinLengthRow.row);
         content.addView(scopeCard);
 
         content.addView(HyperSettingsUi.createFooter(
                 this,
                 mPalette,
-                "修改后会立即同步至系统通知服务，无需重启设备。"));
+                Messages.CHANGES_IMMEDIATE.get()));
 
+        updateDetailAlpha();
         return shell.root;
+    }
+
+    private void applyMasterVisual(boolean enabled, boolean animate) {
+        mGroupSummary = enabled;
+        if (mMasterRow != null) mMasterRow.toggle.setChecked(enabled, animate);
+        if (mPreview != null) mPreview.setPreviewEnabled(enabled, animate);
+        updateDetailAlpha();
+    }
+
+    private void applyScreenOnVisual(boolean enabled, boolean animate) {
+        mScreenOn = enabled;
+        if (mScreenOnRow != null) mScreenOnRow.toggle.setChecked(enabled, animate);
+    }
+
+    private void updateDetailAlpha() {
+        boolean dimmed = !mGroupSummary;
+        if (mScreenOnRow != null) HyperSettingsUi.setRowDimmed(mScreenOnRow.row, dimmed);
+        if (mWaitRow != null) HyperSettingsUi.setRowDimmed(mWaitRow.row, dimmed);
+        if (mThresholdRow != null) HyperSettingsUi.setRowDimmed(mThresholdRow.row, dimmed);
+        if (mMinLengthRow != null) HyperSettingsUi.setRowDimmed(mMinLengthRow.row, dimmed);
     }
 
     private void showNumberMenu(View anchor, String key, int[] options,
@@ -150,47 +208,58 @@ public final class SummarySettingsActivity extends Activity {
     }
 
     private void loadConfig() {
-        new Thread(() -> {
+        HyperSettingsUi.FEATURE_IO.execute(() -> {
             Bundle result = HyperSettingsUi.callGetConfig(this);
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed() || result == null) return;
                 applyConfig(result, false);
             });
-        }, "LocalAiNotif-summary-load").start();
+        });
     }
 
     private void saveConfig(Bundle delta, Runnable onSuccess, Runnable onFailure) {
         HyperSettingsUi.saveConfigAsync(
-                this, null, "LocalAiNotif-summary-save", delta,
+                this, HyperSettingsUi.FEATURE_IO, null, delta,
                 result -> {
-                    applyConfig(result, true);
                     if (onSuccess != null) onSuccess.run();
+                    applyConfig(result, true);
                 },
                 onFailure,
-                "无法保存摘要设置");
+                Messages.SAVE_SUMMARY_SETTINGS_FAILED.get());
     }
 
     private void applyConfig(Bundle config, boolean animate) {
-        mScreenOn = config.getBoolean(Config.KEY_SUMMARIZE_SCREEN_ON, Config.DEFAULT_SUMMARIZE_SCREEN_ON);
+        if (mMasterRow == null || !mMasterRow.isBusy()) {
+            mGroupSummary = config.getBoolean(Config.KEY_GROUP_SUMMARY, Config.DEFAULT_GROUP_SUMMARY);
+            applyMasterVisual(mGroupSummary, animate);
+        }
+        if (mScreenOnRow == null || !mScreenOnRow.isBusy()) {
+            mScreenOn = config.getBoolean(
+                    Config.KEY_SUMMARIZE_SCREEN_ON, Config.DEFAULT_SUMMARIZE_SCREEN_ON);
+            if (mScreenOnRow != null) mScreenOnRow.toggle.setChecked(mScreenOn, animate);
+        }
         mWaitSeconds = config.getInt(Config.KEY_WAIT_SECONDS, Config.DEFAULT_WAIT_SECONDS);
         mThreshold = config.getInt(Config.KEY_NOTIFICATION_THRESHOLD, Config.DEFAULT_NOTIFICATION_THRESHOLD);
         mMinLength = config.getInt(Config.KEY_MIN_LENGTH, Config.DEFAULT_MIN_LENGTH);
 
-        if (mScreenOnRow != null) mScreenOnRow.toggle.setChecked(mScreenOn, animate);
         if (mWaitRow != null) mWaitRow.value.setText(formatWait(mWaitSeconds));
         if (mThresholdRow != null) mThresholdRow.value.setText(formatThreshold(mThreshold));
         if (mMinLengthRow != null) mMinLengthRow.value.setText(formatMinLength(mMinLength));
+        if (mPreview != null) {
+            String glowStyle = config.getString(Config.KEY_GLOW_STYLE, Config.DEFAULT_GLOW_STYLE);
+            mPreview.setGlowStyle(Config.isXiaoAiGlow(glowStyle), false);
+        }
     }
 
     private static String formatWait(int seconds) {
-        return seconds <= 0 ? "立即触发" : seconds + " 秒";
+        return seconds <= 0 ? Messages.IMMEDIATELY.get() : UiText.seconds(seconds);
     }
 
     private static String formatThreshold(int threshold) {
-        return threshold + " 条";
+        return threshold + (threshold == 1 ? Messages.NOTIFICATION_SINGULAR.get() : Messages.NOTIFICATION_PLURAL.get());
     }
 
     private static String formatMinLength(int minLength) {
-        return minLength <= 0 ? "不限制" : minLength + " 字";
+        return minLength <= 0 ? Messages.NO_LIMIT.get() : UiText.characters(minLength);
     }
 }

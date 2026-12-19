@@ -479,6 +479,7 @@ final class MiMoWorker {
 
     static String buildF1Instruction(String systemPrompt) {
         String instruction = systemPrompt == null ? "" : systemPrompt.trim();
+        if (NotificationLanguage.hasLanguageInstructions(instruction)) return instruction;
         return instruction.isEmpty() ? COMMON_MIMO_RULES : instruction + '\n' + COMMON_MIMO_RULES;
     }
 
@@ -1041,6 +1042,11 @@ final class MiMoWorker {
 
         PromptKind kind = detectPromptKind(system);
         String task = stripTrailingNoThink(prompt);
+        // These prompts already contain data isolation and length rules. The Chinese adapter
+        // would replace the language instruction after </notif> and bias the result to Chinese.
+        if (NotificationLanguage.hasLanguageInstructions(system)) {
+            return new MessagePlan("user", system + "\n\n" + task);
+        }
         if (kind == PromptKind.CLASSIFICATION && qualcommMimoClassifier) {
             return new MessagePlan("user",
                     QUALCOMM_CLASSIFICATION_RULES + "\n现在分类以下通知：\n" + task);

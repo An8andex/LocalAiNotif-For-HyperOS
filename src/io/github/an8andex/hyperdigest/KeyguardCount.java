@@ -19,7 +19,7 @@ final class KeyguardCount {
     private float scaleX = 1f;
     private float scaleY = 1f;
     private int lastValue;
-    private boolean lastChinese;
+    private ModuleLanguage lastLanguage;
     private String label;
 
     KeyguardCount(View owner, View row, TextView count, View divider) {
@@ -32,11 +32,11 @@ final class KeyguardCount {
     }
 
     void show(int value, boolean dozing) {
-        boolean chinese = "zh".equals(count.getResources().getConfiguration().getLocales().get(0).getLanguage());
-        if (label == null || value != lastValue || chinese != lastChinese) {
+        ModuleLanguage language = ModuleLanguage.current();
+        if (label == null || value != lastValue || language != lastLanguage) {
             lastValue = value;
-            lastChinese = chinese;
-            label = chinese ? value + "个通知" : value + (value == 1 ? " notification" : " notifications");
+            lastLanguage = language;
+            label = (value == 1 ? Messages.KEYGUARD_COUNT_ONE : Messages.KEYGUARD_COUNT_OTHER).format(value);
         }
         // HyperOS can rebind the same TextView without changing the number of hidden rows.
         number.setText(count, label);

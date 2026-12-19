@@ -41,6 +41,12 @@ public final class ReduceInterruptionsTileService extends TileService {
     };
 
     @Override
+    public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        if (receiverRegistered) renderTile();
+    }
+
+    @Override
     public void onTileAdded() {
         super.onTileAdded();
         refreshFromProvider();
@@ -134,15 +140,17 @@ public final class ReduceInterruptionsTileService extends TileService {
     private void renderTile() {
         Tile tile = getQsTile();
         if (tile == null) return;
-        tile.setLabel("减少干扰");
+        String label = Messages.REDUCE_INTERRUPTIONS.get();
+        tile.setLabel(label);
+        tile.setContentDescription(label);
         tile.setIcon(ReduceInterruptions.createTileIcon(this));
         tile.setState(active ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         if (!modelReady) {
-            tile.setSubtitle(active ? "未下载模型，当前等同勿扰" : "未下载模型");
+            tile.setSubtitle(active ? Messages.TILE_NO_MODEL_DND.get() : Messages.TILE_NO_MODEL.get());
         } else if (active) {
-            tile.setSubtitle(lockScreenOnly ? "仅锁屏生效" : "放行重要通知");
+            tile.setSubtitle(lockScreenOnly ? Messages.TILE_LOCK_ONLY.get() : Messages.TILE_PRIORITY_ONLY.get());
         } else {
-            tile.setSubtitle("已关闭");
+            tile.setSubtitle(Messages.TILE_OFF.get());
         }
         tile.updateTile();
     }

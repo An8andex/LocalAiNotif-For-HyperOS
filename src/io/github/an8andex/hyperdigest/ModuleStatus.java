@@ -25,7 +25,7 @@ final class ModuleStatus {
 
     static String formatFrameworkSummary() {
         if (!sSelfHooked) {
-            return "未检测到框架注入";
+            return Messages.NO_FRAMEWORK.get();
         }
         StringBuilder sb = new StringBuilder();
         sb.append(sFrameworkName.isEmpty() ? "LSPosed" : sFrameworkName);

@@ -58,11 +58,11 @@ public final class ModelDownloadService extends Service implements ModelDownload
             if (nm == null) return;
             ensureChannel(nm);
             String text = autoActivated
-                    ? modelName + " 已下载并自动启用，推理引擎已就绪。"
-                    : modelName + " 已下载完成，点击前往启用。";
+                    ? Messages.DOWNLOAD_AUTO_ENABLED.format(modelName)
+                    : Messages.DOWNLOAD_TAP_ENABLE.format(modelName);
             Notification notif = new Notification.Builder(context, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                    .setContentTitle("端侧模型下载完成")
+                    .setContentTitle(Messages.MODEL_DOWNLOADED.get())
                     .setContentText(text)
                     .setAutoCancel(true)
                     .setContentIntent(openDownloadPageIntent(context))
@@ -80,8 +80,8 @@ public final class ModelDownloadService extends Service implements ModelDownload
             ensureChannel(nm);
             Notification notif = new Notification.Builder(context, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.stat_notify_error)
-                    .setContentTitle(modelName + " 下载中断")
-                    .setContentText(reason != null ? reason : "可返回应用断点续传。")
+                    .setContentTitle(Messages.DOWNLOAD_INTERRUPTED.format(modelName))
+                    .setContentText(reason != null ? reason : Messages.DOWNLOAD_RESUME_HINT.get())
                     .setAutoCancel(true)
                     .setContentIntent(openDownloadPageIntent(context))
                     .build();
@@ -99,6 +99,16 @@ public final class ModelDownloadService extends Service implements ModelDownload
             ensureChannel(mNotifManager);
         }
         mManager.addListener(this);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (mNotifManager != null) {
+            ensureChannel(mNotifManager);
+            ModelDownloadManager.Snapshot snap = mManager.getActiveSnapshot();
+            if (snap != null) mNotifManager.notify(PROGRESS_NOTIF_ID, buildProgressNotification(snap));
+        }
     }
 
     @Override
@@ -182,7 +192,7 @@ public final class ModelDownloadService extends Service implements ModelDownload
     private Notification buildProgressNotification(ModelDownloadManager.Snapshot snap) {
         String modelId = snap != null ? snap.modelId : mTrackingModelId;
         ModelCatalog.ModelSpec spec = ModelCatalog.findById(modelId);
-        String name = spec != null ? spec.displayName : "端侧模型";
+        String name = spec != null ? spec.displayName : Messages.MODEL.get();
 
         String title;
         String detail;
@@ -190,16 +200,16 @@ public final class ModelDownloadService extends Service implements ModelDownload
         int percent = 0;
 
         if (snap == null || snap.state == ModelDownloadManager.State.FETCHING_META) {
-            title = "正在准备下载 " + name;
-            detail = "正在获取模型文件清单…";
+            title = Messages.DOWNLOAD_PREPARING.format(name);
+            detail = Messages.DOWNLOAD_LISTING.get();
             indeterminate = true;
         } else if (snap.state == ModelDownloadManager.State.VERIFYING) {
-            title = "正在校验 " + name;
-            detail = "正在检查模型文件完整性…";
+            title = Messages.VERIFYING_MODEL.format(name);
+            detail = Messages.DOWNLOAD_CHECKING_FILES.get();
             indeterminate = true;
         } else {
             percent = snap.progressPercent();
-            title = "正在下载 " + name + "（" + percent + "%）";
+            title = Messages.DOWNLOAD_PROGRESS.format(name, percent);
             String speed = ModelCatalog.formatSpeed(snap.speedBytesPerSec);
             detail = ModelCatalog.formatBytes(snap.downloadedBytes)
                     + " / " + ModelCatalog.formatBytes(snap.totalBytes)
@@ -231,8 +241,8 @@ public final class ModelDownloadService extends Service implements ModelDownload
                     this, 2, cancelIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-            builder.addAction(new Notification.Action.Builder(null, "暂停", pausePi).build());
-            builder.addAction(new Notification.Action.Builder(null, "取消", cancelPi).build());
+            builder.addAction(new Notification.Action.Builder(null, Messages.PAUSE.get(), pausePi).build());
+            builder.addAction(new Notification.Action.Builder(null, Messages.CANCEL.get(), cancelPi).build());
         }
         return builder.build();
     }
@@ -246,10 +256,10 @@ public final class ModelDownloadService extends Service implements ModelDownload
     }
 
     private static void ensureChannel(NotificationManager nm) {
-        if (nm.getNotificationChannel(CHANNEL_ID) != null) return;
+        // Re-register the same channel to refresh its localized name and description.
         NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID, "端侧模型下载", NotificationManager.IMPORTANCE_LOW);
-        channel.setDescription("显示端侧语言模型下载进度与完成提醒");
+                CHANNEL_ID, Messages.DOWNLOAD_CHANNEL.get(), NotificationManager.IMPORTANCE_LOW);
+        channel.setDescription(Messages.DOWNLOAD_CHANNEL_HINT.get());
         channel.setShowBadge(false);
         nm.createNotificationChannel(channel);
     }

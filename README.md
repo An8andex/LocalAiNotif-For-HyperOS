@@ -1,6 +1,6 @@
 # HyperDigest
 
-HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS](https://github.com/InternetBugs/LocalAiNotif-For-HyperOS) 主线维护，当前同步至 `v2.3.5-pre.3`。
+HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS](https://github.com/InternetBugs/LocalAiNotif-For-HyperOS) 主线维护，当前同步至 `v2.3.5`。
 
 ## 分支介绍
 
@@ -17,7 +17,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 下载与安装
 
-当前版本 **`2.7.0`**（`versionCode 56`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.5-pre.3`。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
+当前版本 **`2.8.0`**（`versionCode 57`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.5`。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
 
 1. 目标环境为 **HyperOS 4 / Android 17 / ARM64**，使用支持 `libxposed` API 102 的 LSPosed。其他版本兼容性待验证。
 2. 在 LSPosed 中启用模块，勾选系统框架、系统界面、通知管理、设置与模块自身作用域；使用 MiMo 时再勾选小米 AI 服务（`com.xiaomi.aiservice`）。 [作用域列表](META-INF/xposed/scope.list)
@@ -45,13 +45,12 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 近期更新
 
-- 同步上游 `v2.3.5-pre.3`：LSPosed 热重载支持（SystemUI、系统框架、小米 AI 服务与设置页），热重载后恢复通知分组、分类、摘要与锁屏状态。
-- 端侧推理：NPU 初始化超时不再长期熔断，等待期先用 CPU、冷却后自动恢复 NPU；HyperOS 冻结推理进程时不再误报加载超时；新增 Qwen3-4B-Instruct-2507 预设与小米 18 系列系统 MiMo 支持。
-- 锁屏与「减少干扰」：新增「关闭锁屏修改」开关，保存后可提示一键重启系统界面；锁屏标识避让大时钟、媒体卡片、指纹区域与超级岛，并遵循系统隐私设置。
-- 通知与分类：验证码/取件码保真校验，小米互联通知按来源设备分组，通知组展开/收起过渡修正；运营商欠费与物流异常分类调整。
-- 稳定性与下载：模型替换原子化与断点续传 `Content-Range` 校验，状态广播接收器补齐 `STATUS_BAR_SERVICE` 权限校验。
-- Fork 特性：第三方 API（OpenAI 兼容）与重要通知分类、自定义提示词、真实通知自检；融合小爱流光与星云极光的卡片光圈、旋转扫光、亮度呼吸与待播光浪；摘要行数上限 9 行；更名 HyperDigest、应用内更新指向本仓库且稳定版忽略预发布；API 密钥清除、HTTPS 地址补全、配置加载重试与开机拉起推理进程。
-- APK 原生库按 16 KiB ZIP 对齐。
+- 同步上游 `v2.3.5`：AI 摘要与概括按通知原文语言输出（外语不再被翻译）；日语、韩语使用专用提示词并校验日期、时间与金额；新增物流/快递事实一致性校验，校验失败自动重试一次后保留原文。
+- 全新国际化：界面支持简体中文 / 繁體中文 / English / 日本語 / 한국어，「更多设置 → 通用 → 模块语言」可单独切换，默认跟随系统；系统设置入口、控制中心开关与通知标签同步适配。
+- 设置页重构：首页只保留模块状态与功能入口，摘要、概括、重要通知、推广收纳、减少干扰、更多设置与推理设置各自独立成页。
+- 保留上游 `v2.3.5-pre.3` 起的全部修复：LSPosed 热重载、NPU 超时自动恢复、Qwen3-4B 预设、小米 18 系列系统 MiMo、锁屏布局避让与「关闭锁屏修改」开关、模型下载原子替换与断点续传校验。
+- Fork 特性：第三方 API（OpenAI 兼容）与重要通知分类、自定义提示词、真实通知自检；入口在「更多设置 → 第三方 API」，引擎在「更多设置 → 推理设置 → 推理引擎」中选择；融合小爱流光与星云极光的卡片光圈、旋转扫光、亮度呼吸与待播光浪；摘要行数上限 9 行；更名 HyperDigest、应用内更新指向本仓库且稳定版忽略预发布；API 密钥清除、HTTPS 地址补全、配置加载重试与开机拉起推理进程。
+- 构建基线改为上游 `v2.3.5` 官方 APK 的资源、原生库与 Xposed 元数据（包含 `localeConfig` 与新增组件），APK 原生库按 16 KiB ZIP 对齐。
 
 ## 已知问题
 
@@ -61,9 +60,9 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 构建与反馈
 
-项目使用 Java 17、Android Framework 原生 View 与 C++ JNI。个人测试构建复用经校验的上游 `v2.3.0` APK 资源、原生库与 Xposed 元数据，需要 JDK 17+、Android API 36、R8/D8（已验证 `8.9.35`）、apksigner、zipalign、Python 3 与外部签名材料。 [构建说明](FORK_README.md) · [构建脚本](tools/personal-test/build-lite.sh) · [架构与开发指引](docs/design.md)
+项目使用 Java 17、Android Framework 原生 View 与 C++ JNI。个人测试构建复用经校验的上游 `v2.3.5` APK 资源、原生库与 Xposed 元数据，并在编译前由 `tools/i18n.py` 与 `tools/generate_version.py` 生成文案与版本常量，需要 JDK 17+、Android API 36、R8/D8（已验证 `8.9.35`）、apksigner、zipalign、Python 3 与外部签名材料。 [构建说明](FORK_README.md) · [构建脚本](tools/personal-test/build-lite.sh) · [架构与开发指引](docs/design.md)
 
-源码修改通过 Java 全量编译、D8 与四套离线回归测试。反馈请附机型、HyperOS 与 Android 版本、所选引擎和复现步骤；提交前请遮住通知正文、密钥与账号。 [提交 Issue](https://github.com/An8andex/LocalAiNotif-For-HyperOS/issues)
+源码修改通过 Java 全量编译、D8、四套离线回归测试与 `tests/test_i18n.py` 文案校验。反馈请附机型、HyperOS 与 Android 版本、所选引擎和复现步骤；提交前请遮住通知正文、密钥与账号。 [提交 Issue](https://github.com/An8andex/LocalAiNotif-For-HyperOS/issues)
 
 ## 致谢
 
@@ -73,7 +72,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 上游主线原版说明
 
-以下为上游主线 `v2.3.5-pre.3` 对应的项目说明。其中的纯本地推理、硬件实测和官方发版说明适用于上游版本。本 Fork 的第三方 API 行为与下载入口见上文。 [上游原文](https://github.com/InternetBugs/LocalAiNotif-For-HyperOS/blob/v2.3.5-pre.3/README.md)
+以下为上游主线 `v2.3.5` 对应的项目说明。其中的纯本地推理、硬件实测和官方发版说明适用于上游版本。本 Fork 的第三方 API 行为与下载入口见上文。 [上游原文](https://github.com/InternetBugs/LocalAiNotif-For-HyperOS/blob/v2.3.5/README.md)
 
 <p align="center">
   <img src="docs/images/banner-overview.png" alt="LocalAiNotif For HyperOS — 本地端侧大模型驱动的 HyperOS 智能通知模块" width="100%">
@@ -82,6 +81,8 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 ### LocalAiNotif For HyperOS
 
 > 本地端侧大模型驱动的 HyperOS 智能通知模块（LSPosed · 全程离线端侧推理）
+
+简体中文 · [English](README.en.md)
 
 **LocalAiNotif For HyperOS** 是一款面向小米澎湃 OS（HyperOS）的开源 LSPosed 模块。模块默认内置 [MNN-LLM](https://github.com/alibaba/MNN) 端侧推理引擎，在设备本地运行 **Qwen3.5** 量化模型，根据设备自动选择 **Hexagon NPU、Vulkan GPU 或 CPU**。搭载玄戒芯片或小米 18 系列的小米设备也可在设置中切换为设备自带的**小米系统模型**。模块为系统通知中心、锁屏、状态栏、音量面板与小米超级岛带来 **AI 摘要**、**AI 概括**、**重要通知专区**、**噪音过滤** 与 **减少干扰模式**。所有通知文本均在手机本地离线处理，**无需云端 API、不上传任何隐私数据**，使用内置 MNN 模型时不依赖小米云控或小米账号。
 
@@ -97,7 +98,8 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 > 以下配图基于默认**「超级小爱流光」**主题绘制，实际渲染效果随所选光效风格（支持热切「星云极光」）、系统深浅色与壁纸材质实时自适应。
 
 ### 1. AI 摘要（折叠组多条汇总）
-- **自然连贯第三人称摘要**：默认开启且对全部应用生效。通知先按系统流程即时投递原文；同一应用的多条通知折叠成组后，由端侧模型在后台生成 **1–2 句自然连贯的第三人称汇总**（保留发件人、关键动作及验证码/取件码/时间/金额/地点，保持原文语言）。
+- **自然连贯第三人称摘要**：默认开启且对全部应用生效。通知先按系统流程即时投递原文；同一应用的多条通知折叠成组后，由端侧模型在后台生成 **1–2 句自然连贯的第三人称汇总**（保留发件人、关键动作及验证码/取件码/时间/金额/地点）。
+- **保留原文语言**：AI 摘要和 AI 概括按通知原文的语言生成。设置中的「模块语言」只控制界面。
 - **富样式上下文与确定性尾注**：支持提取多轮聊天记录（最新 4 轮）与多行列表通知，单次整理最新 8 条并按时间正序汇总；当组内通知超出整理窗口或涉及多发件人时，自动补齐余量尾注（如「等共 N 条通知」）。
 - **宁缺毋滥护栏**：前置校验模型就绪状态（无模型不发请求、不播扫光），不做规则截断假摘要兜底；自动拦截空输出、提示词泄漏、复读循环、照抄原文以及丢失/篡改显式验证码或取件码的情况，异常时静默保留原生折叠预览。
 - **内联流光微标与 3 阶段动效**：不改动卡片原生底色与外框，折叠预览行首绘制双四角星芒 **`✦✦ AI 摘要 |`** 与轻混流光正文，折叠卡片按实际排版高度自适应伸缩（上限 4 行）。推理时原文保持可读，首次显示或更新摘要时播放扫光，亮屏或重新下拉时徽标微亮。展开、收起和拖拽沿用系统动画，收起稳定后由原文平滑切回已有摘要。遵循锁屏隐私和系统减弱动效设置。

@@ -74,25 +74,25 @@ public final class MiMoProtocol {
     }
 
     static String modelLabel(String status) {
-        if (F1_READY.equals(status)) return "F1 可用";
-        if (F1_FAILED.equals(status)) return "F1 验证失败";
-        if (F1_CHECKING.equals(status)) return "F1 验证中";
-        if (READY.equals(status)) return "可用";
-        if (UNAVAILABLE.equals(status)) return "未下发";
-        if (FAILED.equals(status)) return "验证失败";
-        if (CHECKING.equals(status)) return "验证中";
-        return "待连接";
+        if (F1_READY.equals(status)) return Messages.F1_READY.get();
+        if (F1_FAILED.equals(status)) return Messages.F1_FAILED.get();
+        if (F1_CHECKING.equals(status)) return Messages.F1_CHECKING.get();
+        if (READY.equals(status)) return Messages.MIMO_READY.get();
+        if (UNAVAILABLE.equals(status)) return Messages.MIMO_UNAVAILABLE.get();
+        if (FAILED.equals(status)) return Messages.MIMO_FAILED.get();
+        if (CHECKING.equals(status)) return Messages.MIMO_CHECKING.get();
+        return Messages.MIMO_WAITING.get();
     }
 
     static String modelDescription(String status) {
-        if (F1_READY.equals(status)) return "玄戒 O1 的端侧 F1 模型已通过验证。";
-        if (F1_FAILED.equals(status)) return "端侧 F1 验证失败，将自动重试。可导出诊断日志查看原因。";
-        if (F1_CHECKING.equals(status)) return "正在验证玄戒 O1 的端侧 F1 模型。";
-        if (READY.equals(status)) return "系统 MiMo 已通过端侧推理验证。";
-        if (UNAVAILABLE.equals(status)) return "当前设备未下发系统 MiMo 模型。可切换至 MNN 本地模型。";
-        if (FAILED.equals(status)) return "端侧推理失败，将自动重试。请确认设备已安装兼容的系统模型。";
-        if (CHECKING.equals(status)) return "小米 AI 服务已连接，正在验证端侧推理。";
-        return "请确认已在 LSPosed 中启用小米 AI 服务作用域，并重启设备。";
+        if (F1_READY.equals(status)) return Messages.F1_READY_HINT.get();
+        if (F1_FAILED.equals(status)) return Messages.F1_FAILED_HINT.get();
+        if (F1_CHECKING.equals(status)) return Messages.F1_CHECKING_HINT.get();
+        if (READY.equals(status)) return Messages.MIMO_READY_HINT.get();
+        if (UNAVAILABLE.equals(status)) return Messages.MIMO_UNAVAILABLE_HINT.get();
+        if (FAILED.equals(status)) return Messages.MIMO_FAILED_HINT.get();
+        if (CHECKING.equals(status)) return Messages.MIMO_CHECKING_HINT.get();
+        return Messages.MIMO_WAITING_HINT.get();
     }
 
     static boolean isReady(String status) {

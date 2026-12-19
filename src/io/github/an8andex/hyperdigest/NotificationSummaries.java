@@ -93,6 +93,7 @@ final class NotificationSummaries {
     private SummaryConfig summaryConfig;
     private long summaryGeneration;
     private SummaryConfig recapConfig;
+    private boolean clearTranslatedRecaps;
     private long recapGeneration;
     private boolean recapInFlight;
     private String recapInFlightKey;
@@ -387,6 +388,9 @@ final class NotificationSummaries {
                     state.getLong("recap_revision", Config.DEFAULT_SUMMARY_REVISION),
                     state.getBoolean("recap_ready", false));
         }
+        // Old versions saved a non-empty locale when recaps could be translated.
+        String legacyRecapLanguage = state.getString("recap_language");
+        clearTranslatedRecaps = legacyRecapLanguage != null && !legacyRecapLanguage.isEmpty();
         Map<String, Long> recaps = new HashMap<>();
         readTimes(state, "recap", recaps);
         synchronized (lock) {
@@ -1056,7 +1060,9 @@ final class NotificationSummaries {
         long generation;
         synchronized (lock) {
             if (listRevision.get() != revision) return;
-            boolean resetRecaps = !java.util.Objects.equals(currentConfig, recapConfig);
+            boolean resetRecaps = clearTranslatedRecaps
+                    || !java.util.Objects.equals(currentConfig, recapConfig);
+            clearTranslatedRecaps = false;
             if (resetRecaps) {
                 recapConfig = currentConfig;
                 recapGeneration++;

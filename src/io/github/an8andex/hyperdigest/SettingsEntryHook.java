@@ -33,7 +33,6 @@ final class SettingsEntryHook {
     private static final String FALLBACK_ANCHOR_KEY = "notification_settings";
     private static final String TOP_GROUP_KEY = "localai_notif_top_group";
     private static final String ENTRY_KEY = "localai_notif_settings_entry";
-    private static final String ENTRY_TITLE = "端侧AI通知总结";
 
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor(r -> {
@@ -122,7 +121,7 @@ final class SettingsEntryHook {
         MAIN_HANDLER.post(() -> {
             Object frag = fragmentRef.get();
             if (frag == null || !isFragmentActive(frag)) return;
-            applyEntryState(frag, cl, show);
+            syncEntry(frag, cl);
         });
     }
 
@@ -147,6 +146,9 @@ final class SettingsEntryHook {
             try {
                 Bundle cfg = queryCtx.getContentResolver().call(PROVIDER, "get_config", null, null);
                 if (cfg != null) {
+                    if (cfg.containsKey(Config.KEY_MODULE_LANGUAGE)) {
+                        ModuleLanguage.setHostLanguage(ModuleLanguage.fromTag(cfg.getString(Config.KEY_MODULE_LANGUAGE)));
+                    }
                     show = cfg.getBoolean(
                             Config.KEY_SHOW_IN_SYSTEM_SETTINGS,
                             Config.DEFAULT_SHOW_IN_SYSTEM_SETTINGS);
@@ -253,7 +255,9 @@ final class SettingsEntryHook {
                 targetOrder = normalizeOrdersAndComputeTarget(screen, null);
             }
 
+            String title = Messages.SETTINGS_ENTRY.get();
             if (existing != null) {
+                invokeOneArg(existing, "setTitle", CharSequence.class, title);
                 Object existingParent = invokeNoArg(existing, "getParent");
                 if (existingParent == targetContainer) {
                     invokeOneArg(existing, "setOrder", int.class, targetOrder);
@@ -283,7 +287,7 @@ final class SettingsEntryHook {
             }
 
             invokeOneArg(entry, "setKey", String.class, ENTRY_KEY);
-            invokeOneArg(entry, "setTitle", CharSequence.class, ENTRY_TITLE);
+            invokeOneArg(entry, "setTitle", CharSequence.class, title);
             invokeOneArg(entry, "setPersistent", boolean.class, Boolean.FALSE);
             invokeOneArg(entry, "setShouldDisableView", boolean.class, Boolean.TRUE);
             invokeOneArg(entry, "setIntent", Intent.class, buildLaunchIntent());

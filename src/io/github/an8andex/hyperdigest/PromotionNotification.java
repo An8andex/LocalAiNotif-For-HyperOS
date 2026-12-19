@@ -5,7 +5,6 @@ import android.os.Bundle;
 import android.service.notification.StatusBarNotification;
 
 final class PromotionNotification {
-    static final String TITLE = "推广通知";
     private static final String VERSION = "localai.promotion_version";
 
     private PromotionNotification() {}
