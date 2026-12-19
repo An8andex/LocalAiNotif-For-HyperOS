@@ -6,6 +6,8 @@
 
 > 本地端侧大模型驱动的 HyperOS 智能通知模块（LSPosed · 全程离线端侧推理）
 
+简体中文 · [English](README.en.md)
+
 **LocalAiNotif For HyperOS** 是一款面向小米澎湃 OS（HyperOS）的开源 LSPosed 模块。模块默认内置 [MNN-LLM](https://github.com/alibaba/MNN) 端侧推理引擎，在设备本地运行 **Qwen3.5** 量化模型，根据设备自动选择 **Hexagon NPU、Vulkan GPU 或 CPU**。搭载玄戒芯片或小米 18 系列的小米设备也可在设置中切换为设备自带的**小米系统模型**。模块为系统通知中心、锁屏、状态栏、音量面板与小米超级岛带来 **AI 摘要**、**AI 概括**、**重要通知专区**、**噪音过滤** 与 **减少干扰模式**。所有通知文本均在手机本地离线处理，**无需云端 API、不上传任何隐私数据**，使用内置 MNN 模型时不依赖小米云控或小米账号。
 
 > [!IMPORTANT]
