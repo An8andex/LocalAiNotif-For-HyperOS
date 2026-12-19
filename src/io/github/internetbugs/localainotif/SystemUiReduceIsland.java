@@ -1,7 +1,5 @@
 package io.github.internetbugs.localainotif;
 
-import static io.github.internetbugs.localainotif.UiText.tr;
-
 import android.animation.ValueAnimator;
 import android.app.ActivityManager;
 import android.content.Context;
@@ -339,8 +337,8 @@ final class SystemUiReduceIsland {
         try {
             boolean xiaoAi = GlowStyle.isXiaoAi();
             String accent = active ? GlowStyle.islandFallbackHighlightHex(xiaoAi) : "#B4BAC6";
-            String title = active ? tr("减少干扰已开启", "Reduce interruptions on")
-                    : tr("减少干扰已关闭", "Reduce interruptions off");
+            String title = active ? Messages.REDUCE_ON.get()
+                    : Messages.REDUCE_OFF.get();
 
             Bundle pics = new Bundle();
             pics.putParcelable(PIC_KEY, islandIcon(active));

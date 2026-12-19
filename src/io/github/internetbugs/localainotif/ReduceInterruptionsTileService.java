@@ -1,7 +1,5 @@
 package io.github.internetbugs.localainotif;
 
-import static io.github.internetbugs.localainotif.UiText.tr;
-
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -142,17 +140,17 @@ public final class ReduceInterruptionsTileService extends TileService {
     private void renderTile() {
         Tile tile = getQsTile();
         if (tile == null) return;
-        String label = UiText.REDUCE.get();
+        String label = Messages.REDUCE_INTERRUPTIONS.get();
         tile.setLabel(label);
         tile.setContentDescription(label);
         tile.setIcon(ReduceInterruptions.createTileIcon(this));
         tile.setState(active ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         if (!modelReady) {
-            tile.setSubtitle(active ? tr("未下载模型，当前等同勿扰", "No model · Do Not Disturb") : tr("未下载模型", "No model"));
+            tile.setSubtitle(active ? Messages.TILE_NO_MODEL_DND.get() : Messages.TILE_NO_MODEL.get());
         } else if (active) {
-            tile.setSubtitle(lockScreenOnly ? tr("仅锁屏生效", "Lock screen only") : tr("放行重要通知", "Priority alerts only"));
+            tile.setSubtitle(lockScreenOnly ? Messages.TILE_LOCK_ONLY.get() : Messages.TILE_PRIORITY_ONLY.get());
         } else {
-            tile.setSubtitle(tr("已关闭", "Off"));
+            tile.setSubtitle(Messages.TILE_OFF.get());
         }
         tile.updateTile();
     }

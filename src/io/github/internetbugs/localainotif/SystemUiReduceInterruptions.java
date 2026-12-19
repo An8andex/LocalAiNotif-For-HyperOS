@@ -640,7 +640,7 @@ final class SystemUiReduceInterruptions {
 
     private static final class ModeIndicator extends ImageView implements ViewTreeObserver.OnPreDrawListener {
         final TextView clock;
-        private final Runnable languageListener = () -> setContentDescription(UiText.REDUCE.get());
+        private final Runnable languageListener = () -> setContentDescription(Messages.REDUCE_INTERRUPTIONS.get());
         int tint;
 
         ModeIndicator(TextView clock) {

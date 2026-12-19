@@ -1,7 +1,5 @@
 package io.github.internetbugs.localainotif;
 
-import static io.github.internetbugs.localainotif.UiText.tr;
-
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -276,7 +274,7 @@ final class GlowStyle {
     }
 
     static String displayLabel(String styleKey) {
-        return Config.isXiaoAiGlow(styleKey) ? tr("超级小爱流光", "XiaoAi glow") : tr("星云极光", "Nebula aurora");
+        return Config.isXiaoAiGlow(styleKey) ? Messages.GLOW_XIAOAI.get() : Messages.GLOW_NEBULA.get();
     }
 
     static void setCurrent(String styleKey) {
@@ -382,7 +380,7 @@ final class GlowStyle {
                     sMainHandler.post(() -> {
                         if (sDisposed) return;
                         boolean changed = cfg.containsKey(Config.KEY_MODULE_LANGUAGE)
-                                && UiText.setHostLanguage(ModuleLanguage.fromTag(cfg.getString(Config.KEY_MODULE_LANGUAGE)));
+                                && ModuleLanguage.setHostLanguage(ModuleLanguage.fromTag(cfg.getString(Config.KEY_MODULE_LANGUAGE)));
                         if (initial && cfg.containsKey(Config.KEY_GLOW_STYLE)) {
                             boolean style = Config.isXiaoAiGlow(cfg.getString(Config.KEY_GLOW_STYLE));
                             changed |= style != sXiaoAi;

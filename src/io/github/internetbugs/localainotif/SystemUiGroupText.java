@@ -884,10 +884,10 @@ final class SystemUiGroupText {
             state.view.setGlowStyle(xiaoAi);
             String displayText = formatForDisplay(resolved.summaryText, isMiuiStyle());
             if (resolved.deviceName != null) {
-                displayText = UiText.tr("来自 ", "From ") + resolved.deviceName + " · " + displayText;
+                displayText = Messages.FROM_DEVICE.get() + resolved.deviceName + " · " + displayText;
             }
             state.view.setText(state.view.buildSummarySpannable(displayText));
-            state.view.setContentDescription(UiText.SUMMARY.describe(displayText));
+            state.view.setContentDescription(Messages.SUMMARY.describe(displayText));
             layoutSpecChanged = true;
         }
         if (layoutSpecChanged) {

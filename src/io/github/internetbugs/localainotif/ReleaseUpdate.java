@@ -1,7 +1,5 @@
 package io.github.internetbugs.localainotif;
 
-import static io.github.internetbugs.localainotif.UiText.tr;
-
 import android.app.DownloadManager;
 import android.content.Context;
 import android.database.Cursor;
@@ -228,7 +226,7 @@ final class ReleaseUpdate {
                             String nextBody = nextQuote.group(1).trim();
                             if (!nextBody.isEmpty() && !GITHUB_ALERT.matcher(nextBody).matches()
                                     && !LIST_ITEM.matcher(nextBody).matches()) {
-                                spans.add(new InlineSpan(InlineStyle.PLAIN, tr("：", ": ")));
+                                spans.add(new InlineSpan(InlineStyle.PLAIN, Messages.SEPARATOR.get()));
                                 spans.addAll(parseInline(nextBody));
                                 i++;
                             }
@@ -292,11 +290,11 @@ final class ReleaseUpdate {
 
     private static String alertLabel(String kind) {
         return switch (kind) {
-            case "IMPORTANT" -> tr("重要提示", "Important");
-            case "NOTE" -> tr("说明", "Note");
-            case "TIP" -> tr("提示", "Tip");
-            case "WARNING" -> tr("注意", "Warning");
-            case "CAUTION" -> tr("警告", "Caution");
+            case "IMPORTANT" -> Messages.IMPORTANT.get();
+            case "NOTE" -> Messages.NOTE.get();
+            case "TIP" -> Messages.TIP.get();
+            case "WARNING" -> Messages.WARNING.get();
+            case "CAUTION" -> Messages.CAUTION.get();
             default -> kind;
         };
     }

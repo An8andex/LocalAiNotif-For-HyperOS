@@ -1,7 +1,5 @@
 package io.github.internetbugs.localainotif;
 
-import static io.github.internetbugs.localainotif.UiText.tr;
-
 /**
  * Wire contract shared by {@link InferenceProvider}, the persistent MiMo broker and code injected
  * into Xiaomi AIService.  Method and Bundle names intentionally match the validated MiMo-Hook
@@ -76,33 +74,25 @@ public final class MiMoProtocol {
     }
 
     static String modelLabel(String status) {
-        if (F1_READY.equals(status)) return tr("F1 可用", "F1 ready");
-        if (F1_FAILED.equals(status)) return tr("F1 验证失败", "F1 failed");
-        if (F1_CHECKING.equals(status)) return tr("F1 验证中", "Checking F1");
-        if (READY.equals(status)) return tr("可用", "Ready");
-        if (UNAVAILABLE.equals(status)) return tr("未下发", "Unavailable");
-        if (FAILED.equals(status)) return tr("验证失败", "Check failed");
-        if (CHECKING.equals(status)) return tr("验证中", "Checking");
-        return tr("待连接", "Waiting");
+        if (F1_READY.equals(status)) return Messages.F1_READY.get();
+        if (F1_FAILED.equals(status)) return Messages.F1_FAILED.get();
+        if (F1_CHECKING.equals(status)) return Messages.F1_CHECKING.get();
+        if (READY.equals(status)) return Messages.MIMO_READY.get();
+        if (UNAVAILABLE.equals(status)) return Messages.MIMO_UNAVAILABLE.get();
+        if (FAILED.equals(status)) return Messages.MIMO_FAILED.get();
+        if (CHECKING.equals(status)) return Messages.MIMO_CHECKING.get();
+        return Messages.MIMO_WAITING.get();
     }
 
     static String modelDescription(String status) {
-        if (F1_READY.equals(status)) return tr("玄戒 O1 的端侧 F1 模型已通过验证。",
-                "The on-device F1 model on XRING O1 passed verification.");
-        if (F1_FAILED.equals(status)) return tr("端侧 F1 验证失败，将自动重试。可导出诊断日志查看原因。",
-                "F1 verification failed and will retry automatically. Export the logs for details.");
-        if (F1_CHECKING.equals(status)) return tr("正在验证玄戒 O1 的端侧 F1 模型。",
-                "Verifying the on-device F1 model on XRING O1.");
-        if (READY.equals(status)) return tr("系统 MiMo 已通过端侧推理验证。",
-                "The built-in MiMo model passed the on-device inference test.");
-        if (UNAVAILABLE.equals(status)) return tr("当前设备未下发系统 MiMo 模型。可切换至 MNN 本地模型。",
-                "MiMo isn’t available on this device. You can switch to Local MNN.");
-        if (FAILED.equals(status)) return tr("端侧推理失败，将自动重试。请确认设备已安装兼容的系统模型。",
-                "On-device inference failed and will retry automatically. Check that a compatible system model is installed.");
-        if (CHECKING.equals(status)) return tr("小米 AI 服务已连接，正在验证端侧推理。",
-                "Connected to Xiaomi AI Service. Testing on-device inference.");
-        return tr("请确认已在 LSPosed 中启用小米 AI 服务作用域，并重启设备。",
-                "Include Xiaomi AI Service in the module’s LSPosed scope and restart your phone.");
+        if (F1_READY.equals(status)) return Messages.F1_READY_HINT.get();
+        if (F1_FAILED.equals(status)) return Messages.F1_FAILED_HINT.get();
+        if (F1_CHECKING.equals(status)) return Messages.F1_CHECKING_HINT.get();
+        if (READY.equals(status)) return Messages.MIMO_READY_HINT.get();
+        if (UNAVAILABLE.equals(status)) return Messages.MIMO_UNAVAILABLE_HINT.get();
+        if (FAILED.equals(status)) return Messages.MIMO_FAILED_HINT.get();
+        if (CHECKING.equals(status)) return Messages.MIMO_CHECKING_HINT.get();
+        return Messages.MIMO_WAITING_HINT.get();
     }
 
     static boolean isReady(String status) {

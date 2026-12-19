@@ -1,7 +1,5 @@
 package io.github.internetbugs.localainotif;
 
-import static io.github.internetbugs.localainotif.UiText.tr;
-
 import android.content.Context;
 import android.os.StatFs;
 
@@ -104,20 +102,13 @@ final class ModelCatalog {
     static final ModelSpec RECOMMENDED = new ModelSpec(
             "qwen3.5-2b",
             "Qwen3.5-2B",
-            new UiText("推荐", "Recommended"),
-            new UiText("用于中文通知分类和摘要，支持在骁龙 NPU 上运行模型主体和贪心采样。",
-                    "Classifies and summarizes Chinese notifications. Supports inference and greedy sampling"
-                            + " on Snapdragon NPUs."),
-            new UiText("约 1.27 GB，MNN 4 位量化",
-                    "About 1.27 GB · MNN 4-bit"),
-            new UiText("选择 Hexagon 时，NPU 运行 Transformer 并选出每个输出 token，CPU 负责分词。NPU 不可用时回退 CPU。",
-                    "With Hexagon, the NPU runs the Transformer and selects each output token. The CPU"
-                            + " handles tokenization and takes over if the NPU is unavailable."),
+            Messages.RECOMMENDED,
+            Messages.QWEN_2B_SUMMARY,
+            Messages.QWEN_2B_SPECS,
+            Messages.QWEN_2B_DESCRIPTION,
             "MNN INT4",
-            new UiText("CPU 1,725 MiB\nGPU（Vulkan）2,208 MiB\nNPU（Hexagon）593.5 MiB",
-                    "CPU 1,725 MiB\nGPU (Vulkan) 2,208 MiB\nNPU (Hexagon) 593.5 MiB"),
-            new UiText("CPU 0.73 秒\nGPU（Vulkan）2.72 秒\nNPU（Hexagon）408 毫秒",
-                    "CPU 0.73 s\nGPU (Vulkan) 2.72 s\nNPU (Hexagon) 408 ms"),
+            Messages.QWEN_2B_RAM,
+            Messages.QWEN_2B_SPEED,
             Config.RECOMMENDED_MODEL_DIR,
             "MNN/Qwen3.5-2B-MNN",
             "taobao-mnn/Qwen3.5-2B-MNN",
@@ -125,14 +116,8 @@ final class ModelCatalog {
             2_603_920L,
             NPU_BODY_SHA256,
             false,
-            new UiText("进程 RSS 279.3 MiB\n共享 DMA 缓冲区 1.07 GiB",
-                    "Process RSS 279.3 MiB\nShared DMA buffer 1.07 GiB"),
-            new UiText("小米 15 实测。峰值内存为进程 RSS，响应速度为模型就绪后生成一条短通知摘要的耗时，均取中位数。"
-                    + "NPU 采样版测八次，CPU 和 GPU 后端各测三次。NPU 加载含首次探测约 1.65 秒，解码约 34.9 token/s。共享缓冲区与进程 RSS 可能重叠。",
-                    "Xiaomi 15 medians for peak process RSS and time to summarize one short notification with"
-                            + " the model loaded. Eight runs with NPU sampling and three each on CPU and GPU. The NPU"
-                            + " took about 1.65 s to load including the initial check, then decoded about 34.9 tokens/s."
-                            + " Shared buffers may overlap with process RSS."),
+            Messages.QWEN_2B_NPU_RAM,
+            Messages.QWEN_2B_MEASUREMENT,
             false
     );
 
@@ -141,20 +126,13 @@ final class ModelCatalog {
             new ModelSpec(
                     "qwen3-4b-instruct-2507",
                     "Qwen3-4B-Instruct-2507",
-                    new UiText("更强", "Higher quality"),
-                    new UiText("可选的大模型，中文通知分类和摘要质量更好，下载体积更大。",
-                            "A larger download with better classification and summaries for Chinese notifications."),
-                    new UiText("约 2.47 GB，MNN 4 位量化",
-                            "About 2.47 GB · MNN 4-bit"),
-                    new UiText("质量强于 Qwen3.5-2B，适合更复杂的中文通知分类和摘要。选择 Hexagon 时，NPU 运行模型主体并选出每个输出 token，CPU 负责分词；NPU 不可用时回退 CPU。",
-                            "Better than Qwen3.5-2B for complex Chinese notifications. With Hexagon, the NPU runs the"
-                                    + " model and selects each output token. The CPU handles tokenization and takes over if the"
-                                    + " NPU is unavailable."),
+                    Messages.HIGHER_QUALITY,
+                    Messages.QWEN_4B_SUMMARY,
+                    Messages.QWEN_4B_SPECS,
+                    Messages.QWEN_4B_DESCRIPTION,
                     "MNN INT4",
-                    new UiText("Hexagon NPU 约 117 MiB\nCPU 约 2,536 MiB",
-                            "Hexagon NPU ~117 MiB\nCPU ~2,536 MiB"),
-                    new UiText("Hexagon NPU 约 2.4 秒\nCPU 约 3.9 秒",
-                            "Hexagon NPU ~2.4 s\nCPU ~3.9 s"),
+                    Messages.QWEN_4B_RAM,
+                    Messages.QWEN_4B_SPEED,
                     "qwen3-4b-instruct-2507-mnn",
                     "MNN/Qwen3-4B-Instruct-2507-MNN",
                     "taobao-mnn/Qwen3-4B-Instruct-2507-MNN",
@@ -163,26 +141,19 @@ final class ModelCatalog {
                     "cadec4b36895cc98ce3996c0694644120e41a52584b750864d968cd1bc39b6fd",
                     false,
                     null,
-                    new UiText("小米 14 实测。峰值内存为进程 PSS，响应速度为模型就绪后生成一条短通知摘要的耗时，均取中位数。各后端测三次。",
-                            "Xiaomi 14 medians from three runs per backend. Peak memory is process PSS. Response time"
-                                    + " measures one short notification summary with the model loaded."),
+                    Messages.QWEN_4B_MEASUREMENT,
                     true
             ),
             new ModelSpec(
                     "qwen3.5-0.8b",
                     "Qwen3.5-0.8B",
                     null,
-                    new UiText("可选的小模型，下载体积更小。",
-                            "A smaller model that takes up less space."),
-                    new UiText("约 550 MB，MNN 4 位量化", "About 550 MB · MNN 4-bit"),
-                    new UiText("选择 Hexagon 时使用 NPU 与 CPU 混合推理。NPU 不可用时回退 CPU。",
-                            "With Hexagon, the NPU and CPU share the work. If the NPU is unavailable, the CPU runs"
-                                    + " the model alone."),
+                    Messages.SMALL_MODEL_SUMMARY,
+                    Messages.SMALL_MODEL_SPECS,
+                    Messages.SMALL_MODEL_DESCRIPTION,
                     "MNN INT4",
-                    new UiText("CPU 924 MiB\nGPU（Vulkan）1,020 MiB\nNPU 混合 299 MiB",
-                            "CPU 924 MiB\nGPU (Vulkan) 1,020 MiB\nHybrid NPU 299 MiB"),
-                    new UiText("CPU 0.36 秒\nGPU（Vulkan）0.68 秒\nNPU 混合 0.99 秒",
-                            "CPU 0.36 s\nGPU (Vulkan) 0.68 s\nHybrid NPU 0.99 s"),
+                    Messages.SMALL_MODEL_RAM,
+                    Messages.SMALL_MODEL_SPEED,
                     "qwen3.5-0.8b-mnn",
                     "MNN/Qwen3.5-0.8B-MNN",
                     "taobao-mnn/Qwen3.5-0.8B-MNN",
@@ -191,9 +162,7 @@ final class ModelCatalog {
                     null,
                     true,
                     null,
-                    new UiText("小米 15 实测。峰值内存为进程 RSS，响应速度为模型就绪后生成一条短通知摘要的耗时，均取中位数。各后端测三次。",
-                            "Xiaomi 15 medians from three runs per backend. Peak memory is process RSS. Response time"
-                                    + " measures one short notification summary with the model loaded."),
+                    Messages.SMALL_MODEL_MEASUREMENT,
                     false
             )
     );
@@ -379,17 +348,17 @@ final class ModelCatalog {
         if (Config.DOWNLOAD_SOURCE_HUGGINGFACE.equals(source)) {
             return "Hugging Face";
         }
-        return tr("魔搭社区", "ModelScope");
+        return Messages.MODELSCOPE.get();
     }
 
     static String sourceDisplaySubtitle(String source) {
         if (Config.DOWNLOAD_SOURCE_HF_MIRROR.equals(source)) {
-            return tr("Hugging Face 国内镜像节点", "Hugging Face mirror in China");
+            return Messages.HF_MIRROR_HINT.get();
         }
         if (Config.DOWNLOAD_SOURCE_HUGGINGFACE.equals(source)) {
-            return tr("Hugging Face 官方直连（需良好国际网络）", "Direct from Hugging Face. Requires a reliable connection.");
+            return Messages.HF_DIRECT_HINT.get();
         }
-        return tr("ModelScope 国内高速直连（推荐）", "Direct from ModelScope in China (recommended)");
+        return Messages.MODELSCOPE_HINT.get();
     }
 
     static String modelScopeTreeUrl(ModelSpec spec) {
@@ -422,7 +391,7 @@ final class ModelCatalog {
     }
 
     static String formatBytes(long bytes) {
-        if (bytes < 0L) return tr("未知", "Unknown");
+        if (bytes < 0L) return Messages.UNKNOWN.get();
         if (bytes < 1024L) return bytes + " B";
         double kb = bytes / 1024.0;
         if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb);

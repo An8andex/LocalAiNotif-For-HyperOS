@@ -415,7 +415,7 @@ final class SystemUiNotificationRecap {
         }
 
         body.setText(styled);
-        body.setContentDescription(UiText.RECAP.describe(recap));
+        body.setContentDescription(Messages.RECAP.describe(recap));
         slot.bindApplied(body, original, originalDesc, displayString, darkSurface, xiaoAi, tintedInk);
 
         if (oldSnapshot != null) {

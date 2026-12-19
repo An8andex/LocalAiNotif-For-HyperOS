@@ -1,7 +1,5 @@
 package io.github.internetbugs.localainotif;
 
-import static io.github.internetbugs.localainotif.UiText.tr;
-
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ArgbEvaluator;
@@ -78,8 +76,7 @@ final class HyperSettingsUi {
             }
         }
         CharSequence label = context.getApplicationInfo().nonLocalizedLabel;
-        return label != null && label.length() > 0 ? label.toString() : tr("端侧AI通知总结 For HyperOS",
-                "LocalAiNotif For HyperOS");
+        return label != null && label.length() > 0 ? label.toString() : Messages.APP_NAME.get();
     }
 
     static Bundle callGetConfig(Context context) {
@@ -365,7 +362,7 @@ final class HyperSettingsUi {
 
         if (showBackButton) {
             BackArrowView backBtn = new BackArrowView(activity, palette);
-            backBtn.setContentDescription(tr("返回", "Back"));
+            backBtn.setContentDescription(Messages.BACK.get());
             backBtn.setOnClickListener(v -> activity.finish());
             FrameLayout.LayoutParams backLp = new FrameLayout.LayoutParams(
                     dp(activity, 48), dp(activity, 48),
@@ -1101,7 +1098,7 @@ final class HyperSettingsUi {
             String confirmText,
             boolean destructive,
             Runnable onConfirm) {
-        return showMessageSheet(activity, palette, titleText, messageText, true, UiText.CANCEL.get(), confirmText,
+        return showMessageSheet(activity, palette, titleText, messageText, true, Messages.CANCEL.get(), confirmText,
                 destructive ? CapsuleStyle.DANGER_SOFT : CapsuleStyle.PRIMARY_BLUE, onConfirm);
     }
 
@@ -2544,8 +2541,8 @@ final class HyperSettingsUi {
      * Nebula-tinted summary lines, and a one-shot Wave Wash sweep when toggled ON.
      */
     static final class SummaryPreviewView extends WashPreviewView {
-        private final String mSummaryLabel = UiText.SUMMARY.get();
-        private final String mCountLabel = tr("3 条", "3 alerts");
+        private final String mSummaryLabel = Messages.SUMMARY.get();
+        private final String mCountLabel = Messages.PREVIEW_ALERTS.get();
 
         private final Paint mCountPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -2733,7 +2730,7 @@ final class HyperSettingsUi {
      * or glow style switch.
      */
     static final class RecapPreviewView extends WashPreviewView {
-        private final String mRecapLabel = UiText.RECAP.get();
+        private final String mRecapLabel = Messages.RECAP.get();
         private static final float[] LONG_LINE_RATIOS = {0.96f, 0.92f, 0.88f, 0.94f, 0.62f};
 
         RecapPreviewView(Context context, Palette palette) {
@@ -2851,7 +2848,7 @@ final class HyperSettingsUi {
      * "[Apple Intelligence 7-lobe icon] 重要通知" Footer, and crisp perimeter-only dual-style glow.
      */
     static final class PriorityPreviewView extends OneShotPreviewView {
-        private final String mPriorityLabel = UiText.PRIORITY.get();
+        private final String mPriorityLabel = Messages.PRIORITY.get();
         private static final float[] RIM_STOPS = {0f, 0.25f, 0.50f, 0.75f, 1f};
         private static final float[] COMET_STOPS = {0f, 0.68f, 0.80f, 0.88f, 0.95f, 1f};
         private static final float[] AURA_WIDTHS_DP = {9.6f, 6.2f, 3.4f, 1.6f};
@@ -3142,8 +3139,8 @@ final class HyperSettingsUi {
      * notifications while keeping them visible in the notification list.
      */
     static final class ReducePreviewView extends PreviewView {
-        private final String mModeLabel = UiText.REDUCE.get();
-        private final String mAllowLabel = tr("放行提醒", "Allowed");
+        private final String mModeLabel = Messages.REDUCE_INTERRUPTIONS.get();
+        private final String mAllowLabel = Messages.PREVIEW_ALLOWED.get();
 
         private final ReduceInterruptions.AppleIntelIridescentPainter mAppleIconPainter;
         private final Paint mPillBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -3566,8 +3563,8 @@ final class HyperSettingsUi {
      * Nebula sparkle badge, rounded chevron, and a one-shot Nebula sheen sweep when toggled ON.
      */
     static final class PromotionPreviewView extends OneShotPreviewView {
-        private final String mPromotionTitle = UiText.PROMOTIONS.get();
-        private final String mAdTagLabel = tr("推广", "Ad");
+        private final String mPromotionTitle = Messages.PROMOTIONS.get();
+        private final String mAdTagLabel = Messages.PREVIEW_AD.get();
 
         private final Paint mTagPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint mTitlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);

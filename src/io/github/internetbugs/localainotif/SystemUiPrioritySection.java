@@ -1637,7 +1637,7 @@ final class SystemUiPrioritySection {
         PriorityFooterView(Context context) {
             super(context);
             density = context.getResources().getDisplayMetrics().density;
-            label = UiText.PRIORITY.get();
+            label = Messages.PRIORITY.get();
 
             footerHeightPx = FOOTER_HEIGHT_DP * density;
             contentInsetPx = CONTENT_INSET_DP * density;
@@ -1668,7 +1668,7 @@ final class SystemUiPrioritySection {
         }
 
         private void refreshLanguage() {
-            String next = UiText.PRIORITY.get();
+            String next = Messages.PRIORITY.get();
             if (next.equals(label)) return;
             label = next;
             setContentDescription(next);

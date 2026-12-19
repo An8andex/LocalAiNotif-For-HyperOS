@@ -147,7 +147,7 @@ final class SettingsEntryHook {
                 Bundle cfg = queryCtx.getContentResolver().call(PROVIDER, "get_config", null, null);
                 if (cfg != null) {
                     if (cfg.containsKey(Config.KEY_MODULE_LANGUAGE)) {
-                        UiText.setHostLanguage(ModuleLanguage.fromTag(cfg.getString(Config.KEY_MODULE_LANGUAGE)));
+                        ModuleLanguage.setHostLanguage(ModuleLanguage.fromTag(cfg.getString(Config.KEY_MODULE_LANGUAGE)));
                     }
                     show = cfg.getBoolean(
                             Config.KEY_SHOW_IN_SYSTEM_SETTINGS,
@@ -255,7 +255,7 @@ final class SettingsEntryHook {
                 targetOrder = normalizeOrdersAndComputeTarget(screen, null);
             }
 
-            String title = UiText.SETTINGS_ENTRY.get();
+            String title = Messages.SETTINGS_ENTRY.get();
             if (existing != null) {
                 invokeOneArg(existing, "setTitle", CharSequence.class, title);
                 Object existingParent = invokeNoArg(existing, "getParent");

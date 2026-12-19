@@ -91,7 +91,9 @@ echo "[2/6] aapt2: linking manifest..."
     "$BUILD_DIR/res.zip"
 
 echo "[3/6] javac: compiling sources..."
+"$PY" tools/i18n.py "$BUILD_DIR/Messages.java"
 find src -name "*.java" | LC_ALL=C sort > "$BUILD_DIR/sources.txt"
+printf '%s\n' "$BUILD_SUBDIR/Messages.java" >> "$BUILD_DIR/sources.txt"
 javac --release 17 \
     -encoding UTF-8 \
     -cp "$ANDROID_JAR${CP_SEP}$LIBXPOSED_JAR" \

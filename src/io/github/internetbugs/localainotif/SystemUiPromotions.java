@@ -202,9 +202,8 @@ final class SystemUiPromotions {
         module.hook(appearance).intercept(chain -> {
             TextView title = (TextView) headerTitle.get(chain.getThisObject());
             if (detail) {
-                title.setText(UiText.PROMOTIONS.get());
-            } else if (UiText.PROMOTIONS.zh().contentEquals(title.getText())
-                    || UiText.PROMOTIONS.en().contentEquals(title.getText())) {
+                title.setText(Messages.PROMOTIONS.get());
+            } else if (Messages.PROMOTIONS.matches(title.getText())) {
                 title.setText(id("string", "miui_unimportant_notifications"));
             }
             return chain.proceed();
@@ -340,7 +339,7 @@ final class SystemUiPromotions {
         boolean glass = !icons.isEmpty() && (boolean) glassMaterial.invoke(material.get(controller));
         Configuration config = context.getResources().getConfiguration();
         Appearance target = new Appearance(user, List.copyOf(icons.keySet()), config.hashCode(), glass,
-                UiText.PROMOTIONS.get());
+                Messages.PROMOTIONS.get());
         if (target.equals(requested)) return;
         if (icons.isEmpty() && !entrancePosted && requested == null) return;
         // A restored FoldNotifControllerImpl already exists and won't run its constructor again.
@@ -385,7 +384,7 @@ final class SystemUiPromotions {
             throws ReflectiveOperationException {
         RemoteViews content = new RemoteViews(SYSTEM_UI, id("layout", "unimportant_notification"));
         int title = id("id", "aggregate_title");
-        content.setTextViewText(title, UiText.PROMOTIONS.get());
+        content.setTextViewText(title, Messages.PROMOTIONS.get());
         content.setTextColor(title, context.getColor(id("color", glass
                 ? "fold_notif_entrance_text_color_glass" : "fold_notif_entrance_text_color")));
         boolean dark = (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
@@ -408,7 +407,7 @@ final class SystemUiPromotions {
         PendingIntent click = PendingIntent.getBroadcast(context, 0, new Intent(TAG).setPackage(SYSTEM_UI),
                 PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(context, "id_aggregate").setSmallIcon(id("drawable", "icon"))
-                .setContentTitle(UiText.PROMOTIONS.get()).setCustomContentView(content).setContentIntent(click)
+                .setContentTitle(Messages.PROMOTIONS.get()).setCustomContentView(content).setContentIntent(click)
                 .addExtras(extras).setVisibility(Notification.VISIBILITY_SECRET).setOnlyAlertOnce(true)
                 .setLocalOnly(true).setOngoing(true).build();
     }

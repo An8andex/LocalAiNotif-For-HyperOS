@@ -595,12 +595,12 @@ final class SystemUiVolumeReduce {
             binding.buttonParts = new View[]{button, label, binding.icon};
             binding.moonButtonParts = new View[]{moonColumn.findViewById(button.getId()),
                     moonColumn.findViewById(label.getId()), moonColumn.findViewById(binding.icon.getId())};
-            label.setContentDescription(UiText.REDUCE.get());
+            label.setContentDescription(Messages.REDUCE_INTERRUPTIONS.get());
             label.setAccessibilityDelegate(new View.AccessibilityDelegate() {
                 @Override
                 public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
                     super.onInitializeAccessibilityNodeInfo(host, info);
-                    info.setContentDescription(UiText.REDUCE.get());
+                    info.setContentDescription(Messages.REDUCE_INTERRUPTIONS.get());
                     info.setClassName(Button.class.getName());
                     info.setCheckable(true);
                     info.setChecked(reduceActive);

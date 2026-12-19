@@ -646,7 +646,7 @@ final class NebulaSummaryVisuals {
         }
 
         private String currentLabel() {
-            return (singleSparkle ? UiText.RECAP : UiText.SUMMARY).get();
+            return (singleSparkle ? Messages.RECAP : Messages.SUMMARY).get();
         }
 
         boolean refreshLabel() {

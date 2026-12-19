@@ -208,6 +208,7 @@ public final class MiMoWorkerContractTest {
         checkSummaryCodes();
         checkNotificationLanguages();
         checkRecapLanguageSetting();
+        checkModuleLanguage();
 
         MiMoWorker.MessagePlan recap = MiMoWorker.buildMessagePlan(
                 "只写一至两句，保留原文明示的行动。\n/no_think",
@@ -337,13 +338,13 @@ public final class MiMoWorkerContractTest {
             UiText badge = ModelCatalog.RECOMMENDED.badgeText;
             require("English settings, notification labels and recap choices use the current locale",
                     "Recommended".equals(badge.get())
-                            && "AI recap: Hello".equals(UiText.RECAP.describe("Hello"))
+                            && "AI recap: Hello".equals(Messages.RECAP.describe("Hello"))
                             && "Phone language".equals(UiText.recapLanguage(true))
                             && "Original language".equals(UiText.recapLanguage(false)));
             Locale.setDefault(Locale.SIMPLIFIED_CHINESE);
             require("changing the UI language keeps the original text and refreshes cached labels",
                     "推荐".equals(badge.get())
-                            && "AI 概括：Hello".equals(UiText.RECAP.describe("Hello"))
+                            && "AI 概括：Hello".equals(Messages.RECAP.describe("Hello"))
                             && "跟随手机语言".equals(UiText.recapLanguage(true))
                             && "跟随消息原文语言".equals(UiText.recapLanguage(false)));
             require("status labels follow a system language change without restarting",
@@ -351,7 +352,7 @@ public final class MiMoWorkerContractTest {
                             && "F1 可用".equals(MiMoProtocol.modelLabel(MiMoProtocol.F1_READY)));
             Locale.setDefault(Locale.JAPAN);
             require("English fallback for the UI is independent of the phone language used for recaps",
-                    "AI summary".equals(UiText.SUMMARY.get())
+                    "AI summary".equals(Messages.SUMMARY.get())
                             && NotificationLanguage.forRecap("Hello", "", Locale.getDefault().toLanguageTag())
                                     .recapRule().contains("Japanese"));
         } finally {
@@ -469,6 +470,42 @@ public final class MiMoWorkerContractTest {
                             java.util.Collections.nCopies(9, "Sam")).system().contains("Never translate"));
         } finally {
             Locale.setDefault(original);
+        }
+    }
+
+    private static void checkModuleLanguage() {
+        Locale previous = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.CHINA);
+            ModuleLanguage zh = ModuleLanguage.fromTag("zh-CN");
+            ModuleLanguage en = ModuleLanguage.fromTag("en-GB");
+            require("menu uses the Android locale list with native names and a system option",
+                    Messages.LANGUAGES.get(0) == ModuleLanguage.SYSTEM
+                            && "跟随系统".equals(ModuleLanguage.SYSTEM.label())
+                            && "简体中文".equals(zh.label()) && "English".equals(en.label()));
+            UiText notice = Messages.IMPORT_SUCCESS.withArgs("Qwen");
+            require("system language labels include the settings entry, tile and pending download",
+                    "端侧AI通知总结".equals(Messages.SETTINGS_ENTRY.get())
+                            && "减少干扰".equals(Messages.REDUCE_INTERRUPTIONS.get())
+                            && "已导入 Qwen".equals(notice.get()));
+            ModuleLanguage.setHostLanguage(en);
+            require("manual language updates labels without changing host locale or recap target",
+                    Locale.CHINA.equals(Locale.getDefault()) && "LocalAiNotif".equals(Messages.SETTINGS_ENTRY.get())
+                            && "Reduce interruptions".equals(Messages.REDUCE_INTERRUPTIONS.get())
+                            && "Imported Qwen".equals(notice.get())
+                            && "Downloading Qwen (42%)".equals(Messages.DOWNLOAD_PROGRESS.format("Qwen", 42))
+                            && NotificationLanguage.forRecap("hello", "", "zh-CN").chinese());
+            Locale.setDefault(Locale.FRANCE);
+            ModuleLanguage.setHostLanguage(zh);
+            require("manual Chinese remains available on other phones",
+                    "模块语言".equals(Messages.MODULE_LANGUAGE.get())
+                            && Messages.PROMOTIONS.matches("Promotions"));
+            ModuleLanguage.setHostLanguage(ModuleLanguage.SYSTEM);
+            require("returning to system uses English for an unsupported language",
+                    ModuleLanguage.current() == en && "System default".equals(ModuleLanguage.SYSTEM.label()));
+        } finally {
+            ModuleLanguage.setHostLanguage(ModuleLanguage.SYSTEM);
+            Locale.setDefault(previous);
         }
     }
 

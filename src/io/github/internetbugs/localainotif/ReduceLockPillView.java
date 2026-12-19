@@ -46,7 +46,7 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
         super(context);
         this.header = header;
         float density = context.getResources().getDisplayMetrics().density;
-        baseLabel = UiText.REDUCE.get();
+        baseLabel = Messages.REDUCE_INTERRUPTIONS.get();
 
         logoSize = 20.5f * density;
         iconTextGap = 5.5f * density;
@@ -79,7 +79,7 @@ final class ReduceLockPillView extends View implements ViewTreeObserver.OnPreDra
     }
 
     private void refreshLanguage() {
-        String next = UiText.REDUCE.get();
+        String next = Messages.REDUCE_INTERRUPTIONS.get();
         if (next.equals(baseLabel)) return;
         baseLabel = next;
         setContentDescription(next);
