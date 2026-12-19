@@ -1,5 +1,7 @@
 package io.github.internetbugs.localainotif;
 
+import static io.github.internetbugs.localainotif.UiText.tr;
+
 import android.app.ActivityManager;
 import android.content.ClipData;
 import android.content.ContentResolver;
@@ -239,12 +241,13 @@ final class LogExporter {
         // 5. Assemble structured plain-text diagnostic report.
         StringBuilder report = new StringBuilder(64 * 1024);
         report.append("================================================================================\n");
-        report.append("LocalAiNotif For HyperOS 诊断日志\n");
+        report.append(tr("LocalAiNotif For HyperOS 诊断日志\n", "LocalAiNotif For HyperOS diagnostic log\n"));
         report.append("================================================================================\n");
-        report.append("导出时间: ").append(exportTimeDisplay).append('\n');
-        report.append("隐私保护: 已自动隐藏通知标题与自定义通知 Tag，不含通知正文与摘要原文。\n\n");
+        report.append(tr("导出时间: ", "Exported at ")).append(exportTimeDisplay).append('\n');
+        report.append(tr("隐私保护: 已自动隐藏通知标题与自定义通知 Tag，不含通知正文与摘要原文。\n\n",
+                "Notification titles and custom tags are hidden. Notification bodies and generated summaries are omitted.\n\n"));
 
-        appendSectionHeader(report, "[1] 设备与模块环境");
+        appendSectionHeader(report, tr("[1] 设备与模块环境", "[1] Device and module"));
         if (uiDiagnosticsSummary != null && !uiDiagnosticsSummary.isEmpty()) {
             report.append(uiDiagnosticsSummary.trim()).append('\n');
         }
@@ -252,90 +255,99 @@ final class LogExporter {
             report.append('\n').append(deviceAndMemory.trim()).append('\n');
         }
 
-        appendSectionHeader(report, "[2] 模块配置、模型与推理引擎状态 (:inference)");
+        appendSectionHeader(report, tr("[2] 模块配置、模型与推理引擎状态 (:inference)",
+                "[2] Module settings, model and inference engine (:inference)"));
         if (providerResponded && !inferenceDiagnostics.isEmpty()) {
             report.append(inferenceDiagnostics.trim()).append('\n');
         } else {
-            report.append("(未能连接 :inference 进程，可能正在重启或受系统限制)\n");
+            report.append(tr("(未能连接 :inference 进程，可能正在重启或受系统限制)\n",
+                    "(Couldn’t reach :inference. It may be restarting or restricted by the system.)\n"));
         }
 
-        appendSectionHeader(report, "[3] 跨进程 Hook 采集状态");
+        appendSectionHeader(report, tr("[3] 跨进程 Hook 采集状态", "[3] Hook status by process"));
         for (ProcessReport pr : processReports.values()) {
             report.append("- ").append(pr.processName).append(": ");
             if (pr.responded) {
-                report.append("已采集 (PID=").append(pr.pid)
-                        .append(", ").append(pr.entryCount).append(" 条");
+                report.append(tr("已采集 (PID=", "Collected (PID=")).append(pr.pid)
+                        .append(", ").append(pr.entryCount).append(tr(" 条", pr.entryCount == 1 ? " entry" : " entries"));
                 if (pr.droppedCount > 0) {
-                    report.append(", 已轮转丢弃 ").append(pr.droppedCount).append(" 条");
+                    report.append(tr(", 已轮转丢弃 ", ", ")).append(pr.droppedCount).append(tr(" 条", " dropped"));
                 }
                 report.append(")\n");
             } else {
-                report.append("未响应（进程未运行、Hook 未激活，或更新后尚未软重启）\n");
+                report.append(tr("未响应（进程未运行、Hook 未激活，或更新后尚未软重启）\n",
+                        "No response (process stopped, hook inactive, or soft reboot pending after update)\n"));
             }
         }
 
-        appendProcessSection(report, "[4] system_server Hook 日志", processReports.get(PROC_SYSTEM_SERVER));
-        appendProcessSection(report, "[5] com.android.systemui Hook 日志", processReports.get(PROC_SYSTEM_UI));
+        appendProcessSection(report, tr("[4] system_server Hook 日志",
+                "[4] system_server hook logs"), processReports.get(PROC_SYSTEM_SERVER));
+        appendProcessSection(report, tr("[5] com.android.systemui Hook 日志",
+                "[5] com.android.systemui hook logs"), processReports.get(PROC_SYSTEM_UI));
 
         ProcessReport settingsRep = processReports.get(PROC_SETTINGS);
         ProcessReport miuiNotifRep = processReports.get(PROC_MIUI_NOTIF);
         if ((settingsRep != null && settingsRep.responded) || (miuiNotifRep != null && miuiNotifRep.responded)) {
-            appendSectionHeader(report, "[6] 系统设置与通知中心 Hook 日志");
+            appendSectionHeader(report, tr("[6] 系统设置与通知中心 Hook 日志",
+                    "[6] Settings and notification center hook logs"));
             if (settingsRep != null && settingsRep.responded) {
                 report.append("--- com.android.settings (PID=").append(settingsRep.pid).append(") ---\n");
-                report.append(settingsRep.text.isEmpty() ? "(无日志)\n" : settingsRep.text + "\n");
+                report.append(settingsRep.text.isEmpty() ? tr("(无日志)\n", "(No logs)\n") : settingsRep.text + "\n");
             }
             if (miuiNotifRep != null && miuiNotifRep.responded) {
                 report.append("--- com.miui.notification (PID=").append(miuiNotifRep.pid).append(") ---\n");
-                report.append(miuiNotifRep.text.isEmpty() ? "(无日志)\n" : miuiNotifRep.text + "\n");
+                report.append(miuiNotifRep.text.isEmpty() ? tr("(无日志)\n", "(No logs)\n") : miuiNotifRep.text + "\n");
             }
         }
 
-        appendSectionHeader(report, "[7] :inference 持久化历史日志（跨进程重启保留）");
+        appendSectionHeader(report, tr("[7] :inference 持久化历史日志（跨进程重启保留）",
+                "[7] :inference logs saved across process restarts"));
         if (!inferenceFileLogs.isEmpty()) {
             report.append(inferenceFileLogs.trim()).append('\n');
         } else if (!inferenceRingLogs.isEmpty()) {
-            report.append("(磁盘日志为空，回退内存缓冲: ")
-                    .append(inferenceRingEntries).append(" 条, 丢弃 ")
-                    .append(inferenceRingDropped).append(" 条)\n")
+            report.append(tr("(磁盘日志为空，回退内存缓冲: ", "(No logs on disk. In-memory entries "))
+                    .append(inferenceRingEntries).append(tr(" 条, 丢弃 ", ", dropped "))
+                    .append(inferenceRingDropped).append(tr(" 条)\n", ")\n"))
                     .append(inferenceRingLogs.trim()).append('\n');
         } else {
-            report.append("(暂无记录)\n");
+            report.append(tr("(暂无记录)\n", "(No entries)\n"));
         }
 
-        appendSectionHeader(report, "[8] 应用主进程日志 (UI / 模型下载)");
+        appendSectionHeader(report, tr("[8] 应用主进程日志 (UI / 模型下载)",
+                "[8] Main process logs (UI and model downloads)"));
         String appLogs = !appFileLogs.isEmpty() ? appFileLogs : appRing.text;
         if (appLogs != null && !appLogs.trim().isEmpty()) {
             report.append(appLogs.trim()).append('\n');
         } else {
-            report.append("(暂无记录)\n");
+            report.append(tr("(暂无记录)\n", "(No entries)\n"));
         }
 
-        appendSectionHeader(report, "[9] 应用与推理进程实时 Logcat（含 Native MNN / Hexagon NPU / Vulkan）");
+        appendSectionHeader(report, tr("[9] 应用与推理进程实时 Logcat（含 Native MNN / Hexagon NPU / Vulkan）",
+                "[9] App and inference logcat (native MNN, Hexagon NPU and Vulkan)"));
         if (!filteredMainLogcat.isEmpty()) {
             for (String line : filteredMainLogcat) {
                 report.append(line).append('\n');
             }
         } else {
-            report.append("(无可用 logcat 输出)\n");
+            report.append(tr("(无可用 logcat 输出)\n", "(No logcat output)\n"));
         }
 
-        appendSectionHeader(report, "[10] 崩溃日志 (logcat -b crash)");
+        appendSectionHeader(report, tr("[10] 崩溃日志 (logcat -b crash)", "[10] Crash logs (logcat -b crash)"));
         if (!sanitizedCrashLogcat.isEmpty()) {
             for (String line : sanitizedCrashLogcat) {
                 report.append(line).append('\n');
             }
         } else {
-            report.append("(无崩溃记录)\n");
+            report.append(tr("(无崩溃记录)\n", "(No crashes recorded)\n"));
         }
 
-        appendProcessSection(report, "[11] 小米 AI 服务 Hook 日志",
+        appendProcessSection(report, tr("[11] 小米 AI 服务 Hook 日志", "[11] Xiaomi AI service hook logs"),
                 processReports.get(MiMoProtocol.AI_SERVICE_PACKAGE));
 
         // 6. Write report to cache/exported_logs/ for instant save or share.
         File exportDir = LogShareProvider.exportDirectory(context);
         if (!exportDir.exists() && !exportDir.mkdirs() && !exportDir.isDirectory()) {
-            throw new IOException("无法创建日志缓存目录");
+            throw new IOException(tr("无法创建日志缓存目录", "Couldn’t create the log cache folder"));
         }
         pruneOldExports(exportDir, MAX_CACHED_EXPORT_FILES - 1);
         File outFile = new File(exportDir, fileName);
@@ -357,7 +369,7 @@ final class LogExporter {
 
     static String saveToDownloads(Context context, File sourceFile, String fileName) throws IOException {
         if (sourceFile == null || !sourceFile.isFile()) {
-            throw new IOException("日志缓存文件不存在");
+            throw new IOException(tr("日志缓存文件不存在", "The cached log file is missing"));
         }
         ContentResolver resolver = context.getContentResolver();
         ContentValues values = new ContentValues();
@@ -369,7 +381,7 @@ final class LogExporter {
 
         Uri itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
         if (itemUri == null) {
-            throw new IOException("无法在系统「下载」目录创建日志文件");
+            throw new IOException(tr("无法在系统「下载」目录创建日志文件", "Couldn’t create the log file in Downloads"));
         }
         try {
             copyToUri(context, sourceFile, itemUri);
@@ -383,21 +395,21 @@ final class LogExporter {
             } catch (Throwable ignored) {
             }
             if (e instanceof IOException io) throw io;
-            throw new IOException("保存日志失败: " + e.getMessage(), e);
+            throw new IOException(tr("保存日志失败: ", "Couldn’t save logs. ") + e.getMessage(), e);
         }
     }
 
     static void copyToUri(Context context, File sourceFile, Uri destinationUri) throws IOException {
         if (sourceFile == null || !sourceFile.isFile()) {
-            throw new IOException("日志缓存文件不存在");
+            throw new IOException(tr("日志缓存文件不存在", "The cached log file is missing"));
         }
         if (destinationUri == null) {
-            throw new IOException("目标路径无效");
+            throw new IOException(tr("目标路径无效", "Invalid destination"));
         }
         try (FileInputStream fis = new FileInputStream(sourceFile);
              OutputStream os = context.getContentResolver().openOutputStream(destinationUri, "w")) {
             if (os == null) {
-                throw new IOException("无法打开目标输出流");
+                throw new IOException(tr("无法打开目标输出流", "Couldn’t open the destination for writing"));
             }
             byte[] buf = new byte[16 * 1024];
             int n;
@@ -416,7 +428,7 @@ final class LogExporter {
         send.putExtra(Intent.EXTRA_SUBJECT, fileName);
         send.setClipData(ClipData.newRawUri(fileName, uri));
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        return Intent.createChooser(send, "分享运行日志");
+        return Intent.createChooser(send, tr("分享运行日志", "Share logs"));
     }
 
     /**
@@ -560,7 +572,7 @@ final class LogExporter {
                 return new ArrayList<>(ring);
             }
         } catch (Throwable t) {
-            return List.of("(logcat -b " + buffer + " 读取失败: " + t.getMessage() + ")");
+            return List.of("(logcat -b " + buffer + tr(" 读取失败: ", " failed. ") + t.getMessage() + ")");
         } finally {
             if (proc != null) {
                 try {
@@ -637,9 +649,10 @@ final class LogExporter {
     private static void appendProcessSection(StringBuilder sb, String title, ProcessReport rep) {
         appendSectionHeader(sb, title);
         if (rep == null || !rep.responded) {
-            sb.append("(未收到进程响应；如刚更新模块，请软重启设备后再导出，或在 LSPosed 管理器中查看模块日志)\n");
+            sb.append(tr("(未收到进程响应；如刚更新模块，请软重启设备后再导出，或在 LSPosed 管理器中查看模块日志)\n",
+                    "(No response. After updating the module, perform a soft reboot and export again, or check the module logs in LSPosed Manager.)\n"));
         } else if (rep.text.trim().isEmpty()) {
-            sb.append("(已响应 PID=").append(rep.pid).append("，暂无记录)\n");
+            sb.append(tr("(已响应 PID=", "(Response from PID=")).append(rep.pid).append(tr("，暂无记录)\n", ", no entries)\n"));
         } else {
             sb.append(rep.text.trim()).append('\n');
         }
