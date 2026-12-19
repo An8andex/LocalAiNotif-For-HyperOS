@@ -142,7 +142,9 @@ public final class ReduceInterruptionsTileService extends TileService {
     private void renderTile() {
         Tile tile = getQsTile();
         if (tile == null) return;
-        tile.setLabel(UiText.REDUCE.get());
+        String label = UiText.REDUCE.get();
+        tile.setLabel(label);
+        tile.setContentDescription(label);
         tile.setIcon(ReduceInterruptions.createTileIcon(this));
         tile.setState(active ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         if (!modelReady) {

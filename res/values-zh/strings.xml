@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">端侧AI通知总结 For HyperOS</string>
     <string name="description">本地端大模型驱动的 HyperOS 智能通知模块</string>
+    <string name="reduce_interruptions">减少干扰</string>
 </resources>

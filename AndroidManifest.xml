@@ -86,7 +86,7 @@
             android:name=".ReduceInterruptionsTileService"
             android:exported="true"
             android:icon="@drawable/ic_reduce_interruptions"
-            android:label="减少干扰"
+            android:label="@string/reduce_interruptions"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

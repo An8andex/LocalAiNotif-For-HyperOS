@@ -4,6 +4,7 @@ import java.util.Locale;
 
 /** Bilingual strings for Java-built views and messages. Keep both versions in long-lived objects. */
 record UiText(String zh, String en) {
+    static final UiText SETTINGS_ENTRY = new UiText("端侧AI通知总结", "LocalAiNotif");
     static final UiText SUMMARY = new UiText("AI 摘要", "AI summary");
     static final UiText RECAP = new UiText("AI 概括", "AI recap");
     static final UiText PRIORITY = new UiText("重要通知", "Priority notifications");
