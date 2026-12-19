@@ -1,5 +1,7 @@
 package io.github.internetbugs.localainotif;
 
+import static io.github.internetbugs.localainotif.UiText.tr;
+
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -60,26 +62,30 @@ final class LocalModels {
         Files.createDirectories(parent.toPath());
         File target;
         try (Cursor cursor = resolver.query(document, COLUMNS, null, null, null)) {
-            if (cursor == null || !cursor.moveToFirst()) throw new IOException("无法读取所选目录");
+            if (cursor == null || !cursor.moveToFirst()) throw new IOException(tr("无法读取所选目录",
+                    "Can’t read the selected folder"));
             target = childFile(parent, cursor.getString(1));
         }
-        if (target.exists()) throw new IOException("已导入同名模型");
+        if (target.exists()) throw new IOException(tr("已导入同名模型",
+                "A model with this name has already been imported"));
         Uri rootConfig = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id);
         boolean hasConfig = false;
         try (Cursor cursor = resolver.query(rootConfig, COLUMNS, null, null, null)) {
             while (cursor != null && cursor.moveToNext()) {
                 if ("config.json".equals(cursor.getString(1))) hasConfig = true;
                 if (ModelCatalog.MARKER_INCOMPLETE.equals(cursor.getString(1)))
-                    throw new IOException("模型目录尚未下载完整");
+                    throw new IOException(tr("模型目录尚未下载完整", "The model download is incomplete"));
             }
         }
-        if (!hasConfig) throw new IOException("请选择包含 config.json 的模型目录");
+        if (!hasConfig) throw new IOException(tr("请选择包含 config.json 的模型目录",
+                "Choose a model folder containing config.json"));
         File staging = Files.createTempDirectory(context.getCacheDir().toPath(), "model-import-").toFile();
         try {
             copyChildren(resolver, tree, id, staging, new HashSet<>());
             File configFile = new File(staging, "config.json");
             if (!ModelCatalog.isModelDirValid(staging) || configFile.length() > 2 * 1024 * 1024)
-                throw new IOException("缺少有效的 MNN 模型图或配置");
+                throw new IOException(tr("缺少有效的 MNN 模型图或配置",
+                        "Missing or invalid MNN model graph or configuration"));
             JSONObject config = new JSONObject(new String(Files.readAllBytes(configFile.toPath()), StandardCharsets.UTF_8));
             for (String[] asset : List.of(new String[]{"llm_model", "llm.mnn"},
                     new String[]{"llm_weight", "llm.mnn.weight"},
@@ -88,7 +94,7 @@ final class LocalModels {
                 File file = new File(staging, config.optString(asset[0], asset[1])).getCanonicalFile();
                 if (!file.toPath().startsWith(staging.getCanonicalFile().toPath())
                         || !file.isFile() || file.length() == 0)
-                    throw new IOException("模型缺少有效文件：" + asset[0]);
+                    throw new IOException(tr("模型缺少有效文件：", "Missing or invalid model file — ") + asset[0]);
             }
             boolean alreadyGranted = resolver.getPersistedUriPermissions().stream()
                     .anyMatch(grant -> grant.isReadPermission() && tree.equals(grant.getUri()));
@@ -102,7 +108,7 @@ final class LocalModels {
             }
             return target.getName();
         } catch (JSONException error) {
-            throw new IOException("无法解析模型的 config.json", error);
+            throw new IOException(tr("无法解析模型的 config.json", "Can’t read the model’s config.json"), error);
         } finally {
             ModelCatalog.deleteRecursively(staging);
         }
@@ -123,7 +129,7 @@ final class LocalModels {
         if ("file".equals(source.getScheme())) return source.getPath();
         String id = DocumentsContract.getTreeDocumentId(source);
         return "com.android.externalstorage.documents".equals(source.getAuthority())
-                ? id.replaceFirst("^primary:", "内部存储/") : id;
+                ? id.replaceFirst("^primary:", tr("内部存储/", "Internal storage/")) : id;
     }
 
     static synchronized boolean deleteCopy(Context context, File dir) throws IOException {
@@ -131,7 +137,7 @@ final class LocalModels {
         File parent = dir.getCanonicalFile().getParentFile();
         if (Files.isSymbolicLink(dir.toPath())
                 || !(root.equals(parent) || new File(root, ".local").equals(parent))
-                || dir.getName().startsWith(".")) throw new IOException("无效的模块模型目录");
+                || dir.getName().startsWith(".")) throw new IOException(tr("无效的模块模型目录", "Invalid model folder"));
         Uri source = source(dir);
         File removed = new File(context.getCacheDir(), "removed-model-" + java.util.UUID.randomUUID());
         Files.move(dir.toPath(), removed.toPath());
@@ -152,16 +158,17 @@ final class LocalModels {
     private static File childFile(File parent, String name) throws IOException {
         if (name == null || name.isBlank() || name.startsWith(".") || name.contains("/")
                 || name.contains("\\") || name.indexOf('\0') >= 0)
-            throw new IOException("模型目录包含无效文件名");
+            throw new IOException(tr("模型目录包含无效文件名", "The model folder contains an invalid file name"));
         return new File(parent, name);
     }
 
     private static void copyChildren(ContentResolver resolver, Uri tree, String id, File destination,
             Set<String> visited) throws IOException {
-        if (!visited.add(id)) throw new IOException("模型目录包含循环引用");
+        if (!visited.add(id)) throw new IOException(tr("模型目录包含循环引用",
+                "The model folder contains a circular reference"));
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id);
         try (Cursor cursor = resolver.query(children, COLUMNS, null, null, null)) {
-            if (cursor == null) throw new IOException("无法列出模型文件");
+            if (cursor == null) throw new IOException(tr("无法列出模型文件", "Can’t list model files"));
             while (cursor.moveToNext()) {
                 String childId = cursor.getString(0);
                 String name = cursor.getString(1);
@@ -173,10 +180,10 @@ final class LocalModels {
                 } else {
                     Uri child = DocumentsContract.buildDocumentUriUsingTree(tree, childId);
                     try (InputStream stream = resolver.openInputStream(child)) {
-                        if (stream == null) throw new IOException("无法读取 " + name);
+                        if (stream == null) throw new IOException(tr("无法读取 ", "Can’t read ") + name);
                         long copied = Files.copy(stream, output.toPath());
                         if (!cursor.isNull(3) && cursor.getLong(3) >= 0 && copied != cursor.getLong(3))
-                            throw new IOException("文件复制不完整：" + name);
+                            throw new IOException(tr("文件复制不完整：", "Incomplete copy of ") + name);
                     }
                 }
             }

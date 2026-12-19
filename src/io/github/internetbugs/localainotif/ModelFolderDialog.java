@@ -1,5 +1,7 @@
 package io.github.internetbugs.localainotif;
 
+import static io.github.internetbugs.localainotif.UiText.tr;
+
 import android.app.Activity;
 import android.app.Dialog;
 import android.database.Cursor;
@@ -48,7 +50,7 @@ final class ModelFolderDialog {
         scroll.addView(content);
         sheet.addView(scroll, new LinearLayout.LayoutParams(-1,
                 Math.min(dp(320), activity.getResources().getDisplayMetrics().heightPixels / 2)));
-        TextView close = HyperSettingsUi.createSheetButton(activity, palette, "关闭",
+        TextView close = HyperSettingsUi.createSheetButton(activity, palette, UiText.CLOSE.get(),
                 HyperSettingsUi.CapsuleStyle.SECONDARY_GRAY);
         close.setOnClickListener(view -> dialog.dismiss());
         sheet.addView(close, new LinearLayout.LayoutParams(-1, dp(46)));
@@ -83,7 +85,7 @@ final class ModelFolderDialog {
         }
         HyperSettingsUi.setPathText(path, fullPath.toString());
         content.removeAllViews();
-        if (parents.size() > 1) addRow("上一级", null, view -> back());
+        if (parents.size() > 1) addRow(tr("上一级", "Up one level"), null, view -> back());
         new Thread(() -> {
             List<Entry> entries = new ArrayList<>();
             String error = null;
@@ -112,17 +114,18 @@ final class ModelFolderDialog {
                 entries.sort(Comparator.comparing(Entry::folder).reversed()
                         .thenComparing(Entry::name, String.CASE_INSENSITIVE_ORDER));
             } catch (RuntimeException | IOException failure) {
-                error = "无法读取此文件夹，请检查文件夹位置和访问权限";
+                error = tr("无法读取此文件夹，请检查文件夹位置和访问权限",
+                        "Can’t read this folder. Check its location and permissions.");
             }
             String message = error;
             activity.runOnUiThread(() -> {
                 if (activity.isFinishing() || activity.isDestroyed() || !dialog.isShowing() || request != generation) return;
                 if (message != null || entries.isEmpty()) {
-                    addRow(message != null ? message : "文件夹为空", null, null);
+                    addRow(message != null ? message : tr("文件夹为空", "Empty folder"), null, null);
                     return;
                 }
                 for (Entry entry : entries) {
-                    addRow(entry.name(), entry.folder() ? "文件夹" : ModelCatalog.formatBytes(entry.bytes()),
+                    addRow(entry.name(), entry.folder() ? tr("文件夹", "Folder") : ModelCatalog.formatBytes(entry.bytes()),
                             entry.folder() ? view -> { parents.push(entry); load(); } : null);
                 }
             });

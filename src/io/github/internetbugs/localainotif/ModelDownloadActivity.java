@@ -1,5 +1,8 @@
 package io.github.internetbugs.localainotif;
 
+import static io.github.internetbugs.localainotif.UiText.fmt;
+import static io.github.internetbugs.localainotif.UiText.tr;
+
 import android.Manifest;
 import android.app.Activity;
 import android.app.Dialog;
@@ -35,6 +38,9 @@ import io.github.internetbugs.localainotif.ModelDownloadManager.State;
  * on-device MNN-LLM models.
  */
 public final class ModelDownloadActivity extends Activity implements ModelDownloadManager.Listener {
+    private static final UiText IN_USE = new UiText("使用中", "In use");
+    private static final UiText IMPORT_HINT = new UiText("选择包含 config.json 的 MNN 模型文件夹",
+            "Choose an MNN model folder containing config.json");
     private static final int REQ_POST_NOTIFICATIONS = 1001;
     private static final int REQ_MODEL_FOLDER = 1002;
 
@@ -154,7 +160,7 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
 
     private View buildContentView() {
         HyperSettingsUi.PageShell shell = HyperSettingsUi.buildPageShell(
-                this, mPalette, "本地模型", true);
+                this, mPalette, UiText.MODELS.get(), true);
         LinearLayout content = shell.content;
 
         // 1. Current on-device status card
@@ -168,11 +174,11 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
         dotLp.setMarginEnd(dp(8));
         statusHeader.addView(mStatusDot, dotLp);
 
-        mStatusTitle = HyperSettingsUi.createLabel(this, "检测模型中…", 17f, 500, mPalette.textPrimary);
+        mStatusTitle = HyperSettingsUi.createLabel(this, tr("检测模型中…", "Checking models…"), 17f, 500, mPalette.textPrimary);
         statusHeader.addView(mStatusTitle, HyperSettingsUi.weightedParams(dp(8)));
 
         mStatusBadge = HyperSettingsUi.createCapsuleButton(
-                this, mPalette, "未下载", CapsuleStyle.SOFT_AMBER_TAG);
+                this, mPalette, UiText.NOT_DOWNLOADED.get(), CapsuleStyle.SOFT_AMBER_TAG);
         mStatusBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         mStatusBadge.setMinWidth(0);
         mStatusBadge.setMinimumHeight(dp(24));
@@ -182,7 +188,8 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
 
         statusCard.addView(statusHeader);
 
-        mStatusDesc = HyperSettingsUi.createText(this, "正在检查应用私有目录中的 MNN 模型…",
+        mStatusDesc = HyperSettingsUi.createText(this, tr("正在检查应用私有目录中的 MNN 模型…",
+                "Looking for MNN models in app storage…"),
                 13.5f, 400, mPalette.textSecondary);
         mStatusDesc.setLineSpacing(dp(3), 1.0f);
         statusCard.addView(mStatusDesc, HyperSettingsUi.fullWidthParams(dp(8)));
@@ -192,12 +199,12 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
 
         content.addView(statusCard);
 
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "设备上的模型", 18));
+        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, tr("设备上的模型", "On this device"), 18));
         mLocalCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
         content.addView(mLocalCard);
 
         // 2. Preset models grouped card
-        mCatalogTitle = HyperSettingsUi.createSmallTitle(this, mPalette, "可下载模型", 18);
+        mCatalogTitle = HyperSettingsUi.createSmallTitle(this, mPalette, tr("可下载模型", "Available to download"), 18);
         content.addView(mCatalogTitle);
         mCatalogCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
         content.addView(mCatalogCard);
@@ -208,13 +215,13 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
         renderImportStatus();
 
         // 3. Download preferences grouped card
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "下载设置", 18));
+        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, tr("下载设置", "Download settings"), 18));
         LinearLayout prefCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
 
         mSourceRow = HyperSettingsUi.createDropdownRow(
                 this,
                 mPalette,
-                "下载源",
+                tr("下载源", "Download source"),
                 ModelCatalog.sourceDisplaySubtitle(mDownloadSource),
                 ModelCatalog.sourceDisplayName(mDownloadSource),
                 true,
@@ -226,8 +233,8 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
         mWifiOnlyRow = HyperSettingsUi.createSwitchRow(
                 this,
                 mPalette,
-                "仅在 Wi-Fi 下下载",
-                "使用移动网络开始下载前弹出确认，避免消耗大额流量。",
+                tr("仅在 Wi-Fi 下下载", "Download over Wi-Fi only"),
+                tr("使用移动网络开始下载前弹出确认，避免消耗大额流量。", "Ask before using mobile data for large downloads."),
                 mWifiOnly,
                 false,
                 true);
@@ -254,7 +261,8 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
         content.addView(HyperSettingsUi.createFooter(
                 this,
                 mPalette,
-                "模型仅保存在本机。下载可在后台继续，切换模型后会自动重载推理引擎。"));
+                tr("模型仅保存在本机。下载可在后台继续，切换模型后会自动重载推理引擎。",
+                        "Models stay on this device. Downloads can continue in the background. Switching models reloads the inference engine automatically.")));
 
         return shell.root;
     }
@@ -271,7 +279,7 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
             } else {
                 boolean selected = isActivePath(dir);
                 HyperSettingsUi.NavRowParts row = HyperSettingsUi.createNavRow(this, mPalette,
-                        dir.getName(), null, selected ? "使用中" : "已导入", false,
+                        dir.getName(), null, selected ? IN_USE.get() : tr("已导入", "Imported"), false,
                         mLocalCard.getChildCount() == 0, false);
                 row.row.setOnClickListener(view -> showModelDetailSheet(null, dir));
                 mLocalCard.addView(row.row);
@@ -285,14 +293,15 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
         int visibility = available.isEmpty() ? View.GONE : View.VISIBLE;
         mCatalogTitle.setVisibility(visibility);
         mCatalogCard.setVisibility(visibility);
-        mImportRow = HyperSettingsUi.createNavRow(this, mPalette, "导入本地模型",
-                "选择包含 config.json 的 MNN 模型文件夹", null, false, mLocalModels.isEmpty(), true);
+        mImportRow = HyperSettingsUi.createNavRow(this, mPalette, tr("导入本地模型", "Import local model"),
+                IMPORT_HINT.get(), null, false, mLocalModels.isEmpty(), true);
         mImportRow.row.setOnClickListener(view -> {
             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             try {
                 startActivityForResult(pick, REQ_MODEL_FOLDER);
             } catch (android.content.ActivityNotFoundException error) {
-                Toast.makeText(this, "无法打开系统文件选择器", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, tr("无法打开系统文件选择器",
+                        "Couldn’t open the file picker"), Toast.LENGTH_SHORT).show();
             }
         });
         mLocalCard.addView(mImportRow.row);
@@ -308,7 +317,8 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
     private void renderImportStatus() {
         boolean importing = mManager.isImporting();
         mImportRow.row.setEnabled(!importing);
-        mImportRow.summary.setText(importing ? "正在复制模型文件…" : "选择包含 config.json 的 MNN 模型文件夹");
+        mImportRow.summary.setText(importing
+                ? tr("正在复制模型文件…", "Copying model files…") : IMPORT_HINT.get());
     }
 
     @Override
@@ -335,29 +345,31 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
         LinearLayout nameLine = HyperSettingsUi.createCenteredRow(this);
 
         TextView nameView = HyperSettingsUi.createLabel(this, spec.displayName, 16.5f, 500, mPalette.textPrimary);
-        nameLine.addView(nameView);
+        nameLine.addView(nameView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        if (spec.badgeText != null && !spec.badgeText.isEmpty()) {
-            TextView tag = HyperSettingsUi.createInlineBadge(this, mPalette, spec.badgeText, true);
+        if (spec.badgeText != null) {
+            TextView tag = HyperSettingsUi.createInlineBadge(this, mPalette, spec.badgeText.get(), true);
             LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             tagLp.setMarginStart(dp(7));
             nameLine.addView(tag, tagLp);
         }
-        infoCol.addView(nameLine);
+        infoCol.addView(nameLine, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView summaryView = HyperSettingsUi.createText(this, spec.shortSummary, 13.5f, 400, mPalette.textSecondary);
+        TextView summaryView = HyperSettingsUi.createText(this, spec.shortSummary.get(), 13.5f, 400, mPalette.textSecondary);
         summaryView.setLineSpacing(dp(2.5f), 1.0f);
         infoCol.addView(summaryView, HyperSettingsUi.fullWidthParams(dp(5)));
 
-        TextView metaView = HyperSettingsUi.createText(this, spec.specFootnote, 12f, 400, mPalette.textTertiary);
+        TextView metaView = HyperSettingsUi.createText(this, spec.specFootnote.get(), 12f, 400, mPalette.textTertiary);
         metaView.setLineSpacing(dp(2f), 1.0f);
         infoCol.addView(metaView, HyperSettingsUi.fullWidthParams(dp(4)));
 
         topRow.addView(infoCol, HyperSettingsUi.weightedParams(dp(12)));
 
         TextView actionBtn = HyperSettingsUi.createCapsuleButton(
-                this, mPalette, "下载", CapsuleStyle.SOFT_BLUE);
+                this, mPalette, tr("下载", "Download"), CapsuleStyle.SOFT_BLUE);
         actionBtn.setClickable(true);
         actionBtn.setFocusable(true);
         actionBtn.setOnClickListener(v -> onPrimaryActionClick(spec, v));
@@ -387,7 +399,7 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
         speedLp.setMarginEnd(dp(10));
         statsRow.addView(speedText, speedLp);
 
-        TextView cancelLink = HyperSettingsUi.createLabel(this, "取消", 12.5f, 500, mPalette.textSecondary);
+        TextView cancelLink = HyperSettingsUi.createLabel(this, UiText.CANCEL.get(), 12.5f, 500, mPalette.textSecondary);
         cancelLink.setPadding(dp(6), dp(3), dp(2), dp(3));
         cancelLink.setClickable(true);
         cancelLink.setFocusable(true);
@@ -430,7 +442,8 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
 
     private void initiateDownloadWithNetworkCheck(ModelCatalog.ModelSpec spec) {
         if (!mManager.hasActiveNetwork()) {
-            Toast.makeText(this, "当前无网络连接，请检查网络后重试", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("当前无网络连接，请检查网络后重试",
+                    "No connection. Check your network and try again."), Toast.LENGTH_SHORT).show();
             return;
         }
         if (mWifiOnly && !mManager.isOnUnmeteredWifi()) {
@@ -438,10 +451,11 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
             HyperSettingsUi.showConfirmDialog(
                     this,
                     mPalette,
-                    "当前使用移动网络",
-                    "已开启「仅在 Wi-Fi 下下载」。继续下载 " + spec.displayName
-                            + " 预计消耗约 " + approx + " 移动流量。",
-                    "继续下载",
+                    tr("当前使用移动网络", "Use mobile data?"),
+                    fmt("已开启「仅在 Wi-Fi 下下载」。继续下载 %s 预计消耗约 %s 移动流量。",
+                            "Wi-Fi only is on. Downloading %s will use about %s of mobile data.",
+                            spec.displayName, approx),
+                    tr("继续下载", "Continue"),
                     false,
                     () -> startDownloadNow(spec));
             return;
@@ -472,9 +486,10 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
         HyperSettingsUi.showConfirmDialog(
                 this,
                 mPalette,
-                "取消下载 " + spec.displayName + "？",
-                "取消后会删除已下载的临时缓存文件，后续需重新下载。",
-                "取消下载",
+                fmt("取消下载 %s？", "Cancel the download of %s?", spec.displayName),
+                tr("取消后会删除已下载的临时缓存文件，后续需重新下载。",
+                        "This deletes the partial download. You’ll need to start over next time."),
+                tr("取消下载", "Stop download"),
                 true,
                 () -> mManager.cancelDownload(spec.id));
     }
@@ -493,34 +508,36 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
         Dialog dialog = HyperSettingsUi.createBottomSheetDialog(this);
         TextView badge = null;
         if (active) {
-            badge = HyperSettingsUi.createInlineBadge(this, mPalette, "使用中", false);
+            badge = HyperSettingsUi.createInlineBadge(this, mPalette, IN_USE.get(), false);
         } else if (spec != null && spec.badgeText != null) {
-            badge = HyperSettingsUi.createInlineBadge(this, mPalette, spec.badgeText, true);
+            badge = HyperSettingsUi.createInlineBadge(this, mPalette, spec.badgeText.get(), true);
         }
         LinearLayout sheet = HyperSettingsUi.createDetailSheet(this, mPalette, name, badge);
 
-        TextView detail = HyperSettingsUi.createText(this, spec == null ? "本机 MNN 模型" : spec.detailDescription,
+        TextView detail = HyperSettingsUi.createText(this,
+                spec == null ? tr("本机 MNN 模型", "Local MNN model") : spec.detailDescription.get(),
                 14f, 400, mPalette.textSecondary);
         detail.setLineSpacing(dp(3.5f), 1.0f);
         sheet.addView(detail, HyperSettingsUi.fullWidthParams(dp(10)));
 
         LinearLayout specBox = HyperSettingsUi.createSheetInfoBox(this, mPalette);
-        if (spec != null) addSpecLine(specBox, "量化格式", spec.quantizationLabel);
-        addSpecLine(specBox, "磁盘占用", installed
+        if (spec != null) addSpecLine(specBox, tr("量化格式", "Quantization"), spec.quantizationLabel);
+        addSpecLine(specBox, tr("磁盘占用", "Storage used"), installed
                 ? ModelCatalog.formatBytes(mModelSizes.get(dir))
-                : spec == null ? "文件缺失" : "约 " + ModelCatalog.formatBytes(spec.estimatedSizeBytes));
+                : spec == null ? tr("文件缺失", "Files missing")
+                        : tr("约 ", "About ") + ModelCatalog.formatBytes(spec.estimatedSizeBytes));
         if (spec != null) {
-            addSpecLine(specBox, "推理峰值内存", spec.peakRamLabel);
-            addSpecLine(specBox, "响应速度", spec.speedLabel);
+            addSpecLine(specBox, tr("推理峰值内存", "Peak memory"), spec.peakRamLabel.get());
+            addSpecLine(specBox, tr("响应速度", "Response time"), spec.speedLabel.get());
             if (spec.npuSummaryRamLabel != null) {
-                addSpecLine(specBox, "NPU 摘要后内存", spec.npuSummaryRamLabel);
+                addSpecLine(specBox, tr("NPU 摘要后内存", "NPU memory after summary"), spec.npuSummaryRamLabel.get());
             }
         }
-        if (source != null) addPathLine(specBox, "原文件夹", LocalModels.sourceLabel(source));
-        addPathLine(specBox, "模块保存位置", "files/" + getFilesDir().toPath().relativize(dir.toPath()));
+        if (source != null) addPathLine(specBox, tr("原文件夹", "Original folder"), LocalModels.sourceLabel(source));
+        addPathLine(specBox, tr("模块保存位置", "App storage"), "files/" + getFilesDir().toPath().relativize(dir.toPath()));
         sheet.addView(specBox);
         if (spec != null && spec.measurementNote != null) {
-            TextView note = HyperSettingsUi.createFooter(this, mPalette, spec.measurementNote);
+            TextView note = HyperSettingsUi.createFooter(this, mPalette, spec.measurementNote.get());
             sheet.addView(note, HyperSettingsUi.fullWidthParams(dp(8)));
         }
 
@@ -531,36 +548,39 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
         boolean resumable = state == State.PAUSED || state == State.FAILED;
         if (downloading || resumable) {
             if (downloading) {
-                addActionButton(actions, dialog, "暂停下载", CapsuleStyle.SECONDARY_GRAY,
+                addActionButton(actions, dialog, tr("暂停下载", "Pause download"), CapsuleStyle.SECONDARY_GRAY,
                         () -> mManager.pauseDownload(spec.id));
             } else {
-                addActionButton(actions, dialog, "继续下载", CapsuleStyle.PRIMARY_BLUE,
+                addActionButton(actions, dialog, tr("继续下载", "Resume download"), CapsuleStyle.PRIMARY_BLUE,
                         () -> initiateDownloadWithNetworkCheck(spec));
             }
-            addActionButton(actions, dialog, "取消并清理缓存", CapsuleStyle.DANGER_SOFT,
+            addActionButton(actions, dialog, tr("取消并清理缓存", "Cancel and clear cache"), CapsuleStyle.DANGER_SOFT,
                     () -> confirmCancelDownload(spec));
         } else if (installed) {
             long sizeBytes = mModelSizes.get(dir);
             if (active) {
-                addActionButton(actions, dialog, "重载推理引擎", CapsuleStyle.SOFT_BLUE,
+                addActionButton(actions, dialog, tr("重载推理引擎", "Reload engine"), CapsuleStyle.SOFT_BLUE,
                         this::reloadEngine);
             } else {
-                addActionButton(actions, dialog, "设为当前模型", CapsuleStyle.PRIMARY_BLUE,
+                addActionButton(actions, dialog, tr("设为当前模型", "Use this model"), CapsuleStyle.PRIMARY_BLUE,
                         () -> activateModel(dir, name));
             }
-            addActionButton(actions, dialog, source == null ? "查看模型文件夹" : "查看原文件夹",
+            addActionButton(actions, dialog, source == null
+                    ? tr("查看模型文件夹", "View model folder") : tr("查看原文件夹", "View original folder"),
                     CapsuleStyle.SECONDARY_GRAY,
                     () -> new ModelFolderDialog(this, mPalette, source == null ? Uri.fromFile(dir) : source).show());
-            String deleteText = (source != null || spec == null ? "删除导入的模型" : "删除模型文件")
-                    + "（释放 " + ModelCatalog.formatBytes(sizeBytes) + "）";
+            String deleteText = (source != null || spec == null
+                    ? tr("删除导入的模型", "Delete imported model")
+                    : tr("删除模型文件", "Delete model files"))
+                    + fmt("（释放 %s）", " (free up %s)", ModelCatalog.formatBytes(sizeBytes));
             addActionButton(actions, dialog, deleteText, CapsuleStyle.DANGER_SOFT,
                     () -> confirmDeleteModel(dir, name, active));
         } else if (spec != null) {
-            addActionButton(actions, dialog, "下载此模型", CapsuleStyle.PRIMARY_BLUE,
+            addActionButton(actions, dialog, tr("下载此模型", "Download model"), CapsuleStyle.PRIMARY_BLUE,
                     () -> initiateDownloadWithNetworkCheck(spec));
         }
 
-        addActionButton(actions, dialog, "关闭", CapsuleStyle.SECONDARY_GRAY, null);
+        addActionButton(actions, dialog, UiText.CLOSE.get(), CapsuleStyle.SECONDARY_GRAY, null);
         sheet.addView(actions, HyperSettingsUi.fullWidthParams(dp(16)));
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(sheet);
@@ -591,6 +611,7 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
 
         TextView content = HyperSettingsUi.createLabel(this, value, 12.5f, 500, mPalette.textPrimary);
         content.setGravity(Gravity.END);
+        content.setMaxWidth(Math.min(dp(265), getResources().getDisplayMetrics().widthPixels / 2));
         line.addView(content);
 
         parent.addView(line, HyperSettingsUi.fullWidthParams(parent.getChildCount() == 0 ? 0 : dp(7)));
@@ -604,25 +625,29 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
             if (action != null) action.run();
         });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        button.setMinimumHeight(dp(46));
         boolean closeOnly = action == null;
         if (closeOnly || container.getChildCount() > 0) lp.topMargin = dp(10);
         container.addView(button, lp);
     }
 
     private void confirmDeleteModel(File dir, String name, boolean wasActive) {
-        String note = "仅删除模块保存的副本，手机上的原文件夹和文件会保留。";
+        String note = tr("仅删除模块保存的副本，手机上的原文件夹和文件会保留。",
+                "Only the app’s copy will be deleted. Your original folder and files will stay on the device.");
         if (wasActive) {
             File fallback = ModelCatalog.modelDir(this, ModelCatalog.RECOMMENDED);
             note += !ModelCatalog.canonicalOrAbsolute(dir).equals(ModelCatalog.canonicalOrAbsolute(fallback))
-                    && mModelSizes.containsKey(fallback) ? "删除后将切回 " + ModelCatalog.RECOMMENDED.displayName + "。" : "删除后当前模型将卸载。";
+                    && mModelSizes.containsKey(fallback)
+                    ? fmt("删除后将切回 %s。", " The app will switch back to %s.", ModelCatalog.RECOMMENDED.displayName)
+                    : tr("删除后当前模型将卸载。", " The current model will be unloaded.");
         }
         HyperSettingsUi.showConfirmDialog(
                 this,
                 mPalette,
-                "删除 " + name + "？",
+                fmt("删除 %s？", "Delete %s?", name),
                 note,
-                "删除",
+                tr("删除", "Delete"),
                 true,
                 () -> deleteModelAsync(dir, name));
     }
@@ -634,7 +659,8 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
             String message;
             try {
                 Bundle config = getContentResolver().call(HyperSettingsUi.PROVIDER, "get_config", null, null);
-                if (config == null) throw new java.io.IOException("无法读取当前模型");
+                if (config == null) throw new java.io.IOException(tr("无法读取当前模型",
+                        "Couldn’t read the current model"));
                 File current = new File(config.getString(Config.KEY_MODEL_PATH, Config.DEFAULT_MODEL_PATH));
                 boolean active = ModelCatalog.canonicalOrAbsolute(current).equals(ModelCatalog.canonicalOrAbsolute(dir));
                 if (active) {
@@ -649,11 +675,13 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
                     input.putString(Config.KEY_MODEL_PATH, ModelCatalog.modelDir(this, ModelCatalog.RECOMMENDED).getAbsolutePath());
                     Bundle result = getContentResolver().call(HyperSettingsUi.PROVIDER, Config.METHOD_SET_MODEL_PATH, null, input);
                     if (result == null || !"0".equals(result.getString("status")))
-                        throw new java.io.IOException("副本已移除，重置引擎失败");
+                        throw new java.io.IOException(tr("副本已移除，重置引擎失败",
+                                "Copy removed, but the engine couldn’t be reset"));
                 }
-                message = cleared ? "已删除 " + name : "已移除模型，部分缓存待清理";
+                message = cleared ? tr("已删除 ", "Deleted ") + name : tr("已移除模型，部分缓存待清理",
+                        "Model removed. Some cached files remain.");
             } catch (java.io.IOException | RuntimeException error) {
-                message = "删除操作未完成：" + error.getLocalizedMessage();
+                message = tr("删除操作未完成：", "Couldn’t finish deleting the model. ") + error.getLocalizedMessage();
             }
             String resultMessage = message;
             runOnUiThread(() -> {
@@ -668,7 +696,8 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
     private void activateModel(File dir, String displayName) {
         if (mSwitchBusy) return;
         if (!mModelSizes.containsKey(dir)) {
-            Toast.makeText(this, "模型文件不完整，请重新下载", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("模型文件不完整，请重新下载",
+                    "Incomplete model files. Download the model again."), Toast.LENGTH_SHORT).show();
             return;
         }
         mSwitchBusy = true;
@@ -691,10 +720,10 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
                 if (isFinishing() || isDestroyed()) return;
                 if (finalRes != null) {
                     applyConfig(finalRes, false);
-                    Toast.makeText(this, "已切换至 " + displayName,
+                    Toast.makeText(this, tr("已切换至 ", "Switched to ") + displayName,
                             Toast.LENGTH_SHORT).show();
                 } else {
-                    Toast.makeText(this, "切换模型失败", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, tr("切换模型失败", "Couldn’t switch models"), Toast.LENGTH_SHORT).show();
                 }
             });
         }, "LocalAiNotif-activate-model").start();
@@ -716,11 +745,11 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 String okMsg = shouldPreload
-                        ? "已重置引擎，正在重新加载模型"
-                        : "已释放旧引擎，下次推理时自动重新加载";
+                        ? tr("已重置引擎，正在重新加载模型", "Engine reset. Reloading model…")
+                        : tr("已释放旧引擎，下次推理时自动重新加载", "Engine unloaded. It will reload on the next request.");
                 Toast.makeText(
                         this,
-                        finalOk ? okMsg : "重载引擎失败",
+                        finalOk ? okMsg : tr("重载引擎失败", "Couldn’t reload the engine"),
                         Toast.LENGTH_SHORT).show();
                 refreshConfigAndUi();
             });
@@ -730,9 +759,12 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
     private void showSourceMenu() {
         if (mSourceRow == null) return;
         List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
-                new HyperSettingsUi.ChoiceItem("魔搭社区（ModelScope）", "国内高速直连，推荐默认使用"),
-                new HyperSettingsUi.ChoiceItem("HF-Mirror", "Hugging Face 国内镜像站"),
-                new HyperSettingsUi.ChoiceItem("Hugging Face", "官方源，需稳定国际网络")
+                new HyperSettingsUi.ChoiceItem(tr("魔搭社区（ModelScope）", "ModelScope"), tr("国内高速直连，推荐默认使用",
+                        "Direct connection in China (recommended)")),
+                new HyperSettingsUi.ChoiceItem("HF-Mirror", tr("Hugging Face 国内镜像站",
+                        "Hugging Face mirror in China")),
+                new HyperSettingsUi.ChoiceItem("Hugging Face", tr("官方源，需稳定国际网络",
+                        "Official source. Requires a reliable connection."))
         );
         int selected = Math.max(0, DOWNLOAD_SOURCES.indexOf(mDownloadSource));
         HyperSettingsUi.showChoiceMenu(this, mPalette, mSourceRow.row, items, selected, idx -> {
@@ -783,7 +815,7 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
                     if (onSuccess != null) onSuccess.run();
                 },
                 onFailure,
-                "无法保存下载设置");
+                tr("无法保存下载设置", "Couldn’t save download settings"));
     }
 
     private void applyConfig(Bundle config, boolean animate) {
@@ -820,42 +852,46 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
             String title = matched != null ? matched.displayName : activeDir.getName();
             mStatusDot.setColor(mPalette.statusReady);
             mStatusTitle.setText(title);
-            mStatusBadge.setText("使用中");
+            mStatusBadge.setText(IN_USE.get());
             HyperSettingsUi.applyCapsuleStyle(
                     this, mPalette, mStatusBadge, CapsuleStyle.SOFT_GREEN_TAG, 12f);
             String engineNote;
             if (mEngineLoading) {
-                engineNote = "正在加载推理引擎至内存";
+                engineNote = tr("正在加载推理引擎至内存", "Loading the inference engine");
             } else if (mEngineLoaded) {
                 String activeLabel = Config.formatActiveBackendLabel(mActiveBackend, mHexagonArch);
                 String backendTag = activeLabel.isEmpty() ? "" : " · " + activeLabel;
                 engineNote = (mAlwaysLoadModel
-                        ? "推理引擎已常驻内存就绪"
-                        : "推理引擎已按需加载（空闲 3 分钟自动释放）") + backendTag;
+                        ? tr("推理引擎已常驻内存就绪", "Engine ready and kept in memory")
+                        : tr("推理引擎已按需加载（空闲 3 分钟自动释放）",
+                                "Loaded on demand. Memory is freed after 3 minutes of inactivity")) + backendTag;
             } else {
                 engineNote = mAlwaysLoadModel
-                        ? "已开启始终加载，等待引擎常驻就绪"
-                        : "文件已就绪，收到通知时按需加载并在空闲 3 分钟后释放";
+                        ? tr("已开启始终加载，等待引擎常驻就绪", "Waiting for the engine to load and stay in memory")
+                        : tr("文件已就绪，收到通知时按需加载并在空闲 3 分钟后释放",
+                                "Ready to load when a notification arrives. Memory is freed after 3 minutes of inactivity");
             }
             String fallbackNote = mFallbackReason != null && !mFallbackReason.isEmpty()
-                    ? "（" + mFallbackReason + "）"
+                    ? UiText.inParentheses(mFallbackReason)
                     : "";
-            String prefix = matched != null ? "" : "检测到自定义本地模型，";
-            mStatusDesc.setText(prefix + engineNote + fallbackNote + "，占用 "
-                    + ModelCatalog.formatBytes(sizeBytes) + "。");
+            String prefix = matched != null ? "" : tr("检测到自定义本地模型，", "Custom model · ");
+            mStatusDesc.setText(prefix + engineNote + fallbackNote
+                    + fmt("，占用 %s。", " · %s on disk", ModelCatalog.formatBytes(sizeBytes)));
         } else {
             mStatusDot.setColor(mPalette.statusWarn);
-            mStatusTitle.setText("未部署端侧模型");
-            mStatusBadge.setText("未下载");
+            mStatusTitle.setText(tr("未部署端侧模型", "No model selected"));
+            mStatusBadge.setText(UiText.NOT_DOWNLOADED.get());
             HyperSettingsUi.applyCapsuleStyle(
                     this, mPalette, mStatusBadge, CapsuleStyle.SOFT_AMBER_TAG, 12f);
-            mStatusDesc.setText(mLocalModels.isEmpty() ? "导入本地模型或下载预设模型，即可启用通知分类与 AI 摘要。"
-                    : "请选择设备上的模型，用于通知分类与 AI 摘要。");
+            mStatusDesc.setText(mLocalModels.isEmpty() ? tr("导入本地模型或下载预设模型，即可启用通知分类与 AI 摘要。",
+                    "Import or download a model to classify and summarize notifications.")
+                    : tr("请选择设备上的模型，用于通知分类与 AI 摘要。",
+                            "Select a model on this device to classify and summarize notifications."));
         }
 
         long avail = mAvailableBytes;
         if (avail >= 0L) {
-            mStorageText.setText("设备可用存储 " + ModelCatalog.formatBytes(avail));
+            mStorageText.setText(tr("设备可用存储 ", "Available storage · ") + ModelCatalog.formatBytes(avail));
             mStorageText.setVisibility(View.VISIBLE);
         } else {
             mStorageText.setVisibility(View.GONE);
@@ -884,48 +920,51 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
                 File dir = ModelCatalog.modelDir(this, spec);
                 Long size = mModelSizes.get(dir);
                 if (size == null) {
-                    holder.meta.setText(spec.specFootnote);
-                    setModelAction(holder, "下载", CapsuleStyle.SOFT_BLUE);
+                    holder.meta.setText(spec.specFootnote.get());
+                    setModelAction(holder, tr("下载", "Download"), CapsuleStyle.SOFT_BLUE);
                 } else {
-                    holder.meta.setText("已下载 " + ModelCatalog.formatBytes(size) + "，点击查看说明或管理");
+                    holder.meta.setText(fmt("已下载 %s，点击查看说明或管理",
+                            "%s downloaded. Tap to view details or manage.", ModelCatalog.formatBytes(size)));
                     boolean active = isActivePath(dir);
-                    setModelAction(holder, active ? "使用中" : "启用",
+                    setModelAction(holder, active ? IN_USE.get() : tr("启用", "Enable"),
                             active ? CapsuleStyle.SOFT_GREEN_TAG : CapsuleStyle.SOFT_BLUE);
                 }
                 return;
             }
             case FETCHING_META -> {
-                setModelAction(holder, "暂停", CapsuleStyle.SECONDARY_GRAY);
+                setModelAction(holder, tr("暂停", "Pause"), CapsuleStyle.SECONDARY_GRAY);
                 holder.progressBar.setState(0, true, false);
-                holder.progressText.setText("正在从 " + ModelCatalog.sourceDisplayName(snap.source) + " 获取文件清单…");
+                holder.progressText.setText(fmt("正在从 %s 获取文件清单…", "Getting file list from %s…",
+                        ModelCatalog.sourceDisplayName(snap.source)));
             }
             case DOWNLOADING -> {
-                setModelAction(holder, "暂停", CapsuleStyle.SECONDARY_GRAY);
+                setModelAction(holder, tr("暂停", "Pause"), CapsuleStyle.SECONDARY_GRAY);
                 holder.progressBar.setState(snap.progressPercent(), snap.totalBytes <= 0L, false);
                 String filePart = snap.totalFiles > 0
-                        ? "（" + snap.completedFiles + "/" + snap.totalFiles + " 文件）" : "";
+                        ? fmt("（%d/%d 文件）", " (%d/%d files)", snap.completedFiles, snap.totalFiles) : "";
                 holder.progressText.setText(downloadSizeText(snap) + filePart);
                 speed = ModelCatalog.formatSpeed(snap.speedBytesPerSec);
             }
             case VERIFYING -> {
-                setModelAction(holder, "校验中", CapsuleStyle.SECONDARY_GRAY);
+                setModelAction(holder, UiText.VERIFYING.get(), CapsuleStyle.SECONDARY_GRAY);
                 holder.progressBar.setState(100, true, false);
-                holder.progressText.setText("正在校验模型文件完整性…");
+                holder.progressText.setText(tr("正在校验模型文件完整性…", "Verifying model files…"));
                 textColor = mPalette.accent;
             }
             case PAUSED, FAILED -> {
                 boolean failed = snap.state == State.FAILED;
-                setModelAction(holder, failed ? "重试" : "继续", CapsuleStyle.PRIMARY_BLUE);
+                setModelAction(holder, failed ? tr("重试", "Retry") : tr("继续", "Resume"), CapsuleStyle.PRIMARY_BLUE);
                 holder.progressBar.setState(snap.progressPercent(), false, true);
                 if (failed) {
-                    holder.progressText.setText(snap.errorMessage != null ? snap.errorMessage : "下载失败，可点击重试");
+                    holder.progressText.setText(snap.errorMessage != null ? snap.errorMessage : tr("下载失败，可点击重试",
+                            "Download failed. Tap to retry."));
                     textColor = mPalette.danger;
                 } else {
-                    holder.progressText.setText("已暂停，" + downloadSizeText(snap));
+                    holder.progressText.setText(tr("已暂停，", "Paused · ") + downloadSizeText(snap));
                 }
             }
         }
-        holder.meta.setText(spec.specFootnote);
+        holder.meta.setText(spec.specFootnote.get());
         holder.progressText.setTextColor(textColor);
         holder.speedText.setText(speed);
         holder.cancelLink.setVisibility(verifying ? View.GONE : View.VISIBLE);
