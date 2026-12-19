@@ -23,7 +23,6 @@ public final class MoreSettingsActivity extends Activity {
     private HyperSettingsUi.NavRowParts mInferenceRow;
     private HyperSettingsUi.NavRowParts mGlowStyleRow;
     private ModuleLanguageRow mLanguageRow;
-    private OutputLanguageRow mOutputLanguageRow;
 
     private boolean mGlowStyleBusy;
     private String mInferenceEngine = Config.DEFAULT_INFERENCE_ENGINE;
@@ -119,10 +118,6 @@ public final class MoreSettingsActivity extends Activity {
         generalCard.addView(mLanguageRow.view());
         generalCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
-        mOutputLanguageRow = new OutputLanguageRow(this, mPalette, OPTION_IO);
-        generalCard.addView(mOutputLanguageRow.view());
-        generalCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
-
         HyperSettingsUi.NavRowParts aboutRow = HyperSettingsUi.createNavRow(
                 this,
                 mPalette,
@@ -208,7 +203,6 @@ public final class MoreSettingsActivity extends Activity {
     private void applyConfigBundle(Bundle config) {
         mLastConfig = config;
         mLanguageRow.bind(config);
-        mOutputLanguageRow.bind(config);
         setInferenceEngineVisual(config.getString(
                 Config.KEY_INFERENCE_ENGINE, mInferenceEngine));
         if (!mGlowStyleBusy) {

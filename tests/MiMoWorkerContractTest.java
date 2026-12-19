@@ -208,7 +208,7 @@ public final class MiMoWorkerContractTest {
         checkSummaryCodes();
         checkNotificationLanguages();
         checkJapaneseKoreanOutput();
-        checkOutputLanguageSetting();
+        checkOriginalOutputLanguage();
         checkModuleLanguage();
 
         MiMoWorker.MessagePlan recap = MiMoWorker.buildMessagePlan(
@@ -337,25 +337,20 @@ public final class MiMoWorkerContractTest {
                     "Unavailable".equals(MiMoProtocol.modelLabel(MiMoProtocol.UNAVAILABLE))
                             && "F1 ready".equals(MiMoProtocol.modelLabel(MiMoProtocol.F1_READY)));
             UiText badge = ModelCatalog.RECOMMENDED.badgeText;
-            require("English settings, notification labels and recap choices use the current locale",
+            require("English settings and notification labels use the current locale",
                     "Recommended".equals(badge.get())
-                            && "AI recap: Hello".equals(Messages.RECAP.describe("Hello"))
-                            && "Phone language".equals(UiText.outputLanguage(true))
-                            && "Original language".equals(UiText.outputLanguage(false)));
+                            && "AI recap: Hello".equals(Messages.RECAP.describe("Hello")));
             Locale.setDefault(Locale.SIMPLIFIED_CHINESE);
             require("changing the UI language keeps the original text and refreshes cached labels",
                     "推荐".equals(badge.get())
-                            && "AI 概括：Hello".equals(Messages.RECAP.describe("Hello"))
-                            && "跟随手机语言".equals(UiText.outputLanguage(true))
-                            && "跟随消息原文语言".equals(UiText.outputLanguage(false)));
+                            && "AI 概括：Hello".equals(Messages.RECAP.describe("Hello")));
             require("status labels follow a system language change without restarting",
                     "未下发".equals(MiMoProtocol.modelLabel(MiMoProtocol.UNAVAILABLE))
                             && "F1 可用".equals(MiMoProtocol.modelLabel(MiMoProtocol.F1_READY)));
             Locale.setDefault(Locale.FRANCE);
-            require("English fallback for the UI is independent of the phone language used for recaps",
+            require("English UI fallback keeps the message language",
                     "AI summary".equals(Messages.SUMMARY.get())
-                            && NotificationLanguage.of("Hello", "", Locale.getDefault().toLanguageTag())
-                                    .recapRule().contains("French"));
+                            && NotificationLanguage.of("Hello", "").accepts("Hello"));
         } finally {
             Locale.setDefault(original);
         }
@@ -436,7 +431,7 @@ public final class MiMoWorkerContractTest {
             require("translated group text never replaces a foreign notification",
                     InferenceProvider.finalizeGroupSummary("张三把会议改到了周五", "日历",
                             2, 2, messages, senders) == null);
-            NotificationLanguage originalBody = NotificationLanguage.of(body, "日历", "");
+            NotificationLanguage originalBody = NotificationLanguage.of(body, "日历");
             require("recap and retry instructions keep the source language on both backends",
                     InferenceProvider.recapInstruction(originalBody, false, false).contains("Never translate")
                             && InferenceProvider.recapInstruction(originalBody, true, true).contains("Never translate")
@@ -478,38 +473,40 @@ public final class MiMoWorkerContractTest {
         String english = "The meeting moved to Friday at 3 PM.";
         String japanese = "明日の会議は午後二時から午後四時に変更になりました。";
         String korean = "내일 회의는 오후 두 시에서 오후 네 시로 변경되었습니다.";
-        List<String> messages = List.of(english, "Use room 302 and bring your notes.");
+        List<String> jaMessages = List.of("定例会は金曜日の午後3時に変更になりました。", "会議は302号室です。資料をお持ちください。");
+        List<String> koMessages = List.of("팀 회의는 금요일 오후 3시로 변경되었습니다.", "회의는 302호에서 열립니다. 자료를 가져와 주세요.");
         List<String> titles = List.of("Calendar", "Sam");
-        for (String tag : List.of("ja-JP", "ko-KR")) {
-            boolean ja = tag.startsWith("ja");
+        for (boolean ja : new boolean[]{true, false}) {
             String name = ja ? "日本語" : "한국어";
-            NotificationLanguage language = NotificationLanguage.of(english, "Calendar", tag);
-            String system = InferenceProvider.recapSystemPrompt(language, "Calendar", english);
+            List<String> messages = ja ? jaMessages : koMessages;
+            String body = messages.get(0);
+            NotificationLanguage language = NotificationLanguage.of(body, "Calendar");
+            String system = InferenceProvider.recapSystemPrompt(language, "Calendar", body);
             String first = InferenceProvider.recapInstruction(language, false, false);
             String retry = InferenceProvider.recapInstruction(language, true, true);
-            require("native recap and retry stay in " + tag,
+            require("native recap and retry keep " + name,
                     system.contains(name) && first.contains(name) && retry.contains(name) && !first.equals(retry)
                             && MiMoWorker.buildF1Instruction(system).equals(system));
-            var group = InferenceProvider.buildGroupPrompt("Calendar", 2, messages, titles, tag);
+            var group = InferenceProvider.buildGroupPrompt("Calendar", 2, messages, titles);
             for (boolean qualcomm : new boolean[]{true, false}) {
                 String plan = MiMoWorker.buildMessagePlan(group.user(), options(group.system()), qualcomm).content;
-                require("native group keeps source, names and language without list markers " + tag,
-                        plan.contains(english) && plan.contains("Sam: Use room 302") && !plan.contains("1. Calendar")
+                require("native group keeps source, names and language without list markers " + name,
+                        plan.contains(body) && plan.contains("Sam: " + messages.get(1)) && !plan.contains("1. Calendar")
                                 && plan.contains(name) && !plan.contains("用原文的语言") && !plan.contains("/no_think"));
             }
-            require("accept equivalent clock and reject changed minutes or weekdays " + tag,
+            require("accept equivalent clock and reject changed minutes or weekdays " + name,
                     language.accepts(ja ? "金曜 15:00 に変更" : "금요일 오후 3시로 변경")
                             && !language.accepts(ja ? "金曜15時30分に変更" : "금요일 오후 3 시 30 분 회의")
                             && !language.accepts(ja ? "木曜午後3時に変更" : "금일 오후 3시 회의"));
             String bad = ja ? "2025 年 1 月 15 日 12:00 会議の開始" : "[2024-05-10] 1. 팀 회의가 금요일로 변경";
-            require("invented dates fail both paths " + tag,
-                    InferenceProvider.finalizeRecap(bad, "Calendar", english, language).isEmpty()
-                            && InferenceProvider.finalizeGroupSummary(bad, "Calendar", 2, 2, messages, titles, tag) == null);
-            require("accept correct room but reject a swapped number " + tag,
+            require("invented dates fail both paths " + name,
+                    InferenceProvider.finalizeRecap(bad, "Calendar", body, language).isEmpty()
+                            && InferenceProvider.finalizeGroupSummary(bad, "Calendar", 2, 2, messages, titles) == null);
+            require("accept correct room but reject a swapped number " + name,
                     InferenceProvider.finalizeGroupSummary(ja ? "金曜15時に302号室で会議" : "금요일 15:00 302호 회의",
-                            "Calendar", 2, 2, messages, titles, tag) != null
+                            "Calendar", 2, 2, messages, titles) != null
                             && InferenceProvider.finalizeGroupSummary(ja ? "金曜に203号室で会議" : "금요일 203호 회의",
-                            "Calendar", 2, 2, messages, titles, tag) == null);
+                            "Calendar", 2, 2, messages, titles) == null);
         }
         require("original mode selects only a single Japanese or Korean message language",
                 NotificationLanguage.of(japanese, "日历").nativePrompt() == JapaneseKoreanPrompt.JAPANESE
@@ -529,18 +526,9 @@ public final class MiMoWorkerContractTest {
                         && !NotificationLanguage.of(korean, "").accepts("내일 회의 *Summary:**")
                         && !NotificationLanguage.of(korean, "").accepts("내일 회의 시간 변경…"));
         require("a request cannot be rewritten as a completed task",
-                !NotificationLanguage.of("Bring your notes.", "", "ja").accepts("資料の準備が完了した")
-                        && !NotificationLanguage.of("Bring your notes.", "", "ko").accepts("자료 준비 완료")
-                        && NotificationLanguage.of("Payment completed.", "", "ko").accepts("결제 완료"));
-        for (String tag : List.of("zh-CN", "zh-Hant", "en-US", "es", "fr")) {
-            NotificationLanguage other = NotificationLanguage.of(japanese, "", tag);
-            var prompt = InferenceProvider.buildGroupPrompt("Test", 2, List.of(japanese, korean), titles, tag);
-            require("explicit non-target keeps exact original rules and numbered input " + tag,
-                    other.nativePrompt() == null && prompt.system().equals(NotificationLanguage.SUMMARY_PREFIX + other.summaryRule())
-                            && prompt.user().contains("1. Calendar: " + japanese + "\n2. Sam: " + korean)
-                            && InferenceProvider.recapSystemPrompt(other, "", japanese)
-                                    .equals(NotificationLanguage.RECAP_PREFIX + other.recapRule()));
-        }
+                !NotificationLanguage.of("資料をお持ちください。", "").accepts("資料の準備が完了した")
+                        && !NotificationLanguage.of("자료를 가져와 주세요.", "").accepts("자료 준비 완료")
+                        && NotificationLanguage.of("결제가 완료되었습니다.", "").accepts("결제 완료"));
         var mixed = InferenceProvider.buildGroupPrompt("Test", 2, List.of(japanese, english), titles);
         require("mixed groups retain the general original-language instructions",
                 mixed.system().equals(NotificationLanguage.SUMMARY_PREFIX + NotificationLanguage.KEEP_LANGUAGE)
@@ -551,23 +539,20 @@ public final class MiMoWorkerContractTest {
             if (++calls[0] == 1) return "금요일 오후 3시 30분 회의";
             require("retry preserves both sender names", u.contains("Calendar: ") && u.contains("Sam: "));
             return "금요일 15:00 302호 회의";
-        }, "Calendar", 2, 2, messages, titles, "ko");
+        }, "Calendar", 2, 2, koMessages, titles);
         require("one targeted retry can rescue a rejected native group", calls[0] == 2 && retried != null);
         calls[0] = 0;
         require("invalid native group retries only once and keeps the original notification",
                 InferenceProvider.generateGroup((s, u, n) -> {
                     calls[0]++;
                     return "金曜17時に変更";
-                }, "Calendar", 2, 2, messages, titles, "ja") == null && calls[0] == 2);
+                }, "Calendar", 2, 2, jaMessages, titles) == null && calls[0] == 2);
         calls[0] = 0;
         require("group retries stay disabled for other languages",
                 InferenceProvider.generateGroup((s, u, n) -> {
                     calls[0]++;
                     return "金曜17時に変更";
-                }, "Calendar", 2, 2, messages, titles, "en") == null && calls[0] == 1);
-        require("date hints cannot combine separate notifications",
-                !InferenceProvider.buildGroupPrompt("Calendar", 2, List.of("See you Friday.", "Delivery at 3 PM."),
-                        titles, "ja").user().contains("15:00"));
+                }, "Calendar", 2, 2, List.of(english, "Bring your notes."), titles) == null && calls[0] == 1);
         require("monetary values preserve decimals and allow grouping separators",
                 NotificationLanguage.of("決済金額は1,280.50円です。", "").accepts("1280.50円の支払い")
                         && !NotificationLanguage.of("결제 금액은 12,800원입니다.", "").accepts("결제 1,280원"));
@@ -607,21 +592,18 @@ public final class MiMoWorkerContractTest {
             require("switching back to Simplified Chinese refreshes labels",
                     ModuleLanguage.current() == zh && "已导入 Qwen".equals(notice.get()));
             ModuleLanguage.setHostLanguage(hant);
-            require("manual Traditional Chinese leaves the host and recap language choices independent",
+            require("manual Traditional Chinese leaves the host and original message language independent",
                     Locale.CHINA.equals(Locale.getDefault()) && "模組語言".equals(Messages.MODULE_LANGUAGE.get())
-                            && "跟隨手機語言".equals(UiText.outputLanguage(true))
-                            && "跟隨訊息原文語言".equals(UiText.outputLanguage(false))
                             && "正在下載 Qwen（42%）".equals(Messages.DOWNLOAD_PROGRESS.format("Qwen", 42))
-                            && NotificationLanguage.of("hello", "", "zh-CN").recapRule().contains("Simplified Chinese")
-                            && NotificationLanguage.of("hello", "", "").accepts("Hello"));
+                            && NotificationLanguage.of("hello", "").accepts("Hello"));
             ModuleLanguage.setHostLanguage(en);
-            require("manual language updates labels without changing host locale or recap target",
+            require("manual language updates labels without changing host locale or message language",
                     Locale.CHINA.equals(Locale.getDefault()) && "LocalAiNotif".equals(Messages.SETTINGS_ENTRY.get())
                             && "Reduce interruptions".equals(Messages.REDUCE_INTERRUPTIONS.get())
                             && Messages.PROMOTIONS.matches("推廣通知")
                             && "Imported Qwen".equals(notice.get())
                             && "Downloading Qwen (42%)".equals(Messages.DOWNLOAD_PROGRESS.format("Qwen", 42))
-                            && NotificationLanguage.of("hello", "", "zh-CN").chinese());
+                            && NotificationLanguage.of("会议改期", "").useChinesePrompt());
             Locale.setDefault(Locale.FRANCE);
             ModuleLanguage.setHostLanguage(zh);
             require("manual Chinese remains available on other phones",
@@ -646,15 +628,11 @@ public final class MiMoWorkerContractTest {
             Locale.setDefault(Locale.US);
             require("manual Japanese keeps the English phone locale and message body intact",
                     Locale.US.equals(Locale.getDefault()) && "モジュールの言語".equals(Messages.MODULE_LANGUAGE.get())
-                            && "デバイスの言語".equals(UiText.outputLanguage(true))
-                            && "メッセージの言語".equals(UiText.outputLanguage(false))
                             && "AI 要約：Hello".equals(Messages.RECAP.describe("Hello")));
             ModuleLanguage ko = ModuleLanguage.fromTag("ko");
             ModuleLanguage.setHostLanguage(ko);
             require("switching to Korean refreshes the UI while retaining Japanese message text",
                     "한국어".equals(ko.label()) && "모듈 언어".equals(Messages.MODULE_LANGUAGE.get())
-                            && "기기 언어".equals(UiText.outputLanguage(true))
-                            && "메시지 원문 언어".equals(UiText.outputLanguage(false))
                             && "AI 개별 요약: こんにちは".equals(Messages.RECAP.describe("こんにちは"))
                             && Messages.PROMOTIONS.matches("プロモーション")
                             && "Qwen 가져오기 완료".equals(notice.get()));
@@ -667,100 +645,40 @@ public final class MiMoWorkerContractTest {
                             && "알림 3개".equals(Messages.KEYGUARD_COUNT_OTHER.format(3))
                             && "Qwen 다운로드 중(42%)".equals(Messages.DOWNLOAD_PROGRESS.format("Qwen", 42)));
             ModuleLanguage.setHostLanguage(ja);
-            require("Japanese UI keeps a Korean phone recap target and a distinct group summary label",
+            require("Japanese UI on a Korean phone leaves English notification content intact",
                     "AI まとめ".equals(Messages.SUMMARY.get()) && Messages.PROMOTIONS.matches("프로모션")
-                            && NotificationLanguage.of("Hello", "", Locale.getDefault().toLanguageTag())
-                                    .recapRule().contains("Korean"));
+                            && NotificationLanguage.of("Hello", "").accepts("Hello"));
         } finally {
             ModuleLanguage.setHostLanguage(ModuleLanguage.SYSTEM);
             Locale.setDefault(previous);
         }
     }
 
-    private static void checkOutputLanguageSetting() {
-        String english = "The team meeting has moved to Friday at 3 PM.";
-        String chinese = "小组会议改到周五下午三点。";
-        String title = "日历";
-        String defaultTag = NotificationLanguage.languageTag(Config.DEFAULT_RECAP_USE_PHONE_LANGUAGE);
-        require("recaps follow the message by default, independent of the UI locale",
-                defaultTag.isEmpty() && NotificationLanguage.of(chinese, title, defaultTag).useChinesePrompt()
-                        && NotificationLanguage.of(english, title, defaultTag).accepts("Meeting on Friday"));
-        NotificationLanguage en = NotificationLanguage.of(chinese, title, "en-US");
-        NotificationLanguage zh = NotificationLanguage.of(english, title, "zh-CN");
-        require("English phone accepts translated Chinese input and rejects unchanged Chinese text",
-                "Meeting on Friday".equals(InferenceProvider.finalizeRecap("Meeting on Friday", title, chinese, en))
-                        && InferenceProvider.finalizeRecap("会议改到周五", title, chinese, en).isEmpty());
-        require("Chinese phone accepts a Chinese recap of an English message, including after trimming",
-                !InferenceProvider.finalizeRecap("会议改到周五", title, english, zh).isEmpty()
-                        && !InferenceProvider.fitRecap("会议改到周五。请准时参加。", title, english, zh).isEmpty()
-                        && InferenceProvider.finalizeRecap("Meeting on Friday", title, english, zh).isEmpty());
-        require("phone language preserves the Chinese writing system",
-                zh.recapRule().contains("Simplified Chinese")
-                        && NotificationLanguage.of(english, title, "zh-TW").recapRule().contains("Traditional Chinese")
-                        && NotificationLanguage.of(english, title, "zh-Hant").recapRule().contains("Traditional Chinese"));
-        require("explicit Chinese script takes precedence over phone region",
-                NotificationLanguage.of(english, title, "zh-Hans-HK").recapRule().contains("Simplified Chinese")
-                        && NotificationLanguage.of(english, title, "zh-Hant-CN").recapRule().contains("Traditional Chinese"));
-        for (NotificationLanguage target : List.of(en, zh)) {
-            String body = target == en ? chinese : english;
-            String system = InferenceProvider.recapSystemPrompt(target, title, body);
-            String first = InferenceProvider.recapInstruction(target, false, false);
-            String retry = InferenceProvider.recapInstruction(target, true, true);
-            String plan = MiMoWorker.buildMessagePlan("<notif>" + body + "</notif>\n" + retry,
-                    options(system), true).content;
-            require("phone language survives MiMo, F1 and retry instructions",
-                    system.contains(target == en ? "English" : "Simplified Chinese")
-                            && system.endsWith(target.recapRule()) && first.endsWith(target.recapRule())
-                            && retry.endsWith(target.recapRule()) && plan.endsWith(retry)
-                            && !plan.contains("Never translate") && !plan.contains("用原文的语言")
-                            && MiMoWorker.buildF1Instruction(system).equals(system)
-                            && InferenceProvider.recapInstruction(target, true, false).endsWith(target.recapRule()));
+    private static void checkOriginalOutputLanguage() {
+        Locale previous = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.KOREA);
+            ModuleLanguage.setHostLanguage(ModuleLanguage.fromTag("ja"));
+            String title = "予定";
+            String body = "La reunión se trasladó al viernes. Use la sala de la planta baja.";
+            String result = "La reunión es el viernes.";
+            String translated = "회의는 금요일에 열립니다.";
+            NotificationLanguage language = NotificationLanguage.of(body, title);
+            require("Spanish recaps preserve the source with a Japanese UI and Korean phone",
+                    result.equals(InferenceProvider.finalizeRecap(result, title, body, language))
+                            && InferenceProvider.finalizeRecap(translated, title, body, language).isEmpty());
+            List<String> messages = List.of(body, "Traiga las notas al revisar el proyecto.");
+            List<String> titles = List.of(title, title);
+            require("group summaries keep the original language and reject a phone-language result",
+                    InferenceProvider.finalizeGroupSummary(result, title, 2, 1, messages, titles) != null
+                            && InferenceProvider.finalizeGroupSummary(translated, title, 2, 1, messages, titles) == null);
+            require("per-item summaries keep the original notification language",
+                    ("✨" + result).equals(InferenceProvider.generateSingle((s, u, n) -> result, title, title, body))
+                            && InferenceProvider.generateSingle((s, u, n) -> translated, title, title, body) == null);
+        } finally {
+            Locale.setDefault(previous);
+            ModuleLanguage.setHostLanguage(ModuleLanguage.SYSTEM);
         }
-        NotificationLanguage ja = NotificationLanguage.of(english, title, "ja-JP");
-        require("phone language supports Japanese and Spanish independently of English UI fallback",
-                ja.recapRule().contains("Japanese") && ja.accepts("会議は金曜日です") && !ja.accepts("会议改到周五")
-                        && NotificationLanguage.of(english, title, "es-ES").recapRule().contains("Spanish"));
-        require("language selection preserves codes and rejects echoed instructions",
-                !InferenceProvider.finalizeRecap("OTP 1234", title, "验证码1234", en).isEmpty()
-                        && InferenceProvider.finalizeRecap("OTP 9876", title, "验证码1234", en).isEmpty()
-                        && InferenceProvider.finalizeRecap(en.recapRule(), title, chinese, en).isEmpty());
-        List<String> messages = List.of(chinese, "请到西楼的会议室集合。");
-        List<String> senders = List.of("张三", "李四");
-        String summary = InferenceProvider.generateGroup((system, user, tokens) -> {
-            for (boolean qualcomm : new boolean[]{true, false}) {
-                String plan = MiMoWorker.buildMessagePlan(user, options(system), qualcomm).content;
-                require("the phone language reaches both MiMo summary paths and F1",
-                        system.contains("Write the summary in English") && plan.endsWith(en.summaryRule())
-                                && plan.contains(chinese) && !plan.contains("Never translate")
-                                && MiMoWorker.buildF1Instruction(system).equals(system));
-            }
-            return "Meeting moved to Friday at 3 PM in the west building.";
-        }, title, 9, 2, messages, senders, "en-US");
-        require("translated group summary and overflow follow the phone language",
-                summary != null && summary.endsWith("(9 notifications total)"));
-        require("source mode still rejects the same translation",
-                InferenceProvider.finalizeGroupSummary("Meeting moved to Friday", title,
-                        2, 2, messages, senders, defaultTag) == null);
-        require("phone mode rejects untranslated groups and echoed language instructions",
-                InferenceProvider.finalizeGroupSummary("会议改到周五", title, 2, 2, messages, senders, "en") == null
-                        && InferenceProvider.finalizeGroupSummary(en.summaryRule(), title, 2, 2, messages, senders, "en") == null);
-        require("group and per-item summaries can translate foreign text to Chinese",
-                "週五下午三點開會等共 9 則通知".equals(InferenceProvider.generateGroup((s, u, n) -> {
-                    require("Traditional Chinese target overrides the source language",
-                            s.contains("Traditional Chinese") && u.contains("Traditional Chinese"));
-                    return "週五下午三點開會";
-                }, title, 9, 2, List.of(english, "Use the west room."), senders, "zh-TW"))
-                        && "✨周五开会".equals(InferenceProvider.generateSingle((s, u, n) -> "周五开会",
-                                title, title, english, "zh-CN")));
-        require("translated groups preserve explicit codes and reject changed ones",
-                InferenceProvider.finalizeGroupSummary("Login OTP 1234", title, 2, 2,
-                        List.of("登录验证码为1234", "十分钟内有效"), senders, "en") != null
-                        && InferenceProvider.finalizeGroupSummary("Login OTP 5678", title, 2, 2,
-                        List.of("登录验证码为1234", "十分钟内有效"), senders, "en") == null);
-        require("group cache distinguishes language changes without invalidating original-mode entries",
-                "same".equals(NotificationLanguage.summaryFingerprint("same", defaultTag))
-                        && !NotificationLanguage.summaryFingerprint("same", "en-US").equals(
-                                NotificationLanguage.summaryFingerprint("same", "ja-JP")));
     }
 
     private static void checkSummaryCodes() {

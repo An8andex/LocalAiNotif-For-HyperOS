@@ -35,7 +35,6 @@ final class JapaneseKoreanFacts {
     private final Set<Integer> days = new HashSet<>();
     private final boolean request;
     private final boolean completed;
-    private boolean datedClock;
 
     JapaneseKoreanFacts(CharSequence text) {
         String normalized = Normalizer.normalize(text, Normalizer.Form.NFKC);
@@ -53,12 +52,6 @@ final class JapaneseKoreanFacts {
         Matcher clock = CLOCK.matcher(normalized);
         while (clock.find()) {
             clocks.add(canonicalTime(clock));
-            // Never combine a date in one notification with a clock from another.
-            if (clock.group(6) != null) {
-                int start = normalized.lastIndexOf('\n', clock.start()) + 1;
-                int end = normalized.indexOf('\n', clock.end());
-                datedClock |= day.region(start, end == -1 ? normalized.length() : end).find();
-            }
         }
         Matcher number = NUMBER.matcher(clock.replaceAll(" "));
         while (number.find()) numbers.add(number.group().replace(",", ""));
@@ -120,14 +113,6 @@ final class JapaneseKoreanFacts {
         int minute = clock.group(3) != null ? Integer.parseInt(clock.group(3))
                 : clock.group(4) != null ? Integer.parseInt(clock.group(4)) : clock.group(5) != null ? 30 : 0;
         return String.format(Locale.ROOT, "%02d:%02d", hour, minute);
-    }
-
-    String hint(JapaneseKoreanPrompt prompt) {
-        if (!datedClock || days.size() != 1 || clocks.size() != 1) return "";
-        int day = days.iterator().next();
-        String time = clocks.iterator().next();
-        return prompt == JapaneseKoreanPrompt.JAPANESE ? " 日時：" + JAPANESE_DAYS[day] + " " + time
-                : " 일시: " + KOREAN_DAYS[day] + " " + time;
     }
 
     boolean accepts(String output) {

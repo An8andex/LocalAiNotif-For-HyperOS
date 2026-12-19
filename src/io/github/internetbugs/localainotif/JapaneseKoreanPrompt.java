@@ -39,9 +39,8 @@ enum JapaneseKoreanPrompt {
         return shorter ? retry : recap;
     }
 
-    String groupInstruction(String date) {
-        if (date.isEmpty()) return group;
-        return this == JAPANESE ? date + group : recap + date;
+    String groupInstruction() {
+        return group;
     }
 
     static boolean matches(String system) {

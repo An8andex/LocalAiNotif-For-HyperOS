@@ -2,7 +2,7 @@ package io.github.internetbugs.localainotif;
 
 import java.util.Locale;
 
-/** Keep UI labels and phone-language recaps consistent when a locale omits its script. */
+/** Resolve the script for module UI labels when a locale omits it. */
 final class LocaleScripts {
     private LocaleScripts() {}
 
