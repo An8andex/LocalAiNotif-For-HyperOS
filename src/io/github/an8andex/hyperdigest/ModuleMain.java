@@ -9,7 +9,11 @@ import android.util.Log;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
@@ -18,11 +22,24 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import io.github.libxposed.api.XposedModule;
 
 public final class ModuleMain extends XposedModule {
     private static final String TAG = "LocalAiNotif";
+
+    // system_server uses its own service handoff in onHotReloading.
+    private static final Set<String> HOT_RELOAD_PACKAGES = Set.of(
+            "com.miui.notification",
+            "com.android.settings",
+            "com.android.systemui",
+            MiMoProtocol.AI_SERVICE_PACKAGE,
+            "io.github.an8andex.hyperdigest");
+
+    private volatile boolean mIsSystemServer;
+    private volatile String mHotReloadPkg;
+    private volatile ClassLoader mHotReloadCl;
     private static volatile Object sHyperNotifService;
     private static volatile Object sNotificationService;
     private static volatile NotificationSummaries sSummaries;
@@ -36,6 +53,8 @@ public final class ModuleMain extends XposedModule {
 
     @Override
     public void onSystemServerStarting(SystemServerStartingParam param) {
+        mIsSystemServer = true;
+        mHotReloadCl = param.getClassLoader();
         hookSystemServer(param.getClassLoader());
     }
 
@@ -43,24 +62,212 @@ public final class ModuleMain extends XposedModule {
     public void onPackageLoaded(PackageLoadedParam param) {
         if (!param.isFirstPackage()) return;
         String pkg = param.getPackageName();
-        if ("com.miui.notification".equals(pkg)) {
-            hookMiuiNotification(param.getDefaultClassLoader());
-        } else if ("com.android.systemui".equals(pkg)) {
-            CardGlowRim.install(this, param.getDefaultClassLoader());
-            SystemUiGroupText.install(this, param.getDefaultClassLoader());
-            SystemUiNotificationRecap.install(this, param.getDefaultClassLoader());
-            SystemUiPrioritySection.install(this, param.getDefaultClassLoader());
-            SystemUiPromotions.install(this, param.getDefaultClassLoader());
-            SystemUiReduceInterruptions.install(this, param.getDefaultClassLoader());
-            SystemUiReduceIsland.install(this, param.getDefaultClassLoader());
-        } else if ("com.android.settings".equals(pkg)) {
-            hookSettings(param.getDefaultClassLoader());
-            SettingsEntryHook.install(this, param.getDefaultClassLoader());
-        } else if ("io.github.an8andex.hyperdigest".equals(pkg)) {
-            hookSelfStatus(param.getDefaultClassLoader());
+        ClassLoader cl = param.getDefaultClassLoader();
+        if (HOT_RELOAD_PACKAGES.contains(pkg)) {
+            mHotReloadPkg = pkg;
+            mHotReloadCl = cl;
+        }
+        installPackageHooks(pkg, cl);
+    }
+
+    @Override
+    public boolean onHotReloading(HotReloadingParam param) {
+        ClassLoader cl = mHotReloadCl;
+        if (mIsSystemServer && cl != null) {
+            DiagnosticLog.xposed(this, Log.INFO, TAG, "Accepting hot reload in system_server");
+            Object hyper = sHyperNotifService;
+            Object nms = sNotificationService;
+            Bundle summaryState = null;
+            NotificationSummaries old = sSummaries;
+            sSummaries = null;
+            if (old != null) {
+                try {
+                    summaryState = old.exportHotReloadState();
+                    old.shutdown();
+                } catch (Throwable t) {
+                    DiagnosticLog.xposed(this, Log.ERROR, TAG,
+                            "Hot reload aborted: failed to shut down notification summaries", t);
+                    return false;
+                }
+            }
+            DiagnosticLog.onHotReloading();
+            PROVIDER_IPC_EXECUTOR.shutdownNow();
+            param.setSavedInstanceState(new Object[]{cl, "system_server", hyper, nms, summaryState});
+            return true;
+        }
+        String pkg = mHotReloadPkg;
+        if (pkg == null || cl == null) {
+            DiagnosticLog.xposed(this, Log.INFO, TAG,
+                    "Hot reload rejected: hooks in this process need a restart");
+            return false;
+        }
+        DiagnosticLog.xposed(this, Log.INFO, TAG, "Accepting hot reload in " + pkg);
+        Object pkgState = null;
+        if ("com.android.settings".equals(pkg)) {
+            pkgState = SettingsEntryHook.captureHotReloadState();
+            SettingsEntryHook.onHotReloading();
         } else if (MiMoProtocol.AI_SERVICE_PACKAGE.equals(pkg)) {
-            F1CreationHook.install(this, param.getDefaultClassLoader());
-            MiMoWorker.install(param.getDefaultClassLoader());
+            MiMoWorker.onHotReloading();
+        } else if ("com.android.systemui".equals(pkg)) {
+            // The view maps and reveal caches are mutated by SystemUI on the main thread.
+            AtomicReference<Object[]> snapshot = new AtomicReference<>();
+            runOnMainSync(() -> snapshot.set(new Object[]{
+                    GlowStyle.captureHotReloadState(),
+                    SystemUiGroupText.captureHotReloadState(),
+                    SystemUiNotificationRecap.captureHotReloadState(),
+                    SystemUiPrioritySection.captureHotReloadState(),
+                    SystemUiPromotions.captureHotReloadState(),
+                    SystemUiReduceInterruptions.captureHotReloadState(),
+                    SystemUiReduceIsland.captureHotReloadState()
+            }));
+            pkgState = snapshot.get();
+            if (pkgState == null) {
+                DiagnosticLog.w(TAG, "SystemUI snapshot unavailable, keeping current hooks");
+                return false;
+            }
+            SystemUiGroupText.onHotReloading();
+            SystemUiNotificationRecap.onHotReloading();
+            SystemUiReduceIsland.onHotReloading();
+            SystemUiReduceInterruptions.onHotReloading();
+            SystemUiPromotions.onHotReloading();
+            SystemUiPrioritySection.onHotReloading();
+            GlowStyle.onHotReloading();
+        }
+        DiagnosticLog.onHotReloading();
+        PROVIDER_IPC_EXECUTOR.shutdownNow();
+        // Host app classloader plus optional host-side/JDK state; none are
+        // module-created class instances, so they survive code replacement.
+        param.setSavedInstanceState(new Object[]{cl, pkg, pkgState});
+        return true;
+    }
+
+    @Override
+    public void onHotReloaded(HotReloadedParam param) {
+        DiagnosticLog.initProcess(param.getProcessName());
+        for (var handle : param.getOldHookHandles()) {
+            handle.unhook();
+        }
+        Object state = param.getSavedInstanceState();
+        if (state instanceof Object[] arr && arr.length == 5
+                && arr[0] instanceof ClassLoader cl && "system_server".equals(arr[1])) {
+            DiagnosticLog.xposed(this, Log.INFO, TAG,
+                    "Hot reload applied in system_server; reinstalling hooks");
+            mIsSystemServer = true;
+            mHotReloadCl = cl;
+            sHyperNotifService = arr[2];
+            sNotificationService = arr[3];
+            Bundle summaryState = arr[4] instanceof Bundle b ? b : null;
+            hookSystemServer(cl);
+            startSummaries(cl, summaryState);
+            return;
+        }
+        ClassLoader cl;
+        Object pkgState = null;
+        if (state instanceof ClassLoader) {
+            cl = (ClassLoader) state;
+        } else if (state instanceof Object[] arr && arr.length == 2 && arr[0] instanceof ClassLoader) {
+            cl = (ClassLoader) arr[0];
+            pkgState = arr[1];
+        } else if (state instanceof Object[] arr && arr.length == 3 && arr[0] instanceof ClassLoader) {
+            cl = (ClassLoader) arr[0];
+            pkgState = arr[2];
+        } else {
+            DiagnosticLog.xposed(this, Log.ERROR, TAG,
+                    "Hot reload finished without saved class loader; hooks not reinstalled");
+            return;
+        }
+        String processName = param.getProcessName();
+        int colon = processName.indexOf(':');
+        String pkg = colon >= 0 ? processName.substring(0, colon) : processName;
+        if (!HOT_RELOAD_PACKAGES.contains(pkg)) {
+            DiagnosticLog.xposed(this, Log.ERROR, TAG,
+                    "Hot reload replay skipped: process " + processName + " is not hot-reloadable");
+            return;
+        }
+        DiagnosticLog.xposed(this, Log.INFO, TAG,
+                "Hot reload applied in " + processName + "; reinstalling hooks");
+        mHotReloadPkg = pkg;
+        mHotReloadCl = cl;
+        installPackageHooks(pkg, cl);
+        if ("com.android.settings".equals(pkg)
+                && pkgState instanceof Object[] entry && entry.length == 2
+                && entry[0] != null && entry[1] instanceof Boolean) {
+            SettingsEntryHook.restoreAfterHotReload(cl, entry[0], (Boolean) entry[1]);
+        } else if ("com.android.systemui".equals(pkg)
+                && pkgState instanceof Object[] ui && ui.length == 7) {
+            GlowStyle.restoreAfterHotReload(ui[0]);
+            SystemUiPromotions.restoreAfterHotReload(ui[4]);
+            SystemUiReduceInterruptions.restoreAfterHotReload(this, ui[5]);
+            SystemUiReduceIsland.restoreAfterHotReload(this, cl, ui[6]);
+            runOnMainSync(() -> {
+                SystemUiGroupText.restoreAfterHotReload(ui[1]);
+                SystemUiNotificationRecap.restoreAfterHotReload(ui[2]);
+                SystemUiPrioritySection.restoreAfterHotReload(ui[3]);
+            });
+        }
+    }
+
+    // Older versions handed off only the reveal cache. New versions also supply
+    // the live SystemUI views so their content can be rebound immediately.
+    static List<?> restoreRevealCache(Object state, Map<String, String> target) {
+        Object cache = state;
+        List<?> views = List.of();
+        if (state instanceof Object[] saved && saved.length == 2) {
+            cache = saved[0];
+            if (saved[1] instanceof List<?> list) views = list;
+        }
+        if (cache instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() instanceof String key && entry.getValue() instanceof String token) {
+                    target.put(key, token);
+                }
+            }
+        }
+        return views;
+    }
+
+    static void runOnMainSync(Runnable action) {
+        if (action == null) return;
+        android.os.Looper main = android.os.Looper.getMainLooper();
+        if (main == null || android.os.Looper.myLooper() == main) {
+            action.run();
+            return;
+        }
+        CountDownLatch latch = new CountDownLatch(1);
+        new android.os.Handler(main).post(() -> {
+            try {
+                action.run();
+            } catch (Throwable ignored) {
+            } finally {
+                latch.countDown();
+            }
+        });
+        try {
+            latch.await(1500L, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void installPackageHooks(String pkg, ClassLoader cl) {
+        if ("com.miui.notification".equals(pkg)) {
+            hookMiuiNotification(cl);
+        } else if ("com.android.systemui".equals(pkg)) {
+            CardGlowRim.install(this, cl);
+            SystemUiGroupText.install(this, cl);
+            SystemUiNotificationRecap.install(this, cl);
+            SystemUiPrioritySection.install(this, cl);
+            SystemUiPromotions.install(this, cl);
+            SystemUiReduceInterruptions.install(this, cl);
+            SystemUiReduceIsland.install(this, cl);
+        } else if ("com.android.settings".equals(pkg)) {
+            hookSettings(cl);
+            SettingsEntryHook.install(this, cl);
+        } else if ("io.github.an8andex.hyperdigest".equals(pkg)) {
+            hookSelfStatus(cl);
+        } else if (MiMoProtocol.AI_SERVICE_PACKAGE.equals(pkg)) {
+            F1CreationHook.install(this, cl);
+            MiMoWorker.install(cl);
         }
     }
 
@@ -203,15 +410,23 @@ public final class ModuleMain extends XposedModule {
     }
 
     private synchronized void startSummaries(ClassLoader cl) {
+        startSummaries(cl, null);
+    }
+
+    private synchronized void startSummaries(ClassLoader cl, Bundle restoredState) {
         if (sSummaries != null || sNotificationService == null || sHyperNotifService == null) return;
         try {
             // NMS.mContext field: "getContext" method is absent from the on-device NMS (dump verified).
             Context context = (Context) findField(sNotificationService.getClass(), "mContext")
                     .get(sNotificationService);
             DiagnosticLog.installDumpReceiverOnce(context, "system_server");
-            sSummaries = new NotificationSummaries(this, context, sNotificationService,
-                    cl, () -> queryModuleConfig(context));
+            NotificationSummaries summaries = new NotificationSummaries(this, context, sNotificationService,
+                    cl, () -> queryModuleConfig(context), restoredState);
+            sSummaries = summaries;
             DiagnosticLog.xposed(this, Log.INFO, TAG, "Notification summary controller ready");
+            if (restoredState != null) {
+                summaries.refresh();
+            }
         } catch (Exception e) {
             DiagnosticLog.xposed(this, Log.ERROR, TAG, "Failed to initialize notification summaries", e);
         }

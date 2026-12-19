@@ -13,7 +13,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.Layout;
 import android.text.TextPaint;
-import android.util.Log;
 import android.view.View;
 import android.view.animation.LinearInterpolator;
 import android.widget.TextView;
@@ -266,6 +265,53 @@ final class SystemUiReduceIsland {
         IslandTextGlowController ctrl = activeTextControllers.remove(tv);
         if (ctrl != null) {
             ctrl.release();
+        }
+    }
+
+    static Object captureHotReloadState() {
+        return new Object[]{
+                systemUiContext,
+                islandContent,
+                new java.util.ArrayList<>(hookedPluginLoaders),
+                lastAnnounced
+        };
+    }
+
+    static void onHotReloading() {
+        mainHandler.removeCallbacks(safetyRemove);
+        ModuleMain.runOnMainSync(() -> {
+            removeCard();
+            for (IslandTextGlowController ctrl : new java.util.ArrayList<>(activeTextControllers.values())) {
+                try {
+                    ctrl.release();
+                } catch (Throwable ignored) {
+                }
+            }
+            activeTextControllers.clear();
+        });
+        hookedPluginLoaders.clear();
+        shaderNebulaApplied.clear();
+        ourBigIslandGlowActive = false;
+        systemUiContext = null;
+        islandContent = null;
+        islandDataClass = null;
+    }
+
+    static void restoreAfterHotReload(ModuleMain m, ClassLoader loader, Object state) {
+        if (!(state instanceof Object[] arr) || arr.length != 4) return;
+        if (arr[0] instanceof Context ctx) systemUiContext = ctx;
+        if (arr[1] != null) islandContent = arr[1];
+        if (arr[3] instanceof Boolean b) lastAnnounced = b;
+        try {
+            islandDataClass = loader.loadClass(CNAME_ISLAND_DATA);
+        } catch (Throwable ignored) {
+        }
+        if (arr[2] instanceof java.util.List<?> loaders) {
+            for (Object item : loaders) {
+                if (item instanceof ClassLoader pluginLoader) {
+                    installPluginHooks(m, pluginLoader);
+                }
+            }
         }
     }
 

@@ -113,6 +113,8 @@ final class SystemUiGroupText {
 
     private final WeakHashMap<ViewGroup, WeakReference<OverlayState>> overlays = new WeakHashMap<>();
     private final Set<View> hiddenHybrids = Collections.newSetFromMap(new WeakHashMap<>());
+    private Set<ViewGroup> checkedAfterReload;
+    private volatile boolean disposed;
     private final Runnable glowStyleListener = this::onGlowStyleChanged;
     private final Map<String, String> revealedSummaries = new LinkedHashMap<>(32, 0.75f, true) {
         @Override
@@ -127,16 +129,90 @@ final class SystemUiGroupText {
         SUMMARY
     }
 
-    private record GroupState(Mode mode, String groupKey, String versionFp, String summaryText) {
-        static final GroupState NONE = new GroupState(Mode.NONE, null, null, null);
+    private record GroupState(Mode mode, String groupKey, String versionFp, String summaryText, String deviceName) {
+        static final GroupState NONE = new GroupState(Mode.NONE, null, null, null, null);
     }
+
+    private static volatile SystemUiGroupText sInstance;
 
     static void install(ModuleMain module, ClassLoader loader) {
         try {
-            new SystemUiGroupText(module, loader);
+            sInstance = new SystemUiGroupText(module, loader);
             DiagnosticLog.xposed(module, Log.INFO, TAG, "Hooked merged group summary view (Nebula Aurora)");
         } catch (Exception e) {
             DiagnosticLog.xposed(module, Log.ERROR, TAG, "Failed to hook merged group summary view", e);
+        }
+    }
+
+    static Object captureHotReloadState() {
+        SystemUiGroupText inst = sInstance;
+        if (inst == null) return null;
+        return new Object[]{
+                new LinkedHashMap<>(inst.revealedSummaries),
+                new ArrayList<>(inst.overlays.keySet())
+        };
+    }
+
+    static void onHotReloading() {
+        SystemUiGroupText inst = sInstance;
+        sInstance = null;
+        if (inst == null) return;
+        inst.disposed = true;
+        ModuleMain.runOnMainSync(inst::teardownOnMain);
+    }
+
+    static void restoreAfterHotReload(Object state) {
+        SystemUiGroupText inst = sInstance;
+        if (inst == null || inst.disposed) return;
+        // Older snapshots omit containers. Inspect each live container on its first bind only.
+        inst.checkedAfterReload = Collections.newSetFromMap(new WeakHashMap<>());
+        for (Object item : ModuleMain.restoreRevealCache(state, inst.revealedSummaries)) {
+            if (!(item instanceof ViewGroup container)) continue;
+            try {
+                Object parent = inst.containingRow.get(container);
+                if (parent == null || inst.getChildrenContainer.invoke(parent) != container) continue;
+                inst.update(parent, false);
+                container.requestLayout();
+                container.invalidate();
+            } catch (Exception e) {
+                DiagnosticLog.w(TAG, "Failed to restore group summary after hot reload", e);
+            }
+        }
+    }
+
+    private void teardownOnMain() {
+        for (ViewGroup container : new ArrayList<>(overlays.keySet())) {
+            OverlayState state = overlayFor(container);
+            if (state == null) continue;
+            try {
+                state.view.resetAllVisuals();
+                state.view.setVisibility(View.GONE);
+                container.removeView(state.view);
+            } catch (Exception e) {
+                DiagnosticLog.w(TAG, "Failed to detach group summary", e);
+            }
+        }
+        overlays.clear();
+        for (View hybrid : new ArrayList<>(hiddenHybrids)) {
+            try {
+                restoreSingleLine(hybrid);
+            } catch (Exception e) {
+                DiagnosticLog.w(TAG, "Failed to restore original notification line", e);
+            }
+        }
+        hiddenHybrids.clear();
+    }
+
+    private static void removeStaleOverlays(ViewGroup container) {
+        // Each reload uses a new class loader. Detaching the old view also unregisters
+        // its pre-draw listener and cancels its animations in onDetachedFromWindow.
+        for (int i = container.getChildCount() - 1; i >= 0; i--) {
+            View child = container.getChildAt(i);
+            if (child != null && !(child instanceof NebulaSummaryView)
+                    && NebulaSummaryView.class.getName().equals(child.getClass().getName())) {
+                child.setVisibility(View.GONE);
+                container.removeViewAt(i);
+            }
         }
     }
 
@@ -207,6 +283,7 @@ final class SystemUiGroupText {
     }
 
     private void onGlowStyleChanged() {
+        if (disposed) return;
         boolean xiaoAi = GlowStyle.isXiaoAi();
         List<ViewGroup> snapshot = new ArrayList<>(overlays.keySet());
         for (ViewGroup container : snapshot) {
@@ -219,7 +296,7 @@ final class SystemUiGroupText {
                 if (parent != null) {
                     update(parent, false);
                     if (state.mode == Mode.SUMMARY && container.isShown()
-                            && state.view.getVisibility() == View.VISIBLE && !state.view.isWashAnimating()) {
+                            && state.view.getVisibility() == View.VISIBLE && !state.view.isRevealing()) {
                         state.view.startBadgeGlint(550L, 0.78f);
                     }
                 }
@@ -414,14 +491,15 @@ final class SystemUiGroupText {
         return false;
     }
 
-    private GroupState resolveState(ViewGroup container, Object parent, List<?> children) throws Exception {
+    private GroupState resolveState(ViewGroup container, Object parent, List<?> children,
+            OverlayState overlay) throws Exception {
         if (container == null || parent == null || children == null || children.size() < 2) {
             return GroupState.NONE;
         }
         if ((Boolean) showingAsLowPriority.invoke(container)) return GroupState.NONE;
         if (isBundle != null && (Boolean) isBundle.invoke(container)) return GroupState.NONE;
         StatusBarNotification summary = sbn(parent);
-        if (summary == null || GroupSummaryData.isMiLinkRelay(summary)) return GroupState.NONE;
+        if (summary == null) return GroupState.NONE;
 
         Bundle extras = summary.getNotification().extras;
         String summaryText = extras.getString(GroupSummaryData.SUMMARY);
@@ -433,7 +511,7 @@ final class SystemUiGroupText {
         if (needsPublicView(parent)) return GroupState.NONE;
 
         boolean priorityGroup = PriorityNotification.isGroupSummary(summary);
-        OverlayState overlay = overlayFor(container);
+        GroupSummaryData.SummarySource source = new GroupSummaryData.SummarySource(summary);
         ArrayList<StatusBarNotification> active = overlay == null
                 ? new ArrayList<>(children.size()) : overlay.versionChildren;
         if (active.size() != children.size()) {
@@ -445,7 +523,7 @@ final class SystemUiGroupText {
             if (needsPublicView(child)) return GroupState.NONE;
             StatusBarNotification notification = sbn(child);
             if (notification == null || !summary.getGroupKey().equals(notification.getGroupKey())
-                    || GroupSummaryData.isMiLinkRelay(notification)) {
+                    || !source.accepts(notification)) {
                 return GroupState.NONE;
             }
             if (priorityGroup && !PriorityNotification.isMarked(notification)) return GroupState.NONE;
@@ -462,10 +540,10 @@ final class SystemUiGroupText {
             if (overlay != null) overlay.versionFingerprint = currentFp;
         }
         if (hasSummaryCandidate && currentFp.equals(summaryFp)) {
-            return new GroupState(Mode.SUMMARY, summary.getGroupKey(), currentFp, summaryText);
+            return new GroupState(Mode.SUMMARY, summary.getGroupKey(), currentFp, summaryText, source.deviceName());
         }
         if (hasThinkingCandidate && currentFp.equals(thinkingFp)) {
-            return new GroupState(Mode.THINKING, summary.getGroupKey(), currentFp, null);
+            return new GroupState(Mode.THINKING, summary.getGroupKey(), currentFp, null, null);
         }
         return GroupState.NONE;
     }
@@ -486,11 +564,13 @@ final class SystemUiGroupText {
     }
 
     private void update(Object parent, boolean deferHeightNotify) throws Exception {
+        if (disposed) return;
         if (parent == null) {
             logStateOnce("update-skip", "parent=null");
             return;
         }
         ViewGroup container = (ViewGroup) getChildrenContainer.invoke(parent);
+        if (container == null && hiddenHybrids.isEmpty()) return;
         List<?> children = (List<?>) getChildren.invoke(parent);
         logStateOnce("update", "children=" + (children == null ? -1 : children.size())
                 + " container=" + (container == null ? "null" : container.getWidth() + "x" + container.getHeight()));
@@ -501,9 +581,12 @@ final class SystemUiGroupText {
             return;
         }
 
-        GroupState resolved = resolveState(container, parent, children);
-        logStateOnce("resolve", "mode=" + resolved.mode + " text=" + (resolved.summaryText != null));
+        if (checkedAfterReload != null && checkedAfterReload.add(container)) {
+            removeStaleOverlays(container);
+        }
         OverlayState state = overlayFor(container);
+        GroupState resolved = resolveState(container, parent, children, state);
+        logStateOnce("resolve", "mode=" + resolved.mode + " text=" + (resolved.summaryText != null));
         if (resolved.mode == Mode.NONE) {
             clearOverlay(container, parent, state, children, deferHeightNotify);
             return;
@@ -512,9 +595,11 @@ final class SystemUiGroupText {
         View hybrid0 = (View) getSingleLine.invoke(children.get(0));
         if (state == null) {
             if (hybrid0 == null) return;
-            state = ensureOverlay(container);
+            state = createOverlay(container);
         }
 
+        boolean returningToSummary = state.mode == Mode.SUMMARY && !state.showingCollapsedContent
+                && state.rawText != null;
         state.mode = resolved.mode;
         if (resolved.mode != Mode.SUMMARY) state.rim.clear();
         state.showingCollapsedContent = canShowCollapsedContent(container, parent, hybrid0);
@@ -526,14 +611,14 @@ final class SystemUiGroupText {
             return;
         }
 
-        int slots = Math.min(children.size(), maxCollapsedSlots(container));
-        state.activeSlots = slots;
+        state.activeSlots = Math.min(children.size(), maxCollapsedSlots(container));
         if (resolved.mode == Mode.THINKING) {
             // Keep original single-line notifications completely readable underneath the scan wave.
             for (int i = 0; i < children.size(); i++) {
                 restoreSingleLine((View) getSingleLine.invoke(children.get(i)));
             }
             state.rawText = null;
+            state.deviceName = null;
             if (state.view.length() != 0) state.view.setText(null);
             if (state.view.getContentDescription() != null) state.view.setContentDescription(null);
             syncAdaptiveHeight(container, parent, state, 0, deferHeightNotify);
@@ -566,27 +651,22 @@ final class SystemUiGroupText {
             state.pendingWashToken = null;
         }
 
-        syncStyleAndText(container, state, hybrid0, resolved.summaryText, MAX_ADAPTIVE_LINES);
+        syncStyleAndText(container, state, hybrid0, resolved, MAX_ADAPTIVE_LINES);
 
-        if (canAnimateWash) {
-            state.view.setWashProgressListener(p -> applyHybridWashAlpha(container, p));
-            state.view.startWaveWashReveal();
-            applyHybridWashAlpha(container, state.view.getWashProgress());
-        } else if (state.view.isWashAnimating()) {
-            applyHybridWashAlpha(container, state.view.getWashProgress());
-        } else {
+        if ((isFreshReveal || returningToSummary) && container.isShown() && animatorsEnabled) {
+            state.view.startReveal(!isFreshReveal);
+        } else if (!state.view.isRevealing() || isFreshReveal) {
             if (isFreshReveal && !container.isShown()) {
                 state.wasVisibleOnScreen = false;
                 state.lastHiddenUptimeMs = SystemClock.uptimeMillis() - REVISIT_HIDDEN_DEBOUNCE_MS;
             }
             state.view.enterSteadySummaryMode();
-            for (int i = 0; i < children.size(); i++) {
-                View hybrid = (View) getSingleLine.invoke(children.get(i));
-                if (i < slots) hideSingleLine(hybrid);
-                else restoreSingleLine(hybrid);
-            }
         }
 
+        syncSummaryLines(state, children, hybrid0);
+        for (int index = state.activeSlots; index < children.size(); index++) {
+            restoreSingleLine((View) getSingleLine.invoke(children.get(index)));
+        }
         state.view.setVisibility(View.VISIBLE);
         layoutOrRequest(container, state, deferHeightNotify);
     }
@@ -641,39 +721,13 @@ final class SystemUiGroupText {
         return current == ancestor ? Math.round(y) : -1;
     }
 
-    private void applyHybridWashAlpha(ViewGroup container, float washProgress) {
-        try {
-            OverlayState state = overlayFor(container);
-            if (state == null || state.mode != Mode.SUMMARY || !state.showingCollapsedContent) return;
-            Object parent = containingRow.get(container);
-            if (parent == null) return;
-            List<?> children = (List<?>) getChildren.invoke(parent);
-            if (children == null || children.isEmpty()) return;
-            int slots = Math.min(children.size(), state.activeSlots);
-
-            // Raw lines smoothly dissolve away during the first 44% of the Wave Wash.
-            float rawAlpha = washProgress >= 0.44f
-                    ? 0f
-                    : Math.max(0f, Math.min(1f, 1f - washProgress / 0.44f));
-            for (int i = 0; i < children.size(); i++) {
-                View hybrid = (View) getSingleLine.invoke(children.get(i));
-                if (hybrid == null) continue;
-                if (i < slots) {
-                    hiddenHybrids.add(hybrid);
-                    if (Math.abs(hybrid.getAlpha() - rawAlpha) > 0.005f) {
-                        hybrid.setAlpha(rawAlpha);
-                    }
-                    if (hybrid.getImportantForAccessibility()
-                            != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
-                        hybrid.setImportantForAccessibility(
-                                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-                    }
-                } else {
-                    restoreSingleLine(hybrid);
-                }
-            }
-        } catch (Exception e) {
-            DiagnosticLog.xposed(module, Log.ERROR, TAG, "Failed to update hybrid alpha during wave wash", e);
+    private void syncSummaryLines(OverlayState state, List<?> children, View first)
+            throws ReflectiveOperationException {
+        float alpha = state.view.originalLineAlpha();
+        int slots = Math.min(state.activeSlots, children.size());
+        for (int index = 0; index < slots; index++) {
+            View hybrid = index == 0 ? first : (View) getSingleLine.invoke(children.get(index));
+            setSingleLineAlpha(hybrid, alpha);
         }
     }
 
@@ -684,6 +738,7 @@ final class SystemUiGroupText {
             state.mode = Mode.NONE;
             state.showingCollapsedContent = false;
             state.rawText = null;
+            state.deviceName = null;
             state.activeSlots = 0;
             state.measuredWidth = 0;
             state.measuredTextHeight = 0;
@@ -707,10 +762,8 @@ final class SystemUiGroupText {
         return state != null && state.view.getParent() == container ? state : null;
     }
 
-    private OverlayState ensureOverlay(ViewGroup container) {
+    private OverlayState createOverlay(ViewGroup container) {
         GlowStyle.initInSystemUi(container.getContext());
-        OverlayState state = overlayFor(container);
-        if (state != null) return state;
         NebulaSummaryView view = new NebulaSummaryView(container.getContext());
         view.setClickable(false);
         view.setLongClickable(false);
@@ -722,13 +775,13 @@ final class SystemUiGroupText {
         float density = container.getResources().getDisplayMetrics().density;
         view.setLineSpacing(Math.round(2.4f * density), 1f);
         view.setVisibility(View.GONE);
-        container.addView(view);
         overlays.put(container, new WeakReference<>(view.state));
+        container.addView(view);
         return view.state;
     }
 
     private void beforeOverlayDraw(ViewGroup container, OverlayState state) {
-        if (state.mode == Mode.NONE) return;
+        if (disposed || state.mode == Mode.NONE || state != overlayFor(container)) return;
         Object parent = null;
         List<?> children = null;
         boolean canDraw = false;
@@ -751,8 +804,10 @@ final class SystemUiGroupText {
             if (show != state.showingCollapsedContent) {
                 update(parent, true);
             } else if (show && container.getWidth() > 0) {
+                if (state.mode == Mode.SUMMARY) syncSummaryLines(state, children, hybrid);
                 measureOverlay(container, state, container.getWidth(), true, true);
                 maybePlayPendingWash(container, state);
+                if (state.mode == Mode.SUMMARY) syncSummaryLines(state, children, hybrid);
                 logSummaryLayoutOnce(container, state);
                 state.rim.update(parent instanceof View row ? row : null,
                         state.mode == Mode.SUMMARY && state.view.isShown()
@@ -793,7 +848,7 @@ final class SystemUiGroupText {
             boolean wasHiddenLongEnough = state.lastHiddenUptimeMs > 0L
                     && (now - state.lastHiddenUptimeMs) >= REVISIT_HIDDEN_DEBOUNCE_MS;
             boolean outsideCooldown = (now - state.lastRevisitGlintMs) >= REVISIT_GLINT_COOLDOWN_MS;
-            if (wasHiddenLongEnough && outsideCooldown && !state.view.isWashAnimating()) {
+            if (wasHiddenLongEnough && outsideCooldown && !state.view.isRevealing()) {
                 state.lastRevisitGlintMs = now;
                 state.view.startBadgeGlint(550L, 0.72f);
             }
@@ -807,13 +862,11 @@ final class SystemUiGroupText {
      */
     private void maybePlayPendingWash(ViewGroup container, OverlayState state) {
         if (state.pendingWashToken == null || state.mode != Mode.SUMMARY) return;
-        if (state.view.isWashAnimating()) return;
+        if (state.view.isRevealing()) return;
         if (!container.isShown() || !state.view.isShown() || state.view.getAlpha() < 0.25f) return;
         if (!state.view.isAttachedToWindow()) return;
         state.pendingWashToken = null;
-        state.view.setWashProgressListener(p -> applyHybridWashAlpha(container, p));
-        state.view.startWaveWashReveal();
-        applyHybridWashAlpha(container, state.view.getWashProgress());
+        state.view.startReveal(false);
     }
 
     private static final java.util.Map<String, Integer> STATE_LOG_SEEN = new java.util.concurrent.ConcurrentHashMap<>();
@@ -843,7 +896,7 @@ final class SystemUiGroupText {
     }
 
     private void syncStyleAndText(ViewGroup container, OverlayState state, View hybrid0,
-            String summaryText, int maxLines) throws Exception {
+            GroupState resolved, int maxLines) throws Exception {
         TextView refText = (TextView) getHybridTextView.invoke(hybrid0);
         boolean darkSurface = NebulaSummaryVisuals.isDarkSurface(container, refText);
         boolean xiaoAi = GlowStyle.isXiaoAi();
@@ -888,9 +941,11 @@ final class SystemUiGroupText {
                 || state.nightMask != nightMask
                 || Math.abs(state.textSizePx - textSizePx) > 0.5f;
 
-        if (!summaryText.equals(state.rawText) || appearanceChanged) {
+        if (!resolved.summaryText.equals(state.rawText) || !Objects.equals(resolved.deviceName, state.deviceName)
+                || appearanceChanged) {
             boolean metricChanged = state.fontScale != fontScale || Math.abs(state.textSizePx - textSizePx) > 0.5f;
-            state.rawText = summaryText;
+            state.rawText = resolved.summaryText;
+            state.deviceName = resolved.deviceName;
             state.darkSurface = darkSurface;
             state.xiaoAiStyle = xiaoAi;
             state.fontScale = fontScale;
@@ -899,7 +954,8 @@ final class SystemUiGroupText {
             if (metricChanged) state.collapsedTop = 0;
             state.view.setDarkSurface(darkSurface);
             state.view.setGlowStyle(xiaoAi);
-            String displayText = formatForDisplay(summaryText, isMiuiStyle());
+            String displayText = formatForDisplay(resolved.summaryText, isMiuiStyle());
+            if (resolved.deviceName != null) displayText = "来自 " + resolved.deviceName + " · " + displayText;
             state.view.setText(state.view.buildSummarySpannable(displayText));
             state.view.setContentDescription(NebulaSummaryVisuals.LABEL + "：" + displayText);
             layoutSpecChanged = true;
@@ -1060,6 +1116,7 @@ final class SystemUiGroupText {
                 state.heightNotifyScheduled = true;
                 container.post(() -> {
                     state.heightNotifyScheduled = false;
+                    if (disposed || state != overlayFor(container)) return;
                     try {
                         notifyRowHeightChanged(container, containingRow.get(container));
                     } catch (Throwable e) {
@@ -1194,10 +1251,10 @@ final class SystemUiGroupText {
         return true;
     }
 
-    private void hideSingleLine(View hybrid) {
+    private void setSingleLineAlpha(View hybrid, float alpha) {
         if (hybrid == null) return;
         hiddenHybrids.add(hybrid);
-        if (hybrid.getAlpha() != 0f) hybrid.setAlpha(0f);
+        if (hybrid.getAlpha() != alpha) hybrid.setAlpha(alpha);
         if (hybrid.getImportantForAccessibility()
                 != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
             hybrid.setImportantForAccessibility(
@@ -1219,6 +1276,7 @@ final class SystemUiGroupText {
         String versionFingerprint;
         Mode mode = Mode.NONE;
         String rawText;
+        String deviceName;
         boolean darkSurface;
         boolean xiaoAiStyle = GlowStyle.isXiaoAi();
         float fontScale;
@@ -1252,16 +1310,13 @@ final class SystemUiGroupText {
 
     // ---------------------------------------------------------------- custom Nebula summary view
 
-    interface WashProgressListener {
-        void onWashProgress(float progress);
-    }
-
     private final class NebulaSummaryView extends TextView implements ViewTreeObserver.OnPreDrawListener {
         private final OverlayState state = new OverlayState(this);
         private static final long THINKING_DEBOUNCE_MS = 140L;
         private static final long THINKING_FADE_IN_MS = 200L;
         private static final long THINKING_CYCLE_MS = 1450L;
         private static final long WAVE_WASH_DURATION_MS = 880L;
+        private static final long COLLAPSE_FADE_MS = 150L;
 
         private static final PathInterpolator THINKING_EASE =
                 new PathInterpolator(0.38f, 0.0f, 0.22f, 1.0f);
@@ -1289,11 +1344,9 @@ final class SystemUiGroupText {
         private ValueAnimator thinkingScanAnimator;
         private final Runnable startThinkingRunnable = this::beginThinkingVisuals;
 
-        // Wave Wash reveal state
-        private boolean washAnimating;
-        private float washProgress = 1f;
-        private ValueAnimator washAnimator;
-        private WashProgressListener washProgressListener;
+        private boolean collapseFade;
+        private float revealProgress = 1f;
+        private ValueAnimator revealAnimator;
 
         // Badge micro-glint state
         private float badgeGlintProgress = -1f;
@@ -1325,16 +1378,12 @@ final class SystemUiGroupText {
             }
         }
 
-        void setWashProgressListener(WashProgressListener listener) {
-            washProgressListener = listener;
+        boolean isRevealing() {
+            return revealAnimator != null;
         }
 
-        boolean isWashAnimating() {
-            return washAnimating;
-        }
-
-        float getWashProgress() {
-            return washProgress;
+        float originalLineAlpha() {
+            return collapseFade ? 1f - revealProgress : Math.max(0f, 1f - revealProgress / 0.44f);
         }
 
         CharSequence buildSummarySpannable(String summaryText) {
@@ -1351,7 +1400,7 @@ final class SystemUiGroupText {
                 return;
             }
             setDarkSurface(dark);
-            cancelWashAnimator();
+            cancelReveal();
             cancelGlintAnimator();
             thinkingMode = true;
             thinkingDesiredVisible = visible;
@@ -1409,68 +1458,57 @@ final class SystemUiGroupText {
         }
 
         void enterSteadySummaryMode() {
-            if (!thinkingMode && !washAnimating && washProgress == 1f) return;
+            if (!thinkingMode && !isRevealing()) return;
             thinkingMode = false;
             stopThinkingAnimators();
-            cancelWashAnimator();
-            washProgress = 1f;
+            cancelReveal();
             invalidate();
         }
 
-        void startWaveWashReveal() {
+        void startReveal(boolean fromCollapse) {
             thinkingMode = false;
             stopThinkingAnimators();
             cancelGlintAnimator();
-            cancelWashAnimator();
+            cancelReveal();
+            if (!ValueAnimator.areAnimatorsEnabled() || !isAttachedToWindow()) return;
 
-            if (!ValueAnimator.areAnimatorsEnabled() || !isAttachedToWindow()) {
-                washAnimating = false;
-                washProgress = 1f;
-                sparkleBloom = 0f;
-                badgeGlintProgress = -1f;
-                badgeGlintIntensity = 0f;
-                if (washProgressListener != null) washProgressListener.onWashProgress(1f);
-                invalidate();
-                return;
-            }
-
-            washAnimating = true;
-            washProgress = 0f;
-            washAnimator = ValueAnimator.ofFloat(0f, 1f);
-            washAnimator.setDuration(WAVE_WASH_DURATION_MS);
-            washAnimator.setInterpolator(WASH_EASE);
-            washAnimator.addUpdateListener(anim -> {
-                washProgress = (float) anim.getAnimatedValue();
+            collapseFade = fromCollapse;
+            revealProgress = 0f;
+            if (collapseFade) setAlpha(0f);
+            revealAnimator = ValueAnimator.ofFloat(0f, 1f);
+            revealAnimator.setDuration(collapseFade ? COLLAPSE_FADE_MS : WAVE_WASH_DURATION_MS);
+            if (!collapseFade) revealAnimator.setInterpolator(WASH_EASE);
+            revealAnimator.addUpdateListener(anim -> {
+                revealProgress = (float) anim.getAnimatedValue();
+                if (collapseFade) {
+                    setAlpha(revealProgress);
+                    return;
+                }
                 // Sparkle blooms right as the wave sweeps across the inline emblem.
-                float badgeWindow = Math.min(1f, washProgress / 0.56f);
+                float badgeWindow = Math.min(1f, revealProgress / 0.56f);
                 sparkleBloom = NebulaSummaryVisuals.smoothEnvelope(badgeWindow, 0.34f);
                 badgeGlintProgress = badgeWindow < 1f ? badgeWindow : -1f;
                 badgeGlintIntensity = sparkleBloom;
-                if (washProgressListener != null) {
-                    washProgressListener.onWashProgress(washProgress);
-                }
                 invalidate();
             });
-            washAnimator.addListener(new AnimatorListenerAdapter() {
+            revealAnimator.addListener(new AnimatorListenerAdapter() {
                 @Override
                 public void onAnimationEnd(Animator animation) {
-                    washAnimating = false;
-                    washProgress = 1f;
+                    revealAnimator = null;
+                    revealProgress = 1f;
+                    if (collapseFade) setAlpha(1f);
+                    collapseFade = false;
                     sparkleBloom = 0f;
                     badgeGlintProgress = -1f;
                     badgeGlintIntensity = 0f;
-                    washAnimator = null;
-                    if (washProgressListener != null) {
-                        washProgressListener.onWashProgress(1f);
-                    }
                     invalidate();
                 }
             });
-            washAnimator.start();
+            revealAnimator.start();
         }
 
         void startBadgeGlint(long durationMs, float peakIntensity) {
-            if (thinkingMode || washAnimating || !ValueAnimator.areAnimatorsEnabled()
+            if (thinkingMode || isRevealing() || !ValueAnimator.areAnimatorsEnabled()
                     || !isAttachedToWindow()) {
                 return;
             }
@@ -1502,21 +1540,13 @@ final class SystemUiGroupText {
         void cancelTransientVisuals() {
             stopThinkingAnimators();
             cancelGlintAnimator();
-            if (washAnimating) {
-                cancelWashAnimator();
-                washProgress = 1f;
-                if (washProgressListener != null) washProgressListener.onWashProgress(1f);
-            }
+            cancelReveal();
         }
 
         void resetAllVisuals() {
             thinkingMode = false;
             thinkingDesiredVisible = false;
-            stopThinkingAnimators();
-            cancelWashAnimator();
-            cancelGlintAnimator();
-            washProgress = 1f;
-            washProgressListener = null;
+            cancelTransientVisuals();
         }
 
         private void stopThinkingAnimators() {
@@ -1534,15 +1564,8 @@ final class SystemUiGroupText {
             thinkingPhase = 0f;
         }
 
-        private void cancelWashAnimator() {
-            if (washAnimator != null) {
-                washAnimator.cancel();
-                washAnimator = null;
-            }
-            washAnimating = false;
-            sparkleBloom = 0f;
-            badgeGlintProgress = -1f;
-            badgeGlintIntensity = 0f;
+        private void cancelReveal() {
+            if (revealAnimator != null) revealAnimator.cancel();
         }
 
         private void cancelGlintAnimator() {
@@ -1608,12 +1631,12 @@ final class SystemUiGroupText {
                     darkSurface, xiaoAiStyle, 1f, sparkleBloom,
                     badgeGlintProgress, badgeGlintIntensity);
 
-            if (!washAnimating) {
+            if (!isRevealing() || collapseFade) {
                 super.onDraw(canvas);
                 return;
             }
 
-            washRenderer.drawWashReveal(canvas, w, h, getLayout(), density, rtl, washProgress,
+            washRenderer.drawWashReveal(canvas, w, h, getLayout(), density, rtl, revealProgress,
                     darkSurface, xiaoAiStyle, 1f, superDrawer);
         }
     }

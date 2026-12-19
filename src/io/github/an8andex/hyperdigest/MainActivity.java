@@ -58,6 +58,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     private HyperSettingsUi.SwitchRowParts mReduceSoundsRow;
     private HyperSettingsUi.SwitchRowParts mReduceVolumeRow;
     private HyperSettingsUi.NavRowParts mReduceTileRow;
+    private HyperSettingsUi.SwitchRowParts mDisableReduceLockscreenRow;
     private HyperSettingsUi.NavRowParts mMnnBackendRow;
     private View mMnnBackendDivider;
     private HyperSettingsUi.NavRowParts mModelRow;
@@ -66,16 +67,11 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     private HyperSettingsUi.NavRowParts mGlowStyleRow;
     private ModelDownloadManager mDownloadManager;
 
-    private boolean mSummaryBusy;
-    private boolean mRecapBusy;
     private boolean mRecapMinLengthBusy;
-    private boolean mPriorityBusy;
-    private boolean mReduceBusy;
     private boolean mReduceVolumeBusy;
     private int mVolumeRequestSequence;
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
     private Runnable mVolumeRequestTimeout;
-    private boolean mAlwaysLoadBusy;
     private boolean mMnnBackendBusy;
     private String mMnnBackend = Config.DEFAULT_INFERENCE_BACKEND;
     private boolean mBackendBusy;
@@ -104,7 +100,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             boolean active = intent.getBooleanExtra(ReduceInterruptions.EXTRA_ACTIVE, false);
             boolean lockOnly = intent.getBooleanExtra(
                     ReduceInterruptions.EXTRA_LOCK_SCREEN_ONLY, Config.DEFAULT_REDUCE_LOCK_SCREEN_ONLY);
-            if (!mReduceBusy) {
+            if (!mReduceRow.isBusy()) {
                 setReduceVisual(active, true);
             }
             if (mReduceLockOnlyRow != null && mReduceLockOnlyRow.row.isClickable()) {
@@ -127,54 +123,17 @@ public final class MainActivity extends Activity implements ModelDownloadManager
 
         mPalette = HyperSettingsUi.Palette.of(isDark);
         HyperSettingsUi.configureEdgeToEdge(this, mPalette);
-        boolean initialPromotion = savedInstanceState != null
-                ? savedInstanceState.getBoolean(Config.KEY_PROMOTION_FILTER, Config.DEFAULT_PROMOTION_FILTER)
-                : Config.DEFAULT_PROMOTION_FILTER;
         mDownloadManager = ModelDownloadManager.getInstance(this);
 
-        boolean initialPriority = savedInstanceState != null
-                ? savedInstanceState.getBoolean(STATE_PRIORITY_ENABLED, Config.DEFAULT_PRIORITY_ENABLED)
-                : Config.DEFAULT_PRIORITY_ENABLED;
-        boolean initialSummary = savedInstanceState != null
-                ? savedInstanceState.getBoolean(STATE_GROUP_SUMMARY, Config.DEFAULT_GROUP_SUMMARY)
-                : Config.DEFAULT_GROUP_SUMMARY;
-        boolean initialReduce = savedInstanceState != null
-                ? savedInstanceState.getBoolean(STATE_REDUCE_ENABLED, Config.DEFAULT_REDUCE_ENABLED)
-                : Config.DEFAULT_REDUCE_ENABLED;
-        boolean initialReduceLockOnly = savedInstanceState != null
-                ? savedInstanceState.getBoolean(STATE_REDUCE_LOCK_ONLY, Config.DEFAULT_REDUCE_LOCK_SCREEN_ONLY)
-                : Config.DEFAULT_REDUCE_LOCK_SCREEN_ONLY;
-        boolean initialAlwaysLoad = savedInstanceState != null
-                ? savedInstanceState.getBoolean(STATE_ALWAYS_LOAD_MODEL, Config.DEFAULT_ALWAYS_LOAD_MODEL)
-                : Config.DEFAULT_ALWAYS_LOAD_MODEL;
-        boolean initialRecap = savedInstanceState != null
-                ? savedInstanceState.getBoolean(Config.KEY_NOTIFICATION_RECAP, Config.DEFAULT_NOTIFICATION_RECAP)
-                : Config.DEFAULT_NOTIFICATION_RECAP;
-        boolean initialRecapScreenOn = savedInstanceState != null
-                ? savedInstanceState.getBoolean(STATE_RECAP_SCREEN_ON, Config.DEFAULT_RECAP_SCREEN_ON)
-                : Config.DEFAULT_RECAP_SCREEN_ON;
-        mRecapMinLength = savedInstanceState != null
-                ? Config.sanitizeRecapMinLength(
-                        savedInstanceState.getInt(STATE_RECAP_MIN_LENGTH, Config.DEFAULT_RECAP_MIN_LENGTH))
-                : Config.DEFAULT_RECAP_MIN_LENGTH;
-        mInferenceEngine = savedInstanceState != null
-                ? Config.sanitizeInferenceEngine(savedInstanceState.getString(
-                        Config.KEY_INFERENCE_ENGINE, Config.DEFAULT_INFERENCE_ENGINE))
-                : Config.DEFAULT_INFERENCE_ENGINE;
-        mGlowStyle = savedInstanceState != null
-                ? Config.sanitizeGlowStyle(savedInstanceState.getString(STATE_GLOW_STYLE, Config.DEFAULT_GLOW_STYLE))
-                : Config.DEFAULT_GLOW_STYLE;
+        Bundle state = savedInstanceState != null ? savedInstanceState : Bundle.EMPTY;
+        mRecapMinLength = Config.sanitizeRecapMinLength(
+                state.getInt(STATE_RECAP_MIN_LENGTH, Config.DEFAULT_RECAP_MIN_LENGTH));
+        mInferenceEngine = Config.sanitizeInferenceEngine(
+                state.getString(Config.KEY_INFERENCE_ENGINE, Config.DEFAULT_INFERENCE_ENGINE));
+        mGlowStyle = Config.sanitizeGlowStyle(state.getString(STATE_GLOW_STYLE, Config.DEFAULT_GLOW_STYLE));
         GlowStyle.setCurrent(mGlowStyle);
 
-        setContentView(buildContentView(
-                initialPriority, initialSummary,
-                initialRecap, initialRecapScreenOn,
-                initialReduce, initialReduceLockOnly,
-                savedInstanceState != null && savedInstanceState.getBoolean(Config.KEY_REDUCE_FILTER_ICONS),
-                savedInstanceState != null && savedInstanceState.getBoolean(Config.KEY_REDUCE_NORMAL_SOUNDS),
-                savedInstanceState == null || savedInstanceState.getBoolean(
-                        Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT),
-                initialAlwaysLoad, initialPromotion));
+        setContentView(buildContentView(state));
         showRequestedSection(getIntent());
         refreshConfigFromProvider();
     }
@@ -228,9 +187,12 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             mEngineReceiverRegistered = true;
         }
         if (!mReduceReceiverRegistered) {
+            // Only system_server (which holds STATUS_BAR_SERVICE) may publish Reduce state.
             registerReceiver(
                     mReduceStateReceiver,
                     new IntentFilter(ReduceInterruptions.ACTION_STATE_CHANGED),
+                    ReduceInterruptions.STATE_SENDER_PERMISSION,
+                    null,
                     Context.RECEIVER_EXPORTED);
             mReduceReceiverRegistered = true;
         }
@@ -272,34 +234,25 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        outState.putBoolean(Config.KEY_PROMOTION_FILTER, mPromotionRow.toggle.isChecked());
-        if (mPriorityRow != null) {
-            outState.putBoolean(STATE_PRIORITY_ENABLED, mPriorityRow.toggle.isChecked());
-        }
-        if (mSummaryRow != null) {
-            outState.putBoolean(STATE_GROUP_SUMMARY, mSummaryRow.toggle.isChecked());
-        }
-        if (mRecapRow != null) {
-            outState.putBoolean(Config.KEY_NOTIFICATION_RECAP, mRecapRow.toggle.isChecked());
-        }
-        if (mRecapScreenOnRow != null) {
-            outState.putBoolean(STATE_RECAP_SCREEN_ON, mRecapScreenOnRow.toggle.isChecked());
-        }
+        saveSwitchState(outState, Config.KEY_PROMOTION_FILTER, mPromotionRow);
+        saveSwitchState(outState, STATE_PRIORITY_ENABLED, mPriorityRow);
+        saveSwitchState(outState, STATE_GROUP_SUMMARY, mSummaryRow);
+        saveSwitchState(outState, Config.KEY_NOTIFICATION_RECAP, mRecapRow);
+        saveSwitchState(outState, STATE_RECAP_SCREEN_ON, mRecapScreenOnRow);
         outState.putInt(STATE_RECAP_MIN_LENGTH, mRecapMinLength);
-        if (mReduceRow != null) {
-            outState.putBoolean(STATE_REDUCE_ENABLED, mReduceRow.toggle.isChecked());
-        }
-        if (mReduceLockOnlyRow != null) {
-            outState.putBoolean(STATE_REDUCE_LOCK_ONLY, mReduceLockOnlyRow.toggle.isChecked());
-        }
-        if (mAlwaysLoadRow != null) {
-            outState.putBoolean(STATE_ALWAYS_LOAD_MODEL, mAlwaysLoadRow.toggle.isChecked());
-        }
+        saveSwitchState(outState, STATE_REDUCE_ENABLED, mReduceRow);
+        saveSwitchState(outState, STATE_REDUCE_LOCK_ONLY, mReduceLockOnlyRow);
+        saveSwitchState(outState, STATE_ALWAYS_LOAD_MODEL, mAlwaysLoadRow);
         outState.putString(Config.KEY_INFERENCE_ENGINE, mInferenceEngine);
-        outState.putBoolean(Config.KEY_REDUCE_FILTER_ICONS, mReduceIconsRow.toggle.isChecked());
-        outState.putBoolean(Config.KEY_REDUCE_NORMAL_SOUNDS, mReduceSoundsRow.toggle.isChecked());
-        outState.putBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT, mReduceVolumeRow.toggle.isChecked());
+        saveSwitchState(outState, Config.KEY_REDUCE_FILTER_ICONS, mReduceIconsRow);
+        saveSwitchState(outState, Config.KEY_REDUCE_NORMAL_SOUNDS, mReduceSoundsRow);
+        saveSwitchState(outState, Config.KEY_REDUCE_VOLUME_SHORTCUT, mReduceVolumeRow);
+        saveSwitchState(outState, Config.KEY_DISABLE_REDUCE_LOCKSCREEN, mDisableReduceLockscreenRow);
         outState.putString(STATE_GLOW_STYLE, mGlowStyle);
+    }
+
+    private static void saveSwitchState(Bundle state, String key, HyperSettingsUi.SwitchRowParts row) {
+        if (row != null) state.putBoolean(key, row.toggle.isChecked());
     }
 
     @Override
@@ -311,17 +264,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         }
     }
 
-    private View buildContentView(
-            boolean initialPriority,
-            boolean initialSummary,
-            boolean initialRecap,
-            boolean initialRecapScreenOn,
-            boolean initialReduce,
-            boolean initialReduceLockOnly,
-            boolean initialReduceFilterIcons,
-            boolean initialReduceSounds,
-            boolean initialReduceVolume,
-            boolean initialAlwaysLoad, boolean initialPromotionFilter) {
+    private View buildContentView(Bundle state) {
         Intent launchIntent = getIntent();
         boolean showBackButton = isFromSystemSettings(launchIntent)
                 || (launchIntent != null && Config.ACTION_PROMOTION_SETTINGS.equals(launchIntent.getAction()));
@@ -337,8 +280,9 @@ public final class MainActivity extends Activity implements ModelDownloadManager
 
         LinearLayout summaryCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
 
+        boolean initialSummary = state.getBoolean(STATE_GROUP_SUMMARY, Config.DEFAULT_GROUP_SUMMARY);
         mSummaryPreview = new HyperSettingsUi.SummaryPreviewView(this, mPalette);
-        mSummaryPreview.setSummaryEnabled(initialSummary, false);
+        mSummaryPreview.setPreviewEnabled(initialSummary, false);
         summaryCard.addView(HyperSettingsUi.createPreviewWrapper(this, mSummaryPreview));
 
         mSummaryRow = HyperSettingsUi.createSwitchRow(
@@ -349,13 +293,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 initialSummary,
                 false,
                 false);
-        mSummaryRow.row.setOnClickListener(view -> {
-            if (mSummaryBusy) return;
-            boolean target = !mSummaryRow.toggle.isChecked();
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            setSummaryVisual(target, true);
-            saveSummaryEnabled(target);
-        });
+        bindSwitch(mSummaryRow, Config.KEY_GROUP_SUMMARY, this::setSummaryVisual,
+                true, "无法保存 AI 摘要设置");
         summaryCard.addView(mSummaryRow.row);
         summaryCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
@@ -375,15 +314,18 @@ public final class MainActivity extends Activity implements ModelDownloadManager
 
         // 2. Section: AI 概括 (dedicated preview + toggle + screen-on + min-length threshold)
         content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, NotificationRecap.LABEL, 20));
-        content.addView(buildRecapCard(initialRecap, initialRecapScreenOn));
+        content.addView(buildRecapCard(
+                state.getBoolean(Config.KEY_NOTIFICATION_RECAP, Config.DEFAULT_NOTIFICATION_RECAP),
+                state.getBoolean(STATE_RECAP_SCREEN_ON, Config.DEFAULT_RECAP_SCREEN_ON)));
 
         // 2. Section: 重要通知 (preview + toggle unified inside one 18dp squircle card)
         content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "重要通知", 20));
 
         LinearLayout priorityCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
 
+        boolean initialPriority = state.getBoolean(STATE_PRIORITY_ENABLED, Config.DEFAULT_PRIORITY_ENABLED);
         mPriorityPreview = new HyperSettingsUi.PriorityPreviewView(this, mPalette);
-        mPriorityPreview.setPriorityEnabled(initialPriority, false);
+        mPriorityPreview.setPreviewEnabled(initialPriority, false);
         priorityCard.addView(HyperSettingsUi.createPreviewWrapper(this, mPriorityPreview));
 
         mPriorityRow = HyperSettingsUi.createSwitchRow(
@@ -394,25 +336,22 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 initialPriority,
                 false,
                 true);
-        mPriorityRow.row.setOnClickListener(view -> {
-            if (mPriorityBusy) return;
-            boolean target = !mPriorityRow.toggle.isChecked();
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            setPriorityVisual(target, true);
-            savePriorityEnabled(target);
-        });
+        bindSwitch(mPriorityRow, Config.KEY_PRIORITY_ENABLED, this::setPriorityVisual,
+                true, "无法保存重要通知设置");
         priorityCard.addView(mPriorityRow.row);
         content.addView(priorityCard);
 
         mPromotionHeading = HyperSettingsUi.createSmallTitle(this, mPalette, "噪音过滤", 20);
         content.addView(mPromotionHeading);
-        content.addView(buildPromotionCard(initialPromotionFilter));
+        content.addView(buildPromotionCard(state.getBoolean(
+                Config.KEY_PROMOTION_FILTER, Config.DEFAULT_PROMOTION_FILTER)));
 
         // 3. Section: 减少干扰 (preview + master toggle + lock-screen-only + QS tile shortcut)
         content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "减少干扰", 20));
 
-        LinearLayout reduceCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
+        LinearLayout reduceCard = HyperSettingsUi.createGroupCard(this, mPalette, 12);
 
+        boolean initialReduce = state.getBoolean(STATE_REDUCE_ENABLED, Config.DEFAULT_REDUCE_ENABLED);
         mReducePreview = new HyperSettingsUi.ReducePreviewView(this, mPalette);
         mReducePreview.setReduceEnabled(initialReduce, false);
         reduceCard.addView(HyperSettingsUi.createPreviewWrapper(this, mReducePreview));
@@ -425,13 +364,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 initialReduce,
                 false,
                 false);
-        mReduceRow.row.setOnClickListener(view -> {
-            if (mReduceBusy) return;
-            boolean target = !mReduceRow.toggle.isChecked();
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            setReduceVisual(target, true);
-            saveReduceEnabled(target);
-        });
+        bindSwitch(mReduceRow, Config.KEY_REDUCE_ENABLED, this::setReduceVisual,
+                true, "无法保存减少干扰设置");
         reduceCard.addView(mReduceRow.row);
         reduceCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
@@ -440,45 +374,30 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 mPalette,
                 "仅锁屏时生效",
                 "亮屏解锁使用手机时保持正常提醒，息屏或锁屏时拦截打扰。",
-                initialReduceLockOnly,
+                state.getBoolean(STATE_REDUCE_LOCK_ONLY, Config.DEFAULT_REDUCE_LOCK_SCREEN_ONLY),
                 false,
                 false);
-        mReduceLockOnlyRow.row.setOnClickListener(view -> {
-            boolean target = !mReduceLockOnlyRow.toggle.isChecked();
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            mReduceLockOnlyRow.toggle.setChecked(target, true);
-            saveSwitchOption(Config.KEY_REDUCE_LOCK_SCREEN_ONLY, target, mReduceLockOnlyRow);
-        });
+        bindSwitchOption(mReduceLockOnlyRow, Config.KEY_REDUCE_LOCK_SCREEN_ONLY);
         reduceCard.addView(mReduceLockOnlyRow.row);
         reduceCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mReduceIconsRow = HyperSettingsUi.createSwitchRow(this, mPalette,
                 "仅显示已放行通知的图标", "隐藏未放行的通知图标。模式图标在解锁时移到左侧首位，锁屏时显示在右侧。",
-                initialReduceFilterIcons, false, false);
-        mReduceIconsRow.row.setOnClickListener(view -> {
-            boolean target = !mReduceIconsRow.toggle.isChecked();
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            mReduceIconsRow.toggle.setChecked(target, true);
-            saveSwitchOption(Config.KEY_REDUCE_FILTER_ICONS, target, mReduceIconsRow);
-        });
+                state.getBoolean(Config.KEY_REDUCE_FILTER_ICONS, Config.DEFAULT_REDUCE_FILTER_ICONS), false, false);
+        bindSwitchOption(mReduceIconsRow, Config.KEY_REDUCE_FILTER_ICONS);
         reduceCard.addView(mReduceIconsRow.row);
         reduceCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mReduceSoundsRow = HyperSettingsUi.createSwitchRow(this, mPalette,
                 "保留应用内声音和系统音效", "音乐、游戏和触摸音效按原设置播放。普通通知静音，重要通知放行后可响铃。",
-                initialReduceSounds, false, false);
-        mReduceSoundsRow.row.setOnClickListener(view -> {
-            boolean target = !mReduceSoundsRow.toggle.isChecked();
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            mReduceSoundsRow.toggle.setChecked(target, true);
-            saveSwitchOption(Config.KEY_REDUCE_NORMAL_SOUNDS, target, mReduceSoundsRow);
-        });
+                state.getBoolean(Config.KEY_REDUCE_NORMAL_SOUNDS), false, false);
+        bindSwitchOption(mReduceSoundsRow, Config.KEY_REDUCE_NORMAL_SOUNDS);
         reduceCard.addView(mReduceSoundsRow.row);
         reduceCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mReduceVolumeRow = HyperSettingsUi.createSwitchRow(this, mPalette,
                 "侧边音量面板显示快捷开关", "在音量面板中显示减少干扰开关和定时。",
-                initialReduceVolume, false, false);
+                state.getBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT), false, false);
         mReduceVolumeRow.row.setOnClickListener(view -> {
             if (mReduceVolumeBusy) return;
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
@@ -500,6 +419,16 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         reduceCard.addView(mReduceTileRow.row);
         content.addView(reduceCard);
 
+        LinearLayout lockscreenCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
+        mDisableReduceLockscreenRow = HyperSettingsUi.createSwitchRow(this, mPalette,
+                "关闭锁屏修改",
+                "锁屏 Hook 逻辑较复杂，容易与其他模块冲突。开启后将关闭「减少干扰」的锁屏修改，重启系统界面后生效。",
+                state.getBoolean(Config.KEY_DISABLE_REDUCE_LOCKSCREEN, Config.DEFAULT_DISABLE_REDUCE_LOCKSCREEN),
+                true, true);
+        bindSwitchOption(mDisableReduceLockscreenRow, Config.KEY_DISABLE_REDUCE_LOCKSCREEN);
+        lockscreenCard.addView(mDisableReduceLockscreenRow.row);
+        content.addView(lockscreenCard);
+
         // 4. Section: 本地模型
         content.addView(HyperSettingsUi.createSmallTitle(
                 this, mPalette, "本地模型", 20));
@@ -509,7 +438,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 this,
                 mPalette,
                 "推理后端",
-                mimoSupported ? "每次请求都使用所选的本地模型。" : "小米系统模型仅支持玄戒芯片设备。",
+                mimoSupported ? "每次请求都使用所选的本地模型。" : "小米系统模型仅支持玄戒芯片与小米 18 系列设备。",
                 inferenceEngineLabel(mInferenceEngine),
                 false,
                 true,
@@ -541,7 +470,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 this,
                 mPalette,
                 "MNN 硬件后端",
-                "自动按 Hexagon NPU、Vulkan GPU、CPU 顺序选择。",
+                "优先使用已验证的 NPU，异常时回退 CPU。",
                 Config.backendShortLabel(mMnnBackend),
                 false,
                 false);
@@ -549,6 +478,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         modelCard.addView(mMnnBackendRow.row);
         modelCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
+        boolean initialAlwaysLoad = state.getBoolean(STATE_ALWAYS_LOAD_MODEL, Config.DEFAULT_ALWAYS_LOAD_MODEL);
         mAlwaysLoadRow = HyperSettingsUi.createSwitchRow(
                 this,
                 mPalette,
@@ -559,13 +489,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 initialAlwaysLoad,
                 false,
                 true);
-        mAlwaysLoadRow.row.setOnClickListener(view -> {
-            if (mAlwaysLoadBusy || mBackendBusy || Config.isMimoBackend(mInferenceEngine)) return;
-            boolean target = !mAlwaysLoadRow.toggle.isChecked();
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            setAlwaysLoadVisual(target, true);
-            saveAlwaysLoadModel(target);
-        });
+        bindSwitch(mAlwaysLoadRow, Config.KEY_ALWAYS_LOAD_MODEL, this::setAlwaysLoadVisual,
+                true, "无法保存模型常驻设置");
         modelCard.addView(mAlwaysLoadRow.row);
         content.addView(modelCard);
 
@@ -635,7 +560,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         LinearLayout card = HyperSettingsUi.createGroupCard(this, mPalette, 0);
 
         mRecapPreview = new HyperSettingsUi.RecapPreviewView(this, mPalette);
-        mRecapPreview.setRecapEnabled(enabled, false);
+        mRecapPreview.setPreviewEnabled(enabled, false);
         card.addView(HyperSettingsUi.createPreviewWrapper(this, mRecapPreview));
 
         mRecapRow = HyperSettingsUi.createSwitchRow(
@@ -646,13 +571,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 enabled,
                 false,
                 false);
-        mRecapRow.row.setOnClickListener(view -> {
-            if (mRecapBusy) return;
-            boolean target = !mRecapRow.toggle.isChecked();
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            setRecapVisual(target, true);
-            saveRecapEnabled(target);
-        });
+        bindSwitch(mRecapRow, Config.KEY_NOTIFICATION_RECAP, this::setRecapVisual,
+                true, "无法保存 AI 概括设置");
         card.addView(mRecapRow.row);
         card.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
@@ -664,13 +584,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 screenOn,
                 false,
                 false);
-        mRecapScreenOnRow.row.setOnClickListener(view -> {
-            if (!mRecapScreenOnRow.row.isClickable()) return;
-            boolean target = !mRecapScreenOnRow.toggle.isChecked();
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            mRecapScreenOnRow.toggle.setChecked(target, true);
-            saveSwitchOption(Config.KEY_RECAP_SCREEN_ON, target, mRecapScreenOnRow);
-        });
+        bindSwitchOption(mRecapScreenOnRow, Config.KEY_RECAP_SCREEN_ON);
         card.addView(mRecapScreenOnRow.row);
         card.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
@@ -691,7 +605,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         LinearLayout card = HyperSettingsUi.createGroupCard(this, mPalette, 0);
 
         mPromotionPreview = new HyperSettingsUi.PromotionPreviewView(this, mPalette);
-        mPromotionPreview.setPromotionEnabled(enabled, false);
+        mPromotionPreview.setPreviewEnabled(enabled, false);
         card.addView(HyperSettingsUi.createPreviewWrapper(this, mPromotionPreview));
 
         mPromotionRow = HyperSettingsUi.createSwitchRow(
@@ -702,13 +616,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 enabled,
                 false,
                 true);
-        mPromotionRow.row.setOnClickListener(view -> {
-            if (!mPromotionRow.row.isClickable()) return;
-            boolean target = !mPromotionRow.toggle.isChecked();
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            setPromotionVisual(target, true);
-            saveSwitchOption(Config.KEY_PROMOTION_FILTER, target, mPromotionRow);
-        });
+        bindSwitch(mPromotionRow, Config.KEY_PROMOTION_FILTER, this::setPromotionVisual,
+                false, "无法保存噪音过滤设置");
         card.addView(mPromotionRow.row);
         return card;
     }
@@ -718,7 +627,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             mPromotionRow.toggle.setChecked(enabled, animate);
         }
         if (mPromotionPreview != null) {
-            mPromotionPreview.setPromotionEnabled(enabled, animate);
+            mPromotionPreview.setPreviewEnabled(enabled, animate);
         }
     }
 
@@ -727,7 +636,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             mSummaryRow.toggle.setChecked(enabled, animate);
         }
         if (mSummaryPreview != null) {
-            mSummaryPreview.setSummaryEnabled(enabled, animate);
+            mSummaryPreview.setPreviewEnabled(enabled, animate);
         }
         applySummaryDependentAlpha(enabled);
     }
@@ -737,7 +646,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             mRecapRow.toggle.setChecked(enabled, animate);
         }
         if (mRecapPreview != null) {
-            mRecapPreview.setRecapEnabled(enabled, animate);
+            mRecapPreview.setPreviewEnabled(enabled, animate);
         }
     }
 
@@ -782,7 +691,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             mPriorityRow.toggle.setChecked(enabled, animate);
         }
         if (mPriorityPreview != null) {
-            mPriorityPreview.setPriorityEnabled(enabled, animate);
+            mPriorityPreview.setPreviewEnabled(enabled, animate);
         }
     }
 
@@ -934,17 +843,17 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         String autoDesc = hexExperimental
                 ? String.format(java.util.Locale.ROOT,
                         "当前 Hexagon v%02x 默认跳过 NPU，优先使用 Vulkan GPU 和 CPU", hexArch)
-                : "在已验证平台优先使用 Hexagon NPU，否则依次使用 Vulkan GPU 和 CPU";
+                : "已验证的 NPU 异常时回退 CPU，其他平台优先尝试 Vulkan GPU";
         String hexTitle = hexSupported && hexArch > 0
                 ? String.format(java.util.Locale.ROOT, "Hexagon NPU (v%02x)", hexArch)
                 : "Hexagon NPU";
         String hexDesc;
         if (hexExperimental) {
-            hexDesc = "手动启用高通 NPU 加速（实验性支持，异常或超时自动回退）";
+            hexDesc = "实验性支持，异常或超时后回退 CPU";
         } else if (hexSupported) {
-            hexDesc = "优先使用高通 NPU 加速，异常或超时自动回退";
+            hexDesc = "优先使用高通 NPU，连续超时后暂用 CPU 并自动重试";
         } else {
-            hexDesc = "当前设备不支持，选择后将自动回退 Vulkan GPU 或 CPU";
+            hexDesc = "当前设备不支持，选择后将使用 CPU";
         }
         List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
                 new HyperSettingsUi.ChoiceItem("自动（推荐）", autoDesc),
@@ -1027,7 +936,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                         : "优先尝试高通 Hexagon NPU，不可用或超时自动回退。";
                 case Config.BACKEND_VULKAN -> "使用 Vulkan GPU 加速，不可用时自动回退 CPU。";
                 case Config.BACKEND_CPU -> "仅使用 CPU 推理，兼容全部设备。";
-                default -> "自动按 Hexagon NPU、Vulkan GPU、CPU 顺序选择。";
+                default -> "优先使用已验证的 NPU，异常时回退 CPU。";
             };
         }
         mMnnBackendRow.summary.setText(subtitle);
@@ -1094,12 +1003,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
 
     private void refreshConfigFromProvider(boolean animate) {
         OPTION_IO.execute(() -> {
-            Bundle config = null;
-            try {
-                config = getContentResolver().call(HyperSettingsUi.PROVIDER, "get_config", null, null);
-            } catch (RuntimeException ignored) {
-            }
-            Bundle result = config;
+            Bundle result = HyperSettingsUi.callGetConfig(this);
             ModelCatalog.ActiveSize size = ModelCatalog.ActiveSize.read(result);
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
@@ -1113,34 +1017,72 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         });
     }
 
-    private void saveBooleanToggle(
-            String key,
-            boolean target,
-            HyperSettingsUi.SwitchRowParts row,
-            Runnable clearBusy,
-            Runnable rollback,
-            String errorToast) {
-        if (row != null) row.row.setClickable(false);
-        Bundle input = new Bundle();
-        input.putBoolean(key, target);
-        HyperSettingsUi.saveConfigAsync(this, OPTION_IO, null, input,
-                finalResult -> {
-                    clearBusy.run();
-                    if (row != null) row.row.setClickable(true);
-                    applyConfigBundle(finalResult, true);
-                },
-                () -> {
-                    clearBusy.run();
-                    if (row != null) row.row.setClickable(true);
-                    rollback.run();
-                },
-                errorToast);
+    private interface SwitchVisual {
+        void update(boolean enabled, boolean animate);
     }
 
-    private void saveRecapEnabled(boolean target) {
-        mRecapBusy = true;
-        saveBooleanToggle(Config.KEY_NOTIFICATION_RECAP, target, mRecapRow,
-                () -> mRecapBusy = false, () -> setRecapVisual(!target, true), "无法保存 AI 概括设置");
+    private void bindSwitchOption(HyperSettingsUi.SwitchRowParts row, String key) {
+        bindSwitch(row, key, row.toggle::setChecked, false, "无法保存设置");
+    }
+
+    private void bindSwitch(HyperSettingsUi.SwitchRowParts row, String key, SwitchVisual visual,
+            boolean refreshAll, String errorToast) {
+        row.row.setOnClickListener(view -> {
+            if (row.isBusy() || !view.isClickable()) return;
+            if (row == mAlwaysLoadRow && (mBackendBusy || Config.isMimoBackend(mInferenceEngine))) return;
+            boolean target = !row.toggle.isChecked();
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            visual.update(target, true);
+            row.setBusy(true);
+            Bundle input = new Bundle();
+            input.putBoolean(key, target);
+            HyperSettingsUi.saveConfigAsync(this, OPTION_IO, null, input,
+                    result -> {
+                        row.setBusy(false);
+                        if (refreshAll) {
+                            applyConfigBundle(result, true);
+                        } else {
+                            mLastConfig = result;
+                            visual.update(result.getBoolean(key, target), true);
+                        }
+                        if (row == mDisableReduceLockscreenRow && result.getBoolean(key, !target) == target) {
+                            showSystemUiRestartDialog();
+                        }
+                    },
+                    () -> {
+                        row.setBusy(false);
+                        visual.update(!target, true);
+                    },
+                    errorToast);
+        });
+    }
+
+    private void showSystemUiRestartDialog() {
+        HyperSettingsUi.showMessageSheet(this, mPalette, "重启系统界面？",
+                "设置已保存，重启系统界面后生效。重启时状态栏和导航栏会短暂消失。",
+                true, "稍后重启", "立即重启系统界面", HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE,
+                this::requestSystemUiRestart);
+    }
+
+    private void requestSystemUiRestart() {
+        Intent restart = new Intent(Config.ACTION_RESTART_SYSTEM_UI)
+                .setPackage("com.android.systemui")
+                .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_FOREGROUND);
+        Bundle options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle();
+        try {
+            sendOrderedBroadcast(restart, null, options, new BroadcastReceiver() {
+                @Override public void onReceive(Context context, Intent intent) {
+                    if (getResultCode() != RESULT_OK) showRestartFailure();
+                }
+            }, mMainHandler, RESULT_CANCELED, null, null);
+        } catch (RuntimeException error) {
+            showRestartFailure();
+        }
+    }
+
+    private void showRestartFailure() {
+        if (isFinishing() || isDestroyed()) return;
+        Toast.makeText(this, "设置已保存，请手动重启系统界面或手机", Toast.LENGTH_LONG).show();
     }
 
     private void saveRecapMinLength(int target, int previous) {
@@ -1160,30 +1102,6 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                     setRecapMinLengthVisual(previous);
                 },
                 "无法保存触发字数门槛设置");
-    }
-
-    private void saveSummaryEnabled(boolean target) {
-        mSummaryBusy = true;
-        saveBooleanToggle(Config.KEY_GROUP_SUMMARY, target, mSummaryRow,
-                () -> mSummaryBusy = false, () -> setSummaryVisual(!target, true), "无法保存 AI 摘要设置");
-    }
-
-    private void savePriorityEnabled(boolean target) {
-        mPriorityBusy = true;
-        saveBooleanToggle(Config.KEY_PRIORITY_ENABLED, target, mPriorityRow,
-                () -> mPriorityBusy = false, () -> setPriorityVisual(!target, true), "无法保存重要通知设置");
-    }
-
-    private void saveAlwaysLoadModel(boolean target) {
-        mAlwaysLoadBusy = true;
-        saveBooleanToggle(Config.KEY_ALWAYS_LOAD_MODEL, target, mAlwaysLoadRow,
-                () -> mAlwaysLoadBusy = false, () -> setAlwaysLoadVisual(!target, true), "无法保存模型常驻设置");
-    }
-
-    private void saveReduceEnabled(boolean target) {
-        mReduceBusy = true;
-        saveBooleanToggle(Config.KEY_REDUCE_ENABLED, target, mReduceRow,
-                () -> mReduceBusy = false, () -> setReduceVisual(!target, true), "无法保存减少干扰设置");
     }
 
     private void requestVolumeShortcut(boolean visible, boolean confirmed) {
@@ -1238,32 +1156,6 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         }, mMainHandler, 0, null, null);
     }
 
-    private void saveSwitchOption(String key, boolean target, HyperSettingsUi.SwitchRowParts row) {
-        row.row.setClickable(false);
-        Bundle input = new Bundle();
-        input.putBoolean(key, target);
-        HyperSettingsUi.saveConfigAsync(this, OPTION_IO, null, input,
-                finalResult -> {
-                    row.row.setClickable(true);
-                    mLastConfig = finalResult;
-                    boolean actual = finalResult.getBoolean(key, target);
-                    if (row == mPromotionRow) {
-                        setPromotionVisual(actual, true);
-                    } else {
-                        row.toggle.setChecked(actual, true);
-                    }
-                },
-                () -> {
-                    row.row.setClickable(true);
-                    if (row == mPromotionRow) {
-                        setPromotionVisual(!target, true);
-                    } else {
-                        row.toggle.setChecked(!target, true);
-                    }
-                },
-                row == mPromotionRow ? "无法保存噪音过滤设置" : "无法保存设置");
-    }
-
     private void applyConfigBundle(Bundle config, boolean animate) {
         mLastConfig = config;
         if (!mBackendBusy) {
@@ -1274,7 +1166,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             boolean enabled = config.getBoolean(Config.KEY_PROMOTION_FILTER, Config.DEFAULT_PROMOTION_FILTER);
             setPromotionVisual(enabled, animate);
         }
-        if (!mRecapBusy) {
+        if (!mRecapRow.isBusy()) {
             boolean recap = config.getBoolean(Config.KEY_NOTIFICATION_RECAP, Config.DEFAULT_NOTIFICATION_RECAP);
             setRecapVisual(recap, animate);
         }
@@ -1292,13 +1184,13 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         boolean reduceLockOnly = config.getBoolean(
                 Config.KEY_REDUCE_LOCK_SCREEN_ONLY, Config.DEFAULT_REDUCE_LOCK_SCREEN_ONLY);
         boolean alwaysLoad = config.getBoolean(Config.KEY_ALWAYS_LOAD_MODEL, Config.DEFAULT_ALWAYS_LOAD_MODEL);
-        if (!mPriorityBusy) {
+        if (!mPriorityRow.isBusy()) {
             setPriorityVisual(priority, animate);
         }
-        if (!mSummaryBusy) {
+        if (!mSummaryRow.isBusy()) {
             setSummaryVisual(summary, animate);
         }
-        if (!mReduceBusy) {
+        if (!mReduceRow.isBusy()) {
             setReduceVisual(reduce, animate);
         } else {
             renderReduceSubtitle();
@@ -1317,7 +1209,11 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             mReduceVolumeRow.toggle.setChecked(config.getBoolean(
                     Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT), animate);
         }
-        if (!mAlwaysLoadBusy) {
+        if (!mDisableReduceLockscreenRow.isBusy()) {
+            mDisableReduceLockscreenRow.toggle.setChecked(config.getBoolean(
+                    Config.KEY_DISABLE_REDUCE_LOCKSCREEN, Config.DEFAULT_DISABLE_REDUCE_LOCKSCREEN), animate);
+        }
+        if (!mAlwaysLoadRow.isBusy()) {
             setAlwaysLoadVisual(alwaysLoad, animate);
         }
         if (!mMnnBackendBusy) {
@@ -1338,7 +1234,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     private void renderAlwaysLoadSubtitle(boolean alwaysLoad) {
         if (mAlwaysLoadRow == null) return;
         boolean mnn = Config.runsLocalModel(mInferenceEngine);
-        mAlwaysLoadRow.row.setClickable(mnn && !mAlwaysLoadBusy && !mBackendBusy);
+        mAlwaysLoadRow.row.setClickable(mnn && !mAlwaysLoadRow.isBusy() && !mBackendBusy);
         mAlwaysLoadRow.row.setAlpha(mnn ? 1.0f : 0.62f);
         if (!mnn) {
             mAlwaysLoadRow.summary.setText(Config.isRemoteBackend(mInferenceEngine)

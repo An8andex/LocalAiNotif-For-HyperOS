@@ -3,7 +3,6 @@ package io.github.an8andex.hyperdigest;
 import android.app.Notification;
 import android.net.Uri;
 import android.service.notification.StatusBarNotification;
-import android.util.Log;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;

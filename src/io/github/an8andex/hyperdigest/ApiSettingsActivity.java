@@ -171,7 +171,7 @@ public final class ApiSettingsActivity extends Activity {
                 : title.equals("模型提示词") ? K_PROMPT
                 : title.equals("最大输出 tokens") ? K_MAX
                 : title.equals("温度") ? K_TEMP : K_KEY;
-        final Dialog sheet = HyperSettingsUi.createBottomSheetDialog(this, palette);
+        final Dialog sheet = HyperSettingsUi.createBottomSheetDialog(this);
         LinearLayout card = HyperSettingsUi.createDialogCard(this, palette);
         card.setPadding(dp(16), dp(16), dp(16), dp(12));
 

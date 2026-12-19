@@ -366,12 +366,8 @@ public final class AboutActivity extends Activity {
         LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(72), dp(72));
         hero.addView(iconView, iconLp);
 
-        TextView appTitle = new TextView(this);
-        appTitle.setText(HyperSettingsUi.resolveAppTitle(this));
-        appTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f);
-        appTitle.setTypeface(HyperSettingsUi.typeface(500));
-        appTitle.setTextColor(mPalette.textPrimary);
-        appTitle.setIncludeFontPadding(false);
+        TextView appTitle = HyperSettingsUi.createLabel(this, HyperSettingsUi.resolveAppTitle(this),
+                21f, 500, mPalette.textPrimary);
         appTitle.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -398,17 +394,11 @@ public final class AboutActivity extends Activity {
         pillLp.topMargin = dp(8);
         hero.addView(versionPill, pillLp);
 
-        TextView tagline = new TextView(this);
-        tagline.setText("本地端侧与云端大模型驱动的HyperOS智能通知模块");
-        tagline.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        tagline.setTypeface(HyperSettingsUi.typeface(400));
-        tagline.setTextColor(mPalette.textSecondary);
+        TextView tagline = HyperSettingsUi.createText(this, "本地端侧与云端大模型驱动的 HyperOS 智能通知模块",
+                13.5f, 400, mPalette.textSecondary);
         tagline.setGravity(Gravity.CENTER);
         tagline.setLineSpacing(dp(3), 1.0f);
-        LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tagLp.topMargin = dp(10);
-        hero.addView(tagline, tagLp);
+        hero.addView(tagline, HyperSettingsUi.fullWidthParams(dp(10)));
 
         return hero;
     }
@@ -517,18 +507,13 @@ public final class AboutActivity extends Activity {
 
     private void refreshConfigAndProbe(boolean allowPing) {
         new Thread(() -> {
-            Bundle config = null;
-            try {
-                config = getContentResolver().call(HyperSettingsUi.PROVIDER, "get_config", null, null);
-            } catch (RuntimeException ignored) {
-            }
-            Bundle finalConfig = config;
+            Bundle config = HyperSettingsUi.callGetConfig(this);
             ModelCatalog.ActiveSize size = ModelCatalog.ActiveSize.read(config);
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                if (finalConfig != null) {
+                if (config != null) {
                     mActiveSize = size;
-                    applyConfigBundle(finalConfig, false);
+                    applyConfigBundle(config, false);
                 } else {
                     renderModuleStatus();
                     renderModelStatus();
@@ -681,63 +666,41 @@ public final class AboutActivity extends Activity {
     }
 
     private void showLicenseBottomSheet() {
-        Dialog dialog = HyperSettingsUi.createBottomSheetDialog(this, mPalette);
-        LinearLayout sheet = HyperSettingsUi.createDialogCard(this, mPalette);
-
-        TextView title = new TextView(this);
-        title.setText("GNU GPL v3.0 开源协议");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
-        title.setTypeface(HyperSettingsUi.typeface(500));
-        title.setTextColor(mPalette.textPrimary);
-        title.setGravity(Gravity.CENTER);
-        title.setIncludeFontPadding(false);
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        titleLp.setMargins(dp(22), dp(22), dp(22), dp(12));
-        sheet.addView(title, titleLp);
-
-        TextView body = new TextView(this);
-        body.setText(
+        HyperSettingsUi.showMessageSheet(this, mPalette, "GNU GPL v3.0 开源协议",
                 "HyperDigest 依据 GNU General Public License v3.0 发布。\n\n"
                         + "• 你可以自由使用、学习、修改与再分发本项目源代码。\n"
                         + "• 基于本项目的修改或衍生作品须同样以 GPL-3.0 协议开放源码，并保留原作者版权与协议声明。\n"
-                        + "• 本软件按「现状」提供，不附带任何明示或暗示的担保。");
-        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        body.setTypeface(HyperSettingsUi.typeface(400));
-        body.setTextColor(mPalette.textSecondary);
-        body.setLineSpacing(dp(4), 1.0f);
-        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bodyLp.setMargins(dp(24), 0, dp(24), dp(20));
-        sheet.addView(body, bodyLp);
+                        + "• 本软件按「现状」提供，不附带任何明示或暗示的担保。",
+                false, "关闭", "在 GitHub 查看全文", HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE,
+                () -> openExternalUrl(LICENSE_URL));
+    }
 
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+    private LinearLayout createDetailSheet(String title, String badgeText) {
+        TextView badge = HyperSettingsUi.createInlineBadge(this, mPalette, badgeText, true);
+        badge.setSingleLine(true);
+        return HyperSettingsUi.createDetailSheet(this, mPalette, title, badge);
+    }
 
-        TextView closeBtn = HyperSettingsUi.createSheetButton(
-                this, mPalette, "关闭", HyperSettingsUi.CapsuleStyle.SECONDARY_GRAY);
-        closeBtn.setOnClickListener(v -> dialog.dismiss());
-        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        leftLp.setMarginEnd(dp(10));
-        btnRow.addView(closeBtn, leftLp);
+    private void addSheetHint(LinearLayout sheet, Dialog dialog, String text, int topDp,
+            String linkText, int linkGapDp, Runnable action) {
+        LinearLayout row = HyperSettingsUi.createCenteredRow(this);
+        TextView hint = HyperSettingsUi.createText(this, text, 12.5f, 400, mPalette.textSecondary);
+        hint.setLineSpacing(dp(2), 1.0f);
+        row.addView(hint, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView viewBtn = HyperSettingsUi.createSheetButton(
-                this, mPalette, "在 GitHub 查看全文", HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE);
-        viewBtn.setOnClickListener(v -> {
-            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            dialog.dismiss();
-            openExternalUrl(LICENSE_URL);
-        });
-        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        btnRow.addView(viewBtn, rightLp);
-
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowLp.setMargins(dp(20), 0, dp(20), dp(20));
-        sheet.addView(btnRow, rowLp);
-
-        HyperSettingsUi.attachBottomSheetContent(this, dialog, sheet);
-        dialog.show();
+        if (linkText != null) {
+            TextView link = HyperSettingsUi.createText(this, linkText, 12.5f, 500, mPalette.accent);
+            link.setBackground(HyperSettingsUi.createPillDrawable(this, 0, mPalette.accentSoftBg, 8f, true));
+            link.setPadding(dp(8), dp(6), dp(8), dp(6));
+            link.setClickable(true);
+            link.setFocusable(true);
+            link.setOnClickListener(HyperSettingsUi.dismissAndRun(dialog, action));
+            LinearLayout.LayoutParams linkLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            linkLp.setMarginStart(dp(linkGapDp));
+            row.addView(link, linkLp);
+        }
+        sheet.addView(row, HyperSettingsUi.fullWidthParams(dp(topDp)));
     }
 
     private void checkForUpdate() {
@@ -776,43 +739,14 @@ public final class AboutActivity extends Activity {
         String releaseUrl = REPO_URL + "/releases/tag/" + update.tag;
         List<ReleaseUpdate.NoteBlock> blocks = ReleaseUpdate.parseNotes(update.notes);
 
-        Dialog dialog = HyperSettingsUi.createBottomSheetDialog(this, mPalette);
-        LinearLayout sheet = HyperSettingsUi.createDialogCard(this, mPalette);
-        sheet.setPadding(dp(20), dp(22), dp(20), dp(20));
-
-        LinearLayout titleRow = new LinearLayout(this);
-        titleRow.setOrientation(LinearLayout.HORIZONTAL);
-        titleRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView title = new TextView(this);
-        title.setText("发现新版本");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
-        title.setTypeface(HyperSettingsUi.typeface(500));
-        title.setTextColor(mPalette.textPrimary);
-        title.setIncludeFontPadding(false);
-        titleRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView versionTag = HyperSettingsUi.createInlineBadge(this, mPalette, update.tag, true);
-        versionTag.setSingleLine(true);
-        LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tagLp.setMarginStart(dp(8));
-        titleRow.addView(versionTag, tagLp);
-        sheet.addView(titleRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        TextView meta = new TextView(this);
-        meta.setText(downloadable
+        Dialog dialog = HyperSettingsUi.createBottomSheetDialog(this);
+        LinearLayout sheet = createDetailSheet("发现新版本", update.tag);
+        TextView meta = HyperSettingsUi.createText(this, downloadable
                 ? "当前版本 v" + installedVersion + " · 安装包 " + ModelCatalog.formatBytes(update.size)
-                : "当前版本 v" + installedVersion + " · 暂未提供直链安装包");
-        meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        meta.setTypeface(HyperSettingsUi.typeface(400));
-        meta.setTextColor(mPalette.textSecondary);
+                : "当前版本 v" + installedVersion + " · 暂未提供直链安装包",
+                13.5f, 400, mPalette.textSecondary);
         meta.setLineSpacing(dp(2.5f), 1.0f);
-        LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        metaLp.topMargin = dp(8);
-        sheet.addView(meta, metaLp);
+        sheet.addView(meta, HyperSettingsUi.fullWidthParams(dp(8)));
 
         if (!blocks.isEmpty()) {
             FrameLayout notesCard = new FrameLayout(this);
@@ -854,96 +788,27 @@ public final class AboutActivity extends Activity {
             notesCard.addView(scroll, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            cardLp.topMargin = dp(14);
-            sheet.addView(notesCard, cardLp);
+            sheet.addView(notesCard, HyperSettingsUi.fullWidthParams(dp(14)));
         } else {
-            TextView emptyNotes = new TextView(this);
-            emptyNotes.setText(downloadable
+            TextView emptyNotes = HyperSettingsUi.createText(this, downloadable
                     ? "此版本暂无更新说明。"
-                    : "此版本暂未提供可下载的安装包，也暂无更新说明，可前往发布页查看。");
-            emptyNotes.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-            emptyNotes.setTypeface(HyperSettingsUi.typeface(400));
-            emptyNotes.setTextColor(mPalette.textSecondary);
+                    : "此版本暂未提供可下载的安装包，也暂无更新说明，可前往发布页查看。",
+                    13.5f, 400, mPalette.textSecondary);
             emptyNotes.setLineSpacing(dp(3f), 1.0f);
-            LinearLayout.LayoutParams emptyLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            emptyLp.topMargin = dp(12);
-            sheet.addView(emptyNotes, emptyLp);
+            sheet.addView(emptyNotes, HyperSettingsUi.fullWidthParams(dp(12)));
         }
 
         if (downloadable || !blocks.isEmpty()) {
-            LinearLayout footRow = new LinearLayout(this);
-            footRow.setOrientation(LinearLayout.HORIZONTAL);
-            footRow.setGravity(Gravity.CENTER_VERTICAL);
-
-            TextView hint = new TextView(this);
-            hint.setText(downloadable
+            addSheetHint(sheet, dialog, downloadable
                     ? "安装包将保存到系统「下载」文件夹。"
-                    : "此版本暂未提供可下载的安装包，可前往发布页查看。");
-            hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            hint.setTypeface(HyperSettingsUi.typeface(400));
-            hint.setTextColor(mPalette.textSecondary);
-            hint.setLineSpacing(dp(2f), 1.0f);
-            footRow.addView(hint, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            if (downloadable) {
-                TextView pageLink = new TextView(this);
-                pageLink.setText("查看发布页");
-                pageLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-                pageLink.setTypeface(HyperSettingsUi.typeface(500));
-                pageLink.setTextColor(mPalette.accent);
-                pageLink.setBackground(HyperSettingsUi.createPillDrawable(
-                        this, 0, mPalette.accentSoftBg, 8f, true));
-                pageLink.setPadding(dp(8), dp(6), dp(8), dp(6));
-                pageLink.setClickable(true);
-                pageLink.setFocusable(true);
-                pageLink.setOnClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                    dialog.dismiss();
-                    openExternalUrl(releaseUrl);
-                });
-                LinearLayout.LayoutParams linkLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                linkLp.setMarginStart(dp(4));
-                footRow.addView(pageLink, linkLp);
-            }
-
-            LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            footLp.topMargin = dp(8);
-            sheet.addView(footRow, footLp);
+                    : "此版本暂未提供可下载的安装包，可前往发布页查看。",
+                    8, downloadable ? "查看发布页" : null, 4, () -> openExternalUrl(releaseUrl));
         }
 
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-
-        TextView cancelBtn = HyperSettingsUi.createSheetButton(
-                this, mPalette, "取消", HyperSettingsUi.CapsuleStyle.SECONDARY_GRAY);
-        cancelBtn.setOnClickListener(v -> dialog.dismiss());
-        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        leftLp.setMarginEnd(dp(10));
-        btnRow.addView(cancelBtn, leftLp);
-
-        TextView primaryBtn = HyperSettingsUi.createSheetButton(
-                this, mPalette, downloadable ? "下载更新" : "查看发布页",
-                HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE);
-        primaryBtn.setOnClickListener(v -> {
-            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            dialog.dismiss();
-            if (downloadable) {
-                downloadUpdate(update);
-            } else {
-                openExternalUrl(releaseUrl);
-            }
-        });
-        btnRow.addView(primaryBtn, new LinearLayout.LayoutParams(0, dp(46), 1f));
-
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowLp.topMargin = dp(16);
-        sheet.addView(btnRow, rowLp);
+        sheet.addView(HyperSettingsUi.createSheetButtons(this, mPalette, dialog, "取消", null,
+                downloadable ? "下载更新" : "查看发布页", HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE,
+                downloadable ? () -> downloadUpdate(update) : () -> openExternalUrl(releaseUrl)),
+                HyperSettingsUi.fullWidthParams(dp(16)));
 
         dialog.setOnDismissListener(d -> {
             if (mUpdateDialog == dialog) {
@@ -956,16 +821,10 @@ public final class AboutActivity extends Activity {
     }
 
     private TextView createNoteHeadingView(CharSequence text, int level, boolean first) {
-        TextView view = new TextView(this);
-        view.setText(text);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, level <= 2 ? 14.5f : 13.5f);
-        view.setTypeface(HyperSettingsUi.typeface(500));
-        view.setTextColor(mPalette.textPrimary);
-        view.setIncludeFontPadding(false);
+        TextView view = HyperSettingsUi.createLabel(this, text, level <= 2 ? 14.5f : 13.5f,
+                500, mPalette.textPrimary);
         view.setLineSpacing(dp(2.5f), 1.0f);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = first ? 0 : dp(14);
+        LinearLayout.LayoutParams lp = HyperSettingsUi.fullWidthParams(first ? 0 : dp(14));
         lp.bottomMargin = dp(6);
         view.setLayoutParams(lp);
         return view;
@@ -1001,20 +860,13 @@ public final class AboutActivity extends Activity {
                 barLp.setMarginEnd(dp(10));
                 row.addView(bar, barLp);
 
-                TextView text = new TextView(this);
-                text.setText(formatNoteSpans(block.spans(), false));
-                text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-                text.setTypeface(HyperSettingsUi.typeface(400));
-                text.setTextColor(mPalette.textSecondary);
+                TextView text = HyperSettingsUi.createText(this, formatNoteSpans(block.spans(), false),
+                        13f, 400, mPalette.textSecondary);
                 text.setLineSpacing(dp(3f), 1.0f);
                 row.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                if (!first) {
-                    rowLp.topMargin = prevType == ReleaseUpdate.NoteBlockType.QUOTE ? dp(4) : dp(8);
-                }
-                container.addView(row, rowLp);
+                int gap = prevType == ReleaseUpdate.NoteBlockType.QUOTE ? dp(4) : dp(8);
+                container.addView(row, HyperSettingsUi.fullWidthParams(first ? 0 : gap));
             }
             case BULLET -> {
                 LinearLayout row = new LinearLayout(this);
@@ -1024,14 +876,11 @@ public final class AboutActivity extends Activity {
                 float textSp = level == 0 ? 13.5f : 13f;
                 int lineSpacingPx = dp(level == 0 ? 3.5f : 3f);
 
-                TextView marker = new TextView(this);
                 String markerText = block.marker() != null
                         ? block.marker()
                         : (level == 0 ? "•" : "–");
-                marker.setText(markerText);
-                marker.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp);
-                marker.setTypeface(HyperSettingsUi.typeface(500));
-                marker.setTextColor(level == 0 ? mPalette.textSecondary : mPalette.textTertiary);
+                TextView marker = HyperSettingsUi.createText(this, markerText, textSp, 500,
+                        level == 0 ? mPalette.textSecondary : mPalette.textTertiary);
                 marker.setLineSpacing(lineSpacingPx, 1.0f);
                 marker.setMinWidth(dp(block.marker() != null ? 18 : 12));
                 LinearLayout.LayoutParams markerLp = new LinearLayout.LayoutParams(
@@ -1039,16 +888,12 @@ public final class AboutActivity extends Activity {
                 markerLp.setMarginEnd(dp(4));
                 row.addView(marker, markerLp);
 
-                TextView body = new TextView(this);
-                body.setText(formatNoteSpans(block.spans(), false));
-                body.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp);
-                body.setTypeface(HyperSettingsUi.typeface(400));
-                body.setTextColor(mPalette.textSecondary);
+                TextView body = HyperSettingsUi.createText(this, formatNoteSpans(block.spans(), false),
+                        textSp, 400, mPalette.textSecondary);
                 body.setLineSpacing(lineSpacingPx, 1.0f);
                 row.addView(body, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                LinearLayout.LayoutParams rowLp = HyperSettingsUi.fullWidthParams(0);
                 rowLp.setMarginStart(level == 0 ? 0 : (level == 1 ? dp(14) : dp(26)));
                 if (!first && prevType != ReleaseUpdate.NoteBlockType.HEADING) {
                     rowLp.topMargin = level == 0 ? dp(7) : dp(4);
@@ -1056,14 +901,10 @@ public final class AboutActivity extends Activity {
                 container.addView(row, rowLp);
             }
             case PARAGRAPH -> {
-                TextView body = new TextView(this);
-                body.setText(formatNoteSpans(block.spans(), false));
-                body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-                body.setTypeface(HyperSettingsUi.typeface(400));
-                body.setTextColor(mPalette.textSecondary);
+                TextView body = HyperSettingsUi.createText(this, formatNoteSpans(block.spans(), false),
+                        13.5f, 400, mPalette.textSecondary);
                 body.setLineSpacing(dp(3.5f), 1.0f);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                LinearLayout.LayoutParams lp = HyperSettingsUi.fullWidthParams(0);
                 if (!first && prevType != ReleaseUpdate.NoteBlockType.HEADING) {
                     lp.topMargin = dp(8);
                 }
@@ -1210,73 +1051,22 @@ public final class AboutActivity extends Activity {
         if (mExportDialog != null && mExportDialog.isShowing()) {
             mExportDialog.dismiss();
         }
-        Dialog dialog = HyperSettingsUi.createBottomSheetDialog(this, mPalette);
-        LinearLayout sheet = HyperSettingsUi.createDialogCard(this, mPalette);
-        sheet.setPadding(dp(20), dp(22), dp(20), dp(20));
-
-        LinearLayout titleRow = new LinearLayout(this);
-        titleRow.setOrientation(LinearLayout.HORIZONTAL);
-        titleRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView title = new TextView(this);
-        title.setText("导出运行日志");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
-        title.setTypeface(HyperSettingsUi.typeface(500));
-        title.setTextColor(mPalette.textPrimary);
-        title.setIncludeFontPadding(false);
-        titleRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView sizeBadge = HyperSettingsUi.createInlineBadge(
-                this, mPalette, ModelCatalog.formatBytes(result.sizeBytes), true);
-        sizeBadge.setSingleLine(true);
-        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        badgeLp.setMarginStart(dp(8));
-        titleRow.addView(sizeBadge, badgeLp);
-        sheet.addView(titleRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        TextView fileMeta = new TextView(this);
-        fileMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        fileMeta.setTypeface(HyperSettingsUi.typeface(400));
-        fileMeta.setTextColor(mPalette.textSecondary);
+        Dialog dialog = HyperSettingsUi.createBottomSheetDialog(this);
+        LinearLayout sheet = createDetailSheet("导出运行日志", ModelCatalog.formatBytes(result.sizeBytes));
+        TextView fileMeta = HyperSettingsUi.createText(this, null, 13f, 400, mPalette.textSecondary);
         fileMeta.setLineSpacing(dp(2.5f), 1.0f);
         HyperSettingsUi.setPathText(fileMeta, result.fileName);
-        LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        metaLp.topMargin = dp(8);
-        sheet.addView(fileMeta, metaLp);
+        sheet.addView(fileMeta, HyperSettingsUi.fullWidthParams(dp(8)));
 
-        LinearLayout summaryCard = new LinearLayout(this);
-        summaryCard.setOrientation(LinearLayout.VERTICAL);
-        summaryCard.setBackground(new HyperSettingsUi.SquircleDrawable(
-                mPalette.previewStageBg, dpF(14f), dpF(14f), mPalette.previewStageBorder, dpF(0.8f)));
-        summaryCard.setPadding(dp(14), dp(12), dp(14), dp(12));
-
+        LinearLayout summaryCard = HyperSettingsUi.createSheetInfoBox(this, mPalette);
         addExportSummaryRow(
                 summaryCard,
                 "诊断与配置状态",
                 result.providerResponded ? "已包含" : "部分（引擎未响应）",
-                result.providerResponded ? mPalette.statusReady : mPalette.statusWarn,
-                true);
+                result.providerResponded ? mPalette.statusReady : mPalette.statusWarn);
 
-        LogExporter.ProcessReport sysRep = result.reportOf(LogExporter.PROC_SYSTEM_SERVER);
-        boolean sysOk = sysRep != null && sysRep.responded;
-        addExportSummaryRow(
-                summaryCard,
-                "系统服务 Hook",
-                sysOk ? ("已采集 " + sysRep.entryCount + " 条") : "未响应",
-                sysOk ? mPalette.statusReady : mPalette.statusWarn,
-                false);
-
-        LogExporter.ProcessReport uiRep = result.reportOf(LogExporter.PROC_SYSTEM_UI);
-        boolean uiOk = uiRep != null && uiRep.responded;
-        addExportSummaryRow(
-                summaryCard,
-                "系统界面 Hook",
-                uiOk ? ("已采集 " + uiRep.entryCount + " 条") : "未响应",
-                uiOk ? mPalette.statusReady : mPalette.statusWarn,
-                false);
+        boolean sysOk = addProcessReport(summaryCard, "系统服务 Hook", result.reportOf(LogExporter.PROC_SYSTEM_SERVER));
+        boolean uiOk = addProcessReport(summaryCard, "系统界面 Hook", result.reportOf(LogExporter.PROC_SYSTEM_UI));
 
         String inferenceText = result.inferenceHistoryLines > 0
                 ? ("历史 " + result.inferenceHistoryLines + " 行 · 实时 " + result.appLogcatLines + " 行")
@@ -1287,16 +1077,14 @@ public final class AboutActivity extends Activity {
                 inferenceText,
                 (result.inferenceHistoryLines > 0 || result.appLogcatLines > 0)
                         ? mPalette.statusReady
-                        : mPalette.textSecondary,
-                false);
+                        : mPalette.textSecondary);
 
         if (result.crashLines > 0) {
             addExportSummaryRow(
                     summaryCard,
                     "崩溃日志",
                     "捕获 " + result.crashLines + " 行",
-                    mPalette.danger,
-                    false);
+                    mPalette.danger);
         }
         LogExporter.ProcessReport settingsRep = result.reportOf(LogExporter.PROC_SETTINGS);
         LogExporter.ProcessReport miuiNotifRep = result.reportOf(LogExporter.PROC_MIUI_NOTIF);
@@ -1307,81 +1095,17 @@ public final class AboutActivity extends Activity {
                     summaryCard,
                     "其他系统 Hook",
                     "已采集 " + extraEntries + " 条",
-                    mPalette.statusReady,
-                    false);
+                    mPalette.statusReady);
         }
 
-        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cardLp.topMargin = dp(14);
-        sheet.addView(summaryCard, cardLp);
-
-        LinearLayout footRow = new LinearLayout(this);
-        footRow.setOrientation(LinearLayout.HORIZONTAL);
-        footRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView hint = new TextView(this);
-        hint.setText((!sysOk || !uiOk)
+        sheet.addView(summaryCard);
+        addSheetHint(sheet, dialog, (!sysOk || !uiOk)
                 ? "已隐藏通知标题。更新模块后软重启可采集完整 Hook 日志。"
-                : "已自动隐藏通知标题，不含通知正文与摘要。");
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        hint.setTypeface(HyperSettingsUi.typeface(400));
-        hint.setTextColor(mPalette.textSecondary);
-        hint.setLineSpacing(dp(2f), 1.0f);
-        footRow.addView(hint, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView saveAsLink = new TextView(this);
-        saveAsLink.setText("另存为…");
-        saveAsLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        saveAsLink.setTypeface(HyperSettingsUi.typeface(500));
-        saveAsLink.setTextColor(mPalette.accent);
-        saveAsLink.setBackground(HyperSettingsUi.createPillDrawable(
-                this, 0, mPalette.accentSoftBg, 8f, true));
-        saveAsLink.setPadding(dp(8), dp(6), dp(8), dp(6));
-        saveAsLink.setClickable(true);
-        saveAsLink.setFocusable(true);
-        saveAsLink.setOnClickListener(v -> {
-            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            dialog.dismiss();
-            launchSaveLogAsPicker(result.fileName);
-        });
-        LinearLayout.LayoutParams linkLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        linkLp.setMarginStart(dp(6));
-        footRow.addView(saveAsLink, linkLp);
-
-        LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        footLp.topMargin = dp(10);
-        sheet.addView(footRow, footLp);
-
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-
-        TextView shareBtn = HyperSettingsUi.createSheetButton(
-                this, mPalette, "分享", HyperSettingsUi.CapsuleStyle.SECONDARY_GRAY);
-        shareBtn.setOnClickListener(v -> {
-            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            dialog.dismiss();
-            shareExportedLog(result);
-        });
-        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        leftLp.setMarginEnd(dp(10));
-        btnRow.addView(shareBtn, leftLp);
-
-        TextView saveBtn = HyperSettingsUi.createSheetButton(
-                this, mPalette, "保存到下载", HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE);
-        saveBtn.setOnClickListener(v -> {
-            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            dialog.dismiss();
-            saveExportedLogToDownloads(result);
-        });
-        btnRow.addView(saveBtn, new LinearLayout.LayoutParams(0, dp(46), 1f));
-
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowLp.topMargin = dp(16);
-        sheet.addView(btnRow, rowLp);
+                : "已自动隐藏通知标题，不含通知正文与摘要。",
+                10, "另存为…", 6, () -> launchSaveLogAsPicker(result.fileName));
+        sheet.addView(HyperSettingsUi.createSheetButtons(this, mPalette, dialog, "分享",
+                () -> shareExportedLog(result), "保存到下载", HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE,
+                () -> saveExportedLogToDownloads(result)), HyperSettingsUi.fullWidthParams(dp(16)));
 
         dialog.setOnDismissListener(d -> {
             if (mExportDialog == dialog) {
@@ -1393,37 +1117,26 @@ public final class AboutActivity extends Activity {
         dialog.show();
     }
 
-    private void addExportSummaryRow(
-            LinearLayout container, String labelText, String statusText, int statusColor, boolean first) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
+    private boolean addProcessReport(LinearLayout container, String label, LogExporter.ProcessReport report) {
+        boolean responded = report != null && report.responded;
+        addExportSummaryRow(container, label, responded ? "已采集 " + report.entryCount + " 条" : "未响应",
+                responded ? mPalette.statusReady : mPalette.statusWarn);
+        return responded;
+    }
 
-        TextView label = new TextView(this);
-        label.setText(labelText);
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        label.setTypeface(HyperSettingsUi.typeface(400));
-        label.setTextColor(mPalette.textSecondary);
-        label.setIncludeFontPadding(false);
+    private void addExportSummaryRow(LinearLayout container, String labelText, String statusText, int statusColor) {
+        LinearLayout row = HyperSettingsUi.createCenteredRow(this);
+
+        TextView label = HyperSettingsUi.createLabel(this, labelText, 13.5f, 400, mPalette.textSecondary);
         row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView status = new TextView(this);
-        status.setText(statusText);
-        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        status.setTypeface(HyperSettingsUi.typeface(500));
-        status.setTextColor(statusColor);
-        status.setIncludeFontPadding(false);
+        TextView status = HyperSettingsUi.createLabel(this, statusText, 13.5f, 500, statusColor);
         LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         statusLp.setMarginStart(dp(12));
         row.addView(status, statusLp);
 
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        if (!first) {
-            rowLp.topMargin = dp(9);
-        }
-        container.addView(row, rowLp);
+        container.addView(row, HyperSettingsUi.fullWidthParams(container.getChildCount() == 0 ? 0 : dp(9)));
     }
 
     private void saveExportedLogToDownloads(LogExporter.ExportResult result) {

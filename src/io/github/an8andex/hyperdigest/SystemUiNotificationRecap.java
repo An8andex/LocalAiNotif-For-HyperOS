@@ -87,6 +87,7 @@ final class SystemUiNotificationRecap {
     private final SlotAccessor expanded;
 
     private final WeakHashMap<View, RowState> rowStates = new WeakHashMap<>();
+    private volatile boolean disposed;
     private final Runnable glowStyleListener = this::onGlowStyleChanged;
     private final Map<String, String> revealedRecaps = new LinkedHashMap<>(32, 0.75f, true) {
         @Override
@@ -101,13 +102,59 @@ final class SystemUiNotificationRecap {
         RECAP
     }
 
+    private static volatile SystemUiNotificationRecap sInstance;
+
     static void install(ModuleMain module, ClassLoader loader) {
         try {
-            new SystemUiNotificationRecap(module, loader);
+            sInstance = new SystemUiNotificationRecap(module, loader);
             DiagnosticLog.xposed(module, Log.INFO, TAG, "Installed notification recap presentation");
         } catch (Exception exception) {
             DiagnosticLog.xposed(module, Log.WARN, TAG, "Failed to install notification recap presentation", exception);
         }
+    }
+
+    static Object captureHotReloadState() {
+        SystemUiNotificationRecap inst = sInstance;
+        if (inst == null) return null;
+        return new Object[]{
+                new LinkedHashMap<>(inst.revealedRecaps),
+                new ArrayList<>(inst.rowStates.keySet())
+        };
+    }
+
+    static void onHotReloading() {
+        SystemUiNotificationRecap inst = sInstance;
+        sInstance = null;
+        if (inst == null) return;
+        inst.disposed = true;
+        ModuleMain.runOnMainSync(inst::teardownOnMain);
+    }
+
+    static void restoreAfterHotReload(Object state) {
+        SystemUiNotificationRecap inst = sInstance;
+        if (inst == null || inst.disposed) return;
+        for (Object item : ModuleMain.restoreRevealCache(state, inst.revealedRecaps)) {
+            if (!(item instanceof View row)) continue;
+            try {
+                if (inst.getEntry.invoke(row) == null) continue;
+                inst.update(row);
+                row.requestLayout();
+                row.invalidate();
+            } catch (Exception e) {
+                DiagnosticLog.w(TAG, "Failed to restore notification recap after hot reload", e);
+            }
+        }
+    }
+
+    private void teardownOnMain() {
+        for (RowState state : new ArrayList<>(rowStates.values())) {
+            if (state == null) continue;
+            try {
+                state.clearAll();
+            } catch (Throwable ignored) {
+            }
+        }
+        rowStates.clear();
     }
 
     private SystemUiNotificationRecap(ModuleMain module, ClassLoader loader) throws Exception {
@@ -154,6 +201,7 @@ final class SystemUiNotificationRecap {
     }
 
     private void onGlowStyleChanged() {
+        if (disposed) return;
         List<View> snapshot = new ArrayList<>(rowStates.keySet());
         for (View row : snapshot) {
             RowState state = rowStates.get(row);
@@ -169,7 +217,7 @@ final class SystemUiNotificationRecap {
     }
 
     private void update(View row) throws ReflectiveOperationException {
-        if (row == null) return;
+        if (disposed || row == null) return;
         GlowStyle.initInSystemUi(row.getContext());
 
         Object entry = getEntry.invoke(row);
@@ -181,19 +229,11 @@ final class SystemUiNotificationRecap {
 
         boolean hasRecap = recap != null && !recap.isBlank();
         boolean hasInFlight = !hasRecap && inFlightFp != null && !inFlightFp.isBlank();
-        boolean isExpandedByUser = userExpanded.getBoolean(row);
-        boolean blocked = notification == null
-                || !PriorityNotification.isEligible(notification)
-                || showingPublic.getBoolean(row)
-                || (Boolean) shouldShowPublic.invoke(row)
-                || (Boolean) isHeadsUpState.invoke(row)
-                || isExpandedByUser;
-
         RowState state = rowStates.get(row);
         if (!hasRecap && !hasInFlight) {
             if (state != null) {
                 state.clearAll();
-                state.wasUserExpanded = isExpandedByUser;
+                state.wasUserExpanded = userExpanded.getBoolean(row);
                 state.sawOriginalWhileVisible = false;
                 state.observedKey = null;
                 state.observedPostTime = 0L;
@@ -216,7 +256,12 @@ final class SystemUiNotificationRecap {
             state.pendingFirstRevealGlint = false;
         }
 
-        if (blocked) {
+        boolean isExpandedByUser = userExpanded.getBoolean(row);
+        if (!PriorityNotification.isEligible(notification)
+                || showingPublic.getBoolean(row)
+                || (Boolean) shouldShowPublic.invoke(row)
+                || (Boolean) isHeadsUpState.invoke(row)
+                || isExpandedByUser) {
             state.clearAll();
             state.wasUserExpanded = isExpandedByUser;
             return;
@@ -242,8 +287,6 @@ final class SystemUiNotificationRecap {
             }
             state.rim.clear();
             state.mode = Mode.THINKING;
-            state.activeRecap = null;
-            state.activeInFlightFp = inFlightFp;
             state.pendingFirstRevealGlint = false;
             if (visibleNow) state.sawOriginalWhileVisible = true;
             state.ensureObserversAttached();
@@ -270,8 +313,6 @@ final class SystemUiNotificationRecap {
         }
 
         state.mode = Mode.RECAP;
-        state.activeRecap = recap;
-        state.activeInFlightFp = null;
         state.ensureObserversAttached();
 
         boolean xiaoAi = GlowStyle.isXiaoAi();
@@ -385,7 +426,7 @@ final class SystemUiNotificationRecap {
 
     private void onRowPreDraw(RowState state) {
         View row = state.rowRef.get();
-        if (row == null || state.mode == Mode.NONE) return;
+        if (disposed || row == null || state.mode == Mode.NONE) return;
         boolean visibleNow = isRowDisplayVisible(row);
 
         if (state.mode == Mode.THINKING) {
@@ -533,8 +574,6 @@ final class SystemUiNotificationRecap {
         Mode mode = Mode.NONE;
         String observedKey;
         long observedPostTime;
-        String activeRecap;
-        String activeInFlightFp;
         boolean sawOriginalWhileVisible;
         boolean wasUserExpanded;
         boolean wasVisibleOnScreen;
@@ -584,8 +623,6 @@ final class SystemUiNotificationRecap {
         void clearAll() {
             rim.clear();
             mode = Mode.NONE;
-            activeRecap = null;
-            activeInFlightFp = null;
             wasVisibleOnScreen = false;
             pendingFirstRevealGlint = false;
             contracted.restoreAll();
@@ -647,7 +684,6 @@ final class SystemUiNotificationRecap {
         private Bitmap washOldBitmap;
         private float washSavedAlpha = 1f;
         private boolean washAnimating;
-        private float washProgress = 1f;
         private ValueAnimator washAnimator;
 
         // Stage 3 & 4: Badge micro-glint (revisit / expanded-group reveal / collapse return)
@@ -856,7 +892,6 @@ final class SystemUiNotificationRecap {
             washOldBitmap = oldSnapshot;
             washSavedAlpha = savedAlpha;
             washAnimating = true;
-            washProgress = 0f;
 
             float density = body.getResources().getDisplayMetrics().density;
             washOverlay = new WashOverlayDrawable(body, oldSnapshot, savedAlpha, density,
@@ -876,7 +911,7 @@ final class SystemUiNotificationRecap {
                     cancelWaveWash();
                     return;
                 }
-                washProgress = (float) anim.getAnimatedValue();
+                float washProgress = (float) anim.getAnimatedValue();
                 float badgeWindow = Math.min(1f, washProgress / 0.56f);
                 sparkleBloom = NebulaSummaryVisuals.smoothEnvelope(badgeWindow, 0.34f);
                 badgeGlintProgress = badgeWindow < 1f ? badgeWindow : -1f;
@@ -925,7 +960,6 @@ final class SystemUiNotificationRecap {
             washParentRef = null;
             washAnimator = null;
             washAnimating = false;
-            washProgress = 1f;
             sparkleBloom = 0f;
             badgeGlintProgress = -1f;
             badgeGlintIntensity = 0f;

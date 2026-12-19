@@ -79,6 +79,14 @@ final class HyperSettingsUi {
         return label != null && label.length() > 0 ? label.toString() : "端侧AI通知总结 For HyperOS";
     }
 
+    static Bundle callGetConfig(Context context) {
+        try {
+            return context.getContentResolver().call(PROVIDER, "get_config", null, null);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
     static Bundle callSetConfig(Context context, Bundle delta) {
         try {
             Bundle result = context.getContentResolver().call(PROVIDER, Config.METHOD_SET_CONFIG, null, delta);
@@ -125,8 +133,7 @@ final class HyperSettingsUi {
         wrap.setPadding(dp(context, 16), dp(context, 16), dp(context, 16), dp(context, 4));
         wrap.addView(preview, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        wrap.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        wrap.setLayoutParams(fullWidthParams(0));
         return wrap;
     }
 
@@ -440,15 +447,9 @@ final class HyperSettingsUi {
             largeTitleTopDp = landscape ? 16 : 44;
         }
 
-        TextView largeTitle = new TextView(activity);
-        largeTitle.setText(title);
-        largeTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 32f);
-        largeTitle.setTypeface(typeface(500));
-        largeTitle.setTextColor(palette.textPrimary);
+        TextView largeTitle = createLabel(activity, title, 32f, 500, palette.textPrimary);
         largeTitle.setLetterSpacing(-0.01f);
-        largeTitle.setIncludeFontPadding(false);
-        LinearLayout.LayoutParams largeTitleLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams largeTitleLp = fullWidthParams(0);
         largeTitleLp.setMargins(dp(activity, 28), dp(activity, largeTitleTopDp),
                 dp(activity, 28), dp(activity, 20));
         content.addView(largeTitle, largeTitleLp);
@@ -494,15 +495,10 @@ final class HyperSettingsUi {
             topBarSlot.addView(backBtn, backLp);
         }
 
-        TextView collapsedTitle = new TextView(activity);
-        collapsedTitle.setText(title);
-        collapsedTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
-        collapsedTitle.setTypeface(typeface(500));
-        collapsedTitle.setTextColor(palette.textPrimary);
+        TextView collapsedTitle = createLabel(activity, title, 17.5f, 500, palette.textPrimary);
         collapsedTitle.setSingleLine(true);
         collapsedTitle.setEllipsize(TextUtils.TruncateAt.END);
         collapsedTitle.setGravity(Gravity.CENTER);
-        collapsedTitle.setIncludeFontPadding(false);
         collapsedTitle.setAlpha(0f);
         collapsedTitle.setVisibility(View.INVISIBLE);
         FrameLayout.LayoutParams collapsedLp = new FrameLayout.LayoutParams(
@@ -557,29 +553,53 @@ final class HyperSettingsUi {
         return new PageShell(root, scrollView, content, largeTitle, collapsedTitle);
     }
 
-    static TextView createSmallTitle(Context context, Palette palette, String text, int topMarginDp) {
+    static TextView createText(Context context, CharSequence text, float sizeSp, int weight, int color) {
         TextView view = new TextView(context);
-        view.setText(text);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        view.setTypeface(typeface(500));
-        view.setTextColor(palette.textSecondary);
+        if (text != null) view.setText(text);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
+        view.setTypeface(typeface(weight));
+        view.setTextColor(color);
+        return view;
+    }
+
+    static TextView createLabel(Context context, CharSequence text, float sizeSp, int weight, int color) {
+        TextView view = createText(context, text, sizeSp, weight, color);
         view.setIncludeFontPadding(false);
+        return view;
+    }
+
+    static LinearLayout.LayoutParams fullWidthParams(int topMarginPx) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = topMarginPx;
+        return lp;
+    }
+
+    static LinearLayout.LayoutParams weightedParams(int endMarginPx) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        params.setMarginEnd(endMarginPx);
+        return params;
+    }
+
+    static LinearLayout createCenteredRow(Context context) {
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        return row;
+    }
+
+    static TextView createSmallTitle(Context context, Palette palette, String text, int topMarginDp) {
+        TextView view = createLabel(context, text, 13f, 500, palette.textSecondary);
+        LinearLayout.LayoutParams lp = fullWidthParams(0);
         lp.setMargins(dp(context, 28), dp(context, topMarginDp), dp(context, 28), dp(context, 8));
         view.setLayoutParams(lp);
         return view;
     }
 
     static TextView createFooter(Context context, Palette palette, String text) {
-        TextView footer = new TextView(context);
-        footer.setText(text);
-        footer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        footer.setTypeface(typeface(400));
-        footer.setTextColor(palette.textSecondary);
+        TextView footer = createText(context, text, 13f, 400, palette.textSecondary);
         footer.setLineSpacing(dp(context, 3), 1.0f);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams lp = fullWidthParams(0);
         lp.setMargins(dp(context, 28), dp(context, 14), dp(context, 28), dp(context, 28));
         footer.setLayoutParams(lp);
         return footer;
@@ -589,8 +609,7 @@ final class HyperSettingsUi {
         LinearLayout card = new LinearLayout(context);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(createCardBackground(context, palette, 18f, false));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams lp = fullWidthParams(0);
         lp.setMargins(dp(context, 12), 0, dp(context, 12), dp(context, bottomMarginDp));
         card.setLayoutParams(lp);
         return card;
@@ -631,12 +650,7 @@ final class HyperSettingsUi {
             boolean interactive) {
         float topR = roundTop ? dpF(context, radiusDp) : 0f;
         float bottomR = roundBottom ? dpF(context, radiusDp) : 0f;
-        SquircleDrawable normal = new SquircleDrawable(palette.cardBackground, topR, bottomR, 0, 0f);
-        if (!interactive) {
-            return normal;
-        }
-        SquircleDrawable pressed = new SquircleDrawable(palette.cardPressed, topR, bottomR, 0, 0f);
-        return makePressStates(normal, pressed);
+        return createSquircleBackground(palette.cardBackground, palette.cardPressed, topR, bottomR, interactive);
     }
 
     private static Drawable createMenuRowBackground(Palette palette) {
@@ -646,13 +660,15 @@ final class HyperSettingsUi {
     }
 
     static Drawable createPillDrawable(Context context, int fillColor, int pressedColor, float radiusDp, boolean interactive) {
-        float r = dpF(context, radiusDp);
-        SquircleDrawable normal = new SquircleDrawable(fillColor, r, r, 0, 0f);
-        if (!interactive) {
-            return normal;
-        }
-        SquircleDrawable pressed = new SquircleDrawable(pressedColor, r, r, 0, 0f);
-        return makePressStates(normal, pressed);
+        float radius = dpF(context, radiusDp);
+        return createSquircleBackground(fillColor, pressedColor, radius, radius, interactive);
+    }
+
+    private static Drawable createSquircleBackground(
+            int fillColor, int pressedColor, float topRadius, float bottomRadius, boolean interactive) {
+        Drawable normal = new SquircleDrawable(fillColor, topRadius, bottomRadius, 0, 0f);
+        if (!interactive) return normal;
+        return makePressStates(normal, new SquircleDrawable(pressedColor, topRadius, bottomRadius, 0, 0f));
     }
 
     private static StateListDrawable makePressStates(Drawable normal, Drawable pressed) {
@@ -723,23 +739,29 @@ final class HyperSettingsUi {
 
     static final class SwitchRowParts {
         final LinearLayout row;
-        final TextView title;
         final TextView summary;
         final HyperSwitchView toggle;
+        private boolean mBusy;
 
-        SwitchRowParts(LinearLayout row, TextView title, TextView summary, HyperSwitchView toggle) {
+        SwitchRowParts(LinearLayout row, TextView summary, HyperSwitchView toggle) {
             this.row = row;
-            this.title = title;
             this.summary = summary;
             this.toggle = toggle;
+        }
+
+        boolean isBusy() {
+            return mBusy;
+        }
+
+        void setBusy(boolean busy) {
+            mBusy = busy;
+            row.setClickable(!busy);
         }
     }
 
     private static LinearLayout createInteractiveRow(
             Context context, Palette palette, boolean roundTop, boolean roundBottom, int minHeightDp) {
-        LinearLayout row = new LinearLayout(context);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout row = createCenteredRow(context);
         row.setBackground(createRowBackground(context, palette, 18f, roundTop, roundBottom, true));
         row.setPadding(dp(context, 16), dp(context, 16), dp(context, 16), dp(context, 16));
         row.setMinimumHeight(dp(context, minHeightDp));
@@ -754,33 +776,19 @@ final class HyperSettingsUi {
         LinearLayout textCol = new LinearLayout(context);
         textCol.setOrientation(LinearLayout.VERTICAL);
 
-        TextView title = new TextView(context);
-        title.setText(titleText);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
-        title.setTypeface(typeface(500));
-        title.setTextColor(palette.textPrimary);
-        title.setIncludeFontPadding(false);
+        TextView title = createLabel(context, titleText, 16.5f, 500, palette.textPrimary);
         textCol.addView(title);
 
-        TextView summary = new TextView(context);
-        summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        summary.setTypeface(typeface(400));
-        summary.setTextColor(palette.textSecondary);
+        TextView summary = createText(context, null, 13.5f, 400, palette.textSecondary);
         summary.setLineSpacing(dp(context, 3), 1.0f);
-        LinearLayout.LayoutParams summaryLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        summaryLp.topMargin = dp(context, 5);
         if (!hideEmptySummary || (summaryText != null && !summaryText.isEmpty())) {
             summary.setText(summaryText);
         } else {
             summary.setVisibility(View.GONE);
         }
-        textCol.addView(summary, summaryLp);
+        textCol.addView(summary, fullWidthParams(dp(context, 5)));
 
-        LinearLayout.LayoutParams textColLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        textColLp.setMarginEnd(dp(context, marginEndDp));
-        row.addView(textCol, textColLp);
+        row.addView(textCol, weightedParams(dp(context, marginEndDp)));
         return new TextView[]{title, summary};
     }
 
@@ -813,7 +821,7 @@ final class HyperSettingsUi {
             }
         });
 
-        return new SwitchRowParts(row, texts[0], texts[1], toggle);
+        return new SwitchRowParts(row, texts[1], toggle);
     }
 
     static final class NavRowParts {
@@ -893,11 +901,7 @@ final class HyperSettingsUi {
             row.addView(dot, dotLp);
         }
 
-        TextView value = new TextView(context);
-        value.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        value.setTypeface(typeface(400));
-        value.setTextColor(palette.textSecondary);
-        value.setIncludeFontPadding(false);
+        TextView value = createLabel(context, null, 14f, 400, palette.textSecondary);
         if (valueText != null && !valueText.isEmpty()) {
             value.setText(valueText);
         } else {
@@ -908,29 +912,20 @@ final class HyperSettingsUi {
         valueLp.setMarginEnd(dp(context, 6));
         row.addView(value, valueLp);
 
-        View indicator;
-        if (dropdown) {
-            indicator = new DropdownChevronView(context, palette.textTertiary);
-            row.addView(indicator, new LinearLayout.LayoutParams(dp(context, 16), dp(context, 18)));
-        } else {
-            indicator = new ChevronView(context, palette.textTertiary);
-            row.addView(indicator, new LinearLayout.LayoutParams(dp(context, 16), dp(context, 16)));
-        }
+        View indicator = dropdown ? new DropdownChevronView(context, palette.textTertiary)
+                : new ChevronView(context, palette.textTertiary);
+        row.addView(indicator, new LinearLayout.LayoutParams(dp(context, 16), dp(context, dropdown ? 18 : 16)));
 
         return new NavRowParts(row, texts[0], texts[1], dot, value, indicator);
     }
 
-    static final class ChoiceItem {
-        final String label;
-        final String subtitle;
-
+    record ChoiceItem(String label, String subtitle) {
         ChoiceItem(String label) {
             this(label, null);
         }
 
-        ChoiceItem(String label, String subtitle) {
-            this.label = label;
-            this.subtitle = subtitle;
+        boolean hasSubtitle() {
+            return subtitle != null && !subtitle.isEmpty();
         }
     }
 
@@ -959,7 +954,7 @@ final class HyperSettingsUi {
 
         boolean hasSubtitles = false;
         for (ChoiceItem item : items) {
-            if (item.subtitle != null && !item.subtitle.isEmpty()) {
+            if (item.hasSubtitle()) {
                 hasSubtitles = true;
                 break;
             }
@@ -1003,11 +998,9 @@ final class HyperSettingsUi {
             boolean selected = i == selectedIndex;
             boolean isFirst = i == 0;
             boolean isLast = i == items.size() - 1;
-            boolean itemHasSub = item.subtitle != null && !item.subtitle.isEmpty();
+            boolean itemHasSub = item.hasSubtitle();
 
-            LinearLayout row = new LinearLayout(activity);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout row = createCenteredRow(activity);
             row.setBackground(createMenuRowBackground(palette));
             int padTop = dp(activity, (itemHasSub ? 11 : 13) + (isFirst ? 6 : 0));
             int padBottom = dp(activity, (itemHasSub ? 11 : 13) + (isLast ? 6 : 0));
@@ -1020,36 +1013,22 @@ final class HyperSettingsUi {
             LinearLayout col = new LinearLayout(activity);
             col.setOrientation(LinearLayout.VERTICAL);
 
-            TextView label = new TextView(activity);
-            label.setText(item.label);
-            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, hasSubtitles ? 15.5f : 16f);
-            label.setTypeface(typeface(selected ? 500 : 400));
-            label.setTextColor(selected ? palette.accent : palette.textPrimary);
-            label.setIncludeFontPadding(false);
+            TextView label = createLabel(activity, item.label, hasSubtitles ? 15.5f : 16f,
+                    selected ? 500 : 400, selected ? palette.accent : palette.textPrimary);
             col.addView(label);
 
             float textW = label.getPaint().measureText(item.label);
 
             if (itemHasSub) {
-                TextView sub = new TextView(activity);
-                sub.setText(item.subtitle);
-                sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-                sub.setTypeface(typeface(400));
-                sub.setTextColor(palette.textSecondary);
+                TextView sub = createText(activity, item.subtitle, 12.5f, 400, palette.textSecondary);
                 sub.setLineSpacing(dp(activity, 2), 1.0f);
-                LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                subLp.topMargin = dp(activity, 3);
-                col.addView(sub, subLp);
+                col.addView(sub, fullWidthParams(dp(activity, 3)));
                 textW = Math.max(textW, sub.getPaint().measureText(item.subtitle));
             }
 
             maxNaturalRowWidthPx = Math.max(maxNaturalRowWidthPx, textW + chromeWidthPx);
 
-            LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            colLp.setMarginEnd(textCheckGap);
-            row.addView(col, colLp);
+            row.addView(col, weightedParams(textCheckGap));
 
             CheckMarkView check = new CheckMarkView(activity, palette.accent);
             check.setVisibility(selected ? View.VISIBLE : View.INVISIBLE);
@@ -1071,8 +1050,7 @@ final class HyperSettingsUi {
                 popup.dismiss();
                 if (callback != null) callback.onSelected(index);
             });
-            list.addView(row, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            list.addView(row, fullWidthParams(0));
         }
 
         backdrop.setOnTouchListener((v, event) -> {
@@ -1241,57 +1219,30 @@ final class HyperSettingsUi {
             String confirmText,
             boolean destructive,
             Runnable onConfirm) {
-        Dialog dialog = createBottomSheetDialog(activity, palette);
-        LinearLayout sheet = createDialogCard(activity, palette);
+        return showMessageSheet(activity, palette, titleText, messageText, true, "取消", confirmText,
+                destructive ? CapsuleStyle.DANGER_SOFT : CapsuleStyle.PRIMARY_BLUE, onConfirm);
+    }
 
-        TextView title = new TextView(activity);
-        title.setText(titleText);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
-        title.setTypeface(typeface(500));
-        title.setTextColor(palette.textPrimary);
+    static Dialog showMessageSheet(Activity activity, Palette palette, String titleText, String messageText,
+            boolean centered, String closeText, String actionText, CapsuleStyle style, Runnable action) {
+        Dialog dialog = createBottomSheetDialog(activity);
+        LinearLayout sheet = createDialogCard(activity, palette);
+        TextView title = createLabel(activity, titleText, 17.5f, 500, palette.textPrimary);
         title.setGravity(Gravity.CENTER);
-        title.setIncludeFontPadding(false);
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        titleLp.setMargins(dp(activity, 22), dp(activity, 22), dp(activity, 22), dp(activity, 10));
+        LinearLayout.LayoutParams titleLp = fullWidthParams(0);
+        titleLp.setMargins(dp(activity, 22), dp(activity, 22), dp(activity, 22), dp(activity, centered ? 10 : 12));
         sheet.addView(title, titleLp);
 
-        TextView msg = new TextView(activity);
-        msg.setText(messageText);
-        msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        msg.setTypeface(typeface(400));
-        msg.setTextColor(palette.textSecondary);
-        msg.setLineSpacing(dp(activity, 3), 1.0f);
-        msg.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        TextView msg = createText(activity, messageText, 14f, 400, palette.textSecondary);
+        msg.setLineSpacing(dp(activity, centered ? 3 : 4), 1.0f);
+        if (centered) msg.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams msgLp = fullWidthParams(0);
         msgLp.setMargins(dp(activity, 24), 0, dp(activity, 24), dp(activity, 20));
         sheet.addView(msg, msgLp);
 
-        LinearLayout btnRow = new LinearLayout(activity);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-
-        TextView cancelBtn = createSheetButton(activity, palette, "取消", CapsuleStyle.SECONDARY_GRAY);
-        cancelBtn.setOnClickListener(v -> dialog.dismiss());
-        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, dp(activity, 46), 1f);
-        leftLp.setMarginEnd(dp(activity, 10));
-        btnRow.addView(cancelBtn, leftLp);
-
-        TextView confirmBtn = createSheetButton(
-                activity, palette, confirmText,
-                destructive ? CapsuleStyle.DANGER_SOFT : CapsuleStyle.PRIMARY_BLUE);
-        confirmBtn.setOnClickListener(v -> {
-            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            dialog.dismiss();
-            if (onConfirm != null) onConfirm.run();
-        });
-        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, dp(activity, 46), 1f);
-        btnRow.addView(confirmBtn, rightLp);
-
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams rowLp = fullWidthParams(0);
         rowLp.setMargins(dp(activity, 20), 0, dp(activity, 20), dp(activity, 20));
-        sheet.addView(btnRow, rowLp);
+        sheet.addView(createSheetButtons(activity, palette, dialog, closeText, null, actionText, style, action), rowLp);
 
         attachBottomSheetContent(activity, dialog, sheet);
         dialog.show();
@@ -1330,7 +1281,7 @@ final class HyperSettingsUi {
         parts.value.setVisibility(View.VISIBLE);
     }
 
-    static Dialog createBottomSheetDialog(Activity activity, Palette palette) {
+    static Dialog createBottomSheetDialog(Activity activity) {
         Dialog dialog = new Dialog(activity);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setCanceledOnTouchOutside(true);
@@ -1343,6 +1294,55 @@ final class HyperSettingsUi {
         sheet.setBackground(new SquircleDrawable(
                 palette.dialogBackground, dpF(context, 22f), dpF(context, 22f), 0, 0f));
         return sheet;
+    }
+
+    static LinearLayout createDetailSheet(Context context, Palette palette, String titleText, TextView badge) {
+        LinearLayout sheet = createDialogCard(context, palette);
+        sheet.setPadding(dp(context, 20), dp(context, 22), dp(context, 20), dp(context, 20));
+        LinearLayout header = createCenteredRow(context);
+        TextView title = createLabel(context, titleText, 19f, 500, palette.textPrimary);
+        header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (badge != null) {
+            LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            badgeLp.setMarginStart(dp(context, 8));
+            header.addView(badge, badgeLp);
+        }
+        sheet.addView(header, fullWidthParams(0));
+        return sheet;
+    }
+
+    static LinearLayout createSheetInfoBox(Context context, Palette palette) {
+        LinearLayout box = new LinearLayout(context);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(new SquircleDrawable(palette.previewStageBg,
+                dpF(context, 14f), dpF(context, 14f), palette.previewStageBorder, dpF(context, 0.8f)));
+        box.setPadding(dp(context, 14), dp(context, 12), dp(context, 14), dp(context, 12));
+        box.setLayoutParams(fullWidthParams(dp(context, 14)));
+        return box;
+    }
+
+    static View.OnClickListener dismissAndRun(Dialog dialog, Runnable action) {
+        return view -> {
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            dialog.dismiss();
+            if (action != null) action.run();
+        };
+    }
+
+    static LinearLayout createSheetButtons(Context context, Palette palette, Dialog dialog,
+            String secondaryText, Runnable onSecondary, String primaryText, CapsuleStyle style, Runnable onPrimary) {
+        LinearLayout buttons = new LinearLayout(context);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        TextView secondary = createSheetButton(context, palette, secondaryText, CapsuleStyle.SECONDARY_GRAY);
+        secondary.setOnClickListener(onSecondary == null ? view -> dialog.dismiss() : dismissAndRun(dialog, onSecondary));
+        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, dp(context, 46), 1f);
+        left.setMarginEnd(dp(context, 10));
+        buttons.addView(secondary, left);
+        TextView primary = createSheetButton(context, palette, primaryText, style);
+        primary.setOnClickListener(dismissAndRun(dialog, onPrimary));
+        buttons.addView(primary, new LinearLayout.LayoutParams(0, dp(context, 46), 1f));
+        return buttons;
     }
 
     static void attachBottomSheetContent(Activity activity, Dialog dialog, View sheetCard) {
@@ -1365,13 +1365,18 @@ final class HyperSettingsUi {
         }
     }
 
-    static TextView createSheetButton(Context context, Palette palette, String text, CapsuleStyle style) {
+    private static TextView createButtonLabel(Context context, String text, float sizeSp) {
         TextView btn = new TextView(context);
         btn.setText(text);
         btn.setGravity(Gravity.CENTER);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
         btn.setTypeface(typeface(500));
         btn.setIncludeFontPadding(false);
+        return btn;
+    }
+
+    static TextView createSheetButton(Context context, Palette palette, String text, CapsuleStyle style) {
+        TextView btn = createButtonLabel(context, text, 15f);
         btn.setClickable(true);
         btn.setFocusable(true);
         applyCapsuleStyle(context, palette, btn, style, 23f);
@@ -1379,12 +1384,7 @@ final class HyperSettingsUi {
     }
 
     static TextView createCapsuleButton(Context context, Palette palette, String text, CapsuleStyle style) {
-        TextView btn = new TextView(context);
-        btn.setText(text);
-        btn.setGravity(Gravity.CENTER);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        btn.setTypeface(typeface(500));
-        btn.setIncludeFontPadding(false);
+        TextView btn = createButtonLabel(context, text, 13.5f);
         btn.setMinWidth(dp(context, 68));
         btn.setMinimumHeight(dp(context, 32));
         btn.setPadding(dp(context, 14), 0, dp(context, 14), 0);
@@ -1398,64 +1398,29 @@ final class HyperSettingsUi {
             TextView view,
             CapsuleStyle style,
             float radiusDp) {
-        int bg;
-        int pressed;
-        int fg;
-        boolean interactive;
-        switch (style) {
-            case PRIMARY_BLUE:
-                bg = palette.accent;
-                pressed = palette.accentPressed;
-                fg = Color.WHITE;
-                interactive = true;
-                break;
-            case SOFT_BLUE:
-                bg = palette.accentSoftBg;
-                pressed = palette.accentSoftPressed;
-                fg = palette.accent;
-                interactive = true;
-                break;
-            case SOFT_GREEN_TAG:
-                bg = palette.statusReadyBg;
-                pressed = palette.statusReadyBg;
-                fg = palette.statusReady;
-                interactive = false;
-                break;
-            case SOFT_AMBER_TAG:
-                bg = palette.statusWarnBg;
-                pressed = palette.statusWarnBg;
-                fg = palette.statusWarn;
-                interactive = false;
-                break;
-            case DANGER_SOFT:
-                bg = palette.dangerSoftBg;
-                pressed = palette.dangerSoftPressed;
-                fg = palette.danger;
-                interactive = true;
-                break;
-            case SECONDARY_GRAY:
-            default:
-                bg = palette.secondaryBtnBg;
-                pressed = palette.secondaryBtnPressed;
-                fg = palette.textPrimary;
-                interactive = true;
-                break;
-        }
-        view.setTextColor(fg);
+        view.setTextColor(switch (style) {
+            case PRIMARY_BLUE -> Color.WHITE;
+            case SOFT_BLUE -> palette.accent;
+            case SOFT_GREEN_TAG -> palette.statusReady;
+            case SOFT_AMBER_TAG -> palette.statusWarn;
+            case DANGER_SOFT -> palette.danger;
+            case SECONDARY_GRAY -> palette.textPrimary;
+        });
         String styleKey = style.name() + ":" + radiusDp;
-        if (!styleKey.equals(view.getTag())) {
-            view.setTag(styleKey);
-            view.setBackground(createPillDrawable(context, bg, pressed, radiusDp, interactive));
-        }
+        if (styleKey.equals(view.getTag())) return;
+        view.setTag(styleKey);
+        view.setBackground(switch (style) {
+            case PRIMARY_BLUE -> createPillDrawable(context, palette.accent, palette.accentPressed, radiusDp, true);
+            case SOFT_BLUE -> createPillDrawable(context, palette.accentSoftBg, palette.accentSoftPressed, radiusDp, true);
+            case SOFT_GREEN_TAG -> createPillDrawable(context, palette.statusReadyBg, palette.statusReadyBg, radiusDp, false);
+            case SOFT_AMBER_TAG -> createPillDrawable(context, palette.statusWarnBg, palette.statusWarnBg, radiusDp, false);
+            case DANGER_SOFT -> createPillDrawable(context, palette.dangerSoftBg, palette.dangerSoftPressed, radiusDp, true);
+            case SECONDARY_GRAY -> createPillDrawable(context, palette.secondaryBtnBg, palette.secondaryBtnPressed, radiusDp, true);
+        });
     }
 
     static TextView createInlineBadge(Context context, Palette palette, String text, boolean accent) {
-        TextView badge = new TextView(context);
-        badge.setText(text);
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        badge.setTypeface(typeface(500));
-        badge.setIncludeFontPadding(false);
-        badge.setTextColor(accent ? palette.accent : palette.statusReady);
+        TextView badge = createLabel(context, text, 11f, 500, accent ? palette.accent : palette.statusReady);
         badge.setPadding(dp(context, 7), dp(context, 2.5f), dp(context, 7), dp(context, 2.5f));
         badge.setBackground(createPillDrawable(
                 context,
@@ -1555,72 +1520,75 @@ final class HyperSettingsUi {
         }
     }
 
-    static final class ChevronView extends View {
-        private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static Paint createIconPaint(Context context, int color, float widthDp) {
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setColor(color);
+        paint.setStrokeWidth(dpF(context, widthDp));
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        return paint;
+    }
+
+    private abstract static class PathIconView extends View {
+        private final Paint mPaint;
         private final Path mPath = new Path();
 
-        ChevronView(Context context, int color) {
+        PathIconView(Context context, int color, float widthDp) {
             super(context);
-            mPaint.setStyle(Paint.Style.STROKE);
-            mPaint.setColor(color);
-            mPaint.setStrokeWidth(dpF(context, 1.6f));
-            mPaint.setStrokeCap(Paint.Cap.ROUND);
-            mPaint.setStrokeJoin(Paint.Join.ROUND);
+            mPaint = createIconPaint(context, color, widthDp);
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
         @Override
-        protected void onDraw(Canvas canvas) {
-            float w = getWidth();
-            float h = getHeight();
-            if (w <= 0f || h <= 0f) return;
-            float cx = w * 0.52f;
-            float cy = h * 0.5f;
+        protected final void onDraw(Canvas canvas) {
+            if (getWidth() <= 0 || getHeight() <= 0) return;
+            mPath.reset();
+            buildPath(mPath, getWidth(), getHeight());
+            canvas.drawPath(mPath, mPaint);
+        }
+
+        abstract void buildPath(Path path, float width, float height);
+    }
+
+    static final class ChevronView extends PathIconView {
+        ChevronView(Context context, int color) {
+            super(context, color, 1.6f);
+        }
+
+        @Override
+        void buildPath(Path path, float width, float height) {
+            float cx = width * 0.52f;
+            float cy = height * 0.5f;
             float dx = dpF(getContext(), 2.8f);
             float dy = dpF(getContext(), 4.6f);
-            mPath.reset();
-            mPath.moveTo(cx - dx, cy - dy);
-            mPath.lineTo(cx + dx, cy);
-            mPath.lineTo(cx - dx, cy + dy);
-            canvas.drawPath(mPath, mPaint);
+            path.moveTo(cx - dx, cy - dy);
+            path.lineTo(cx + dx, cy);
+            path.lineTo(cx - dx, cy + dy);
         }
     }
 
     /**
      * HyperOS 4 stacked up/down double chevron indicator for dropdown preference rows.
      */
-    static final class DropdownChevronView extends View {
-        private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path mPath = new Path();
-
+    static final class DropdownChevronView extends PathIconView {
         DropdownChevronView(Context context, int color) {
-            super(context);
-            mPaint.setStyle(Paint.Style.STROKE);
-            mPaint.setColor(color);
-            mPaint.setStrokeWidth(dpF(context, 1.55f));
-            mPaint.setStrokeCap(Paint.Cap.ROUND);
-            mPaint.setStrokeJoin(Paint.Join.ROUND);
-            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            super(context, color, 1.55f);
         }
 
         @Override
-        protected void onDraw(Canvas canvas) {
-            float w = getWidth();
-            float h = getHeight();
-            if (w <= 0f || h <= 0f) return;
-            float cx = w * 0.5f;
-            float cy = h * 0.5f;
+        void buildPath(Path path, float width, float height) {
+            float cx = width * 0.5f;
+            float cy = height * 0.5f;
             float dx = dpF(getContext(), 3.8f);
             float dy = dpF(getContext(), 3.5f);
             float gapHalf = dpF(getContext(), 2.5f);
-            mPath.reset();
-            mPath.moveTo(cx - dx, cy - gapHalf);
-            mPath.lineTo(cx, cy - gapHalf - dy);
-            mPath.lineTo(cx + dx, cy - gapHalf);
-            mPath.moveTo(cx - dx, cy + gapHalf);
-            mPath.lineTo(cx, cy + gapHalf + dy);
-            mPath.lineTo(cx + dx, cy + gapHalf);
-            canvas.drawPath(mPath, mPaint);
+            path.moveTo(cx - dx, cy - gapHalf);
+            path.lineTo(cx, cy - gapHalf - dy);
+            path.lineTo(cx + dx, cy - gapHalf);
+            path.moveTo(cx - dx, cy + gapHalf);
+            path.lineTo(cx, cy + gapHalf + dy);
+            path.lineTo(cx + dx, cy + gapHalf);
         }
     }
 
@@ -1906,43 +1874,22 @@ final class HyperSettingsUi {
         }
     }
 
-    /**
-     * HyperOS 4 floating circular back pill button with soft diffused elevation and thin '<' chevron.
-     */
-    static final class BackArrowView extends View {
-        private static final float CIRCLE_RADIUS_DP = 20f;
-
-        private final Palette mPalette;
-        private final Paint mFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint mRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint mShadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private float mRimTop = Float.NaN;
-        private float mRimBottom = Float.NaN;
-        private final Paint mIconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path mPath = new Path();
-        private float mPressFraction;
+    private abstract static class PressFeedbackView extends View {
+        private final long mPressDuration;
+        private final boolean mPressOnFocus;
         private ValueAnimator mPressAnimator;
+        float mPressFraction;
 
-        BackArrowView(Context context, Palette palette) {
+        PressFeedbackView(Context context, long pressDuration, boolean pressOnFocus) {
             super(context);
-            mPalette = palette;
-            mFillPaint.setStyle(Paint.Style.FILL);
-            mRimPaint.setStyle(Paint.Style.STROKE);
-            mRimPaint.setStrokeWidth(dpF(context, palette.dark ? 0.75f : 0.65f));
-            mShadowPaint.setStyle(Paint.Style.FILL);
-            mIconPaint.setStyle(Paint.Style.STROKE);
-            mIconPaint.setColor(palette.textPrimary);
-            mIconPaint.setStrokeWidth(dpF(context, 1.9f));
-            mIconPaint.setStrokeCap(Paint.Cap.ROUND);
-            mIconPaint.setStrokeJoin(Paint.Join.ROUND);
-            setClickable(true);
-            setFocusable(true);
+            mPressDuration = pressDuration;
+            mPressOnFocus = pressOnFocus;
         }
 
         @Override
         protected void drawableStateChanged() {
             super.drawableStateChanged();
-            float target = (isPressed() || isFocused()) && isEnabled() ? 1f : 0f;
+            float target = (isPressed() || (mPressOnFocus && isFocused())) && isEnabled() ? 1f : 0f;
             if (!ValueAnimator.areAnimatorsEnabled() || !isAttachedToWindow()) {
                 cancelPressAnimator();
                 if (mPressFraction != target) {
@@ -1956,13 +1903,54 @@ final class HyperSettingsUi {
             }
             cancelPressAnimator();
             mPressAnimator = ValueAnimator.ofFloat(mPressFraction, target);
-            mPressAnimator.setDuration(target > 0f ? 85L : 140L);
+            mPressAnimator.setDuration(target > 0f ? mPressDuration : 140L);
             mPressAnimator.setInterpolator(HYPER_EASE);
             mPressAnimator.addUpdateListener(anim -> {
                 mPressFraction = (float) anim.getAnimatedValue();
                 invalidate();
             });
             mPressAnimator.start();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            cancelPressAnimator();
+            super.onDetachedFromWindow();
+        }
+
+        private void cancelPressAnimator() {
+            if (mPressAnimator != null) {
+                mPressAnimator.cancel();
+                mPressAnimator = null;
+            }
+        }
+    }
+
+    /**
+     * HyperOS 4 floating circular back pill button with soft diffused elevation and thin '<' chevron.
+     */
+    static final class BackArrowView extends PressFeedbackView {
+        private static final float CIRCLE_RADIUS_DP = 20f;
+
+        private final Palette mPalette;
+        private final Paint mFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint mRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint mShadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float mRimTop = Float.NaN;
+        private float mRimBottom = Float.NaN;
+        private final Paint mIconPaint;
+        private final Path mPath = new Path();
+
+        BackArrowView(Context context, Palette palette) {
+            super(context, 85L, true);
+            mPalette = palette;
+            mFillPaint.setStyle(Paint.Style.FILL);
+            mRimPaint.setStyle(Paint.Style.STROKE);
+            mRimPaint.setStrokeWidth(dpF(context, palette.dark ? 0.75f : 0.65f));
+            mShadowPaint.setStyle(Paint.Style.FILL);
+            mIconPaint = createIconPaint(context, palette.textPrimary, 1.9f);
+            setClickable(true);
+            setFocusable(true);
         }
 
         @Override
@@ -2031,45 +2019,18 @@ final class HyperSettingsUi {
 
             canvas.restore();
         }
-
-        @Override
-        protected void onDetachedFromWindow() {
-            cancelPressAnimator();
-            super.onDetachedFromWindow();
-        }
-
-        private void cancelPressAnimator() {
-            if (mPressAnimator != null) {
-                mPressAnimator.cancel();
-                mPressAnimator = null;
-            }
-        }
     }
 
-    static final class CheckMarkView extends View {
-        private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path mPath = new Path();
-
+    static final class CheckMarkView extends PathIconView {
         CheckMarkView(Context context, int color) {
-            super(context);
-            mPaint.setStyle(Paint.Style.STROKE);
-            mPaint.setColor(color);
-            mPaint.setStrokeWidth(dpF(context, 2.0f));
-            mPaint.setStrokeCap(Paint.Cap.ROUND);
-            mPaint.setStrokeJoin(Paint.Join.ROUND);
-            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            super(context, color, 2f);
         }
 
         @Override
-        protected void onDraw(Canvas canvas) {
-            float w = getWidth();
-            float h = getHeight();
-            if (w <= 0f || h <= 0f) return;
-            mPath.reset();
-            mPath.moveTo(w * 0.16f, h * 0.52f);
-            mPath.lineTo(w * 0.42f, h * 0.76f);
-            mPath.lineTo(w * 0.86f, h * 0.26f);
-            canvas.drawPath(mPath, mPaint);
+        void buildPath(Path path, float width, float height) {
+            path.moveTo(width * 0.16f, height * 0.52f);
+            path.lineTo(width * 0.42f, height * 0.76f);
+            path.lineTo(width * 0.86f, height * 0.26f);
         }
     }
 
@@ -2212,7 +2173,7 @@ final class HyperSettingsUi {
     /**
      * Authentic HyperOS 50dp x 28dp capsule switch with spring-eased glide and tactile thumb stretch.
      */
-    static final class HyperSwitchView extends View implements Checkable {
+    static final class HyperSwitchView extends PressFeedbackView implements Checkable {
         private static final float WIDTH_DP = 50f;
         private static final float HEIGHT_DP = 28f;
         private static final float THUMB_DIAMETER_DP = 22f;
@@ -2229,12 +2190,10 @@ final class HyperSettingsUi {
 
         private boolean mChecked;
         private float mProgress;
-        private float mPressFraction;
         private ValueAnimator mToggleAnimator;
-        private ValueAnimator mPressAnimator;
 
         HyperSwitchView(Context context, Palette palette) {
-            super(context);
+            super(context, 90L, false);
             mPalette = palette;
             mTrackPaint.setStyle(Paint.Style.FILL);
             mThumbPaint.setStyle(Paint.Style.FILL);
@@ -2296,32 +2255,6 @@ final class HyperSettingsUi {
         }
 
         @Override
-        protected void drawableStateChanged() {
-            super.drawableStateChanged();
-            float target = (isPressed() && isEnabled()) ? 1f : 0f;
-            if (!ValueAnimator.areAnimatorsEnabled() || !isAttachedToWindow()) {
-                cancelPressAnimator();
-                if (mPressFraction != target) {
-                    mPressFraction = target;
-                    invalidate();
-                }
-                return;
-            }
-            if (Math.abs(mPressFraction - target) < 0.01f) {
-                return;
-            }
-            cancelPressAnimator();
-            mPressAnimator = ValueAnimator.ofFloat(mPressFraction, target);
-            mPressAnimator.setDuration(target > 0f ? 90L : 140L);
-            mPressAnimator.setInterpolator(HYPER_EASE);
-            mPressAnimator.addUpdateListener(anim -> {
-                mPressFraction = (float) anim.getAnimatedValue();
-                invalidate();
-            });
-            mPressAnimator.start();
-        }
-
-        @Override
         protected void onDraw(Canvas canvas) {
             float width = getWidth();
             float height = getHeight();
@@ -2371,7 +2304,6 @@ final class HyperSettingsUi {
         @Override
         protected void onDetachedFromWindow() {
             cancelToggleAnimator();
-            cancelPressAnimator();
             super.onDetachedFromWindow();
         }
 
@@ -2379,13 +2311,6 @@ final class HyperSettingsUi {
             if (mToggleAnimator != null) {
                 mToggleAnimator.cancel();
                 mToggleAnimator = null;
-            }
-        }
-
-        private void cancelPressAnimator() {
-            if (mPressAnimator != null) {
-                mPressAnimator.cancel();
-                mPressAnimator = null;
             }
         }
     }
@@ -2569,8 +2494,66 @@ final class HyperSettingsUi {
         }
     }
 
+    private abstract static class OneShotPreviewView extends PreviewView {
+        private final long mEffectDuration;
+        private ValueAnimator mEffectAnimator;
+        float mEffectProgress;
+        float mEffectBoost;
+
+        OneShotPreviewView(Context context, Palette palette, float stageHeightDp, long effectDuration) {
+            super(context, palette, stageHeightDp);
+            mEffectDuration = effectDuration;
+        }
+
+        abstract void rebuildShaders();
+
+        @Override
+        protected final void onGlowStyleChanged(boolean replayDemo) {
+            rebuildSparkle(mPalette);
+            rebuildShaders();
+            if (replayDemo && mEnabled) startEffect();
+        }
+
+        final void setPreviewEnabled(boolean enabled, boolean animate) {
+            setPreviewEnabled(enabled, animate, this::startEffect, this::cancelSecondaryAnimator);
+        }
+
+        private void startEffect() {
+            if (!ValueAnimator.areAnimatorsEnabled() || !isAttachedToWindow()) return;
+            cancelSecondaryAnimator();
+            mEffectAnimator = ValueAnimator.ofFloat(0f, 1f);
+            mEffectAnimator.setDuration(mEffectDuration);
+            mEffectAnimator.setInterpolator(HYPER_EASE);
+            mEffectAnimator.addUpdateListener(anim -> {
+                mEffectProgress = (float) anim.getAnimatedValue();
+                mEffectBoost = NebulaSummaryVisuals.smoothEnvelope(mEffectProgress, 0.24f);
+                invalidate();
+            });
+            mEffectAnimator.addListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    resetEffect();
+                    invalidate();
+                }
+            });
+            mEffectAnimator.start();
+        }
+
+        @Override
+        protected final void cancelSecondaryAnimator() {
+            if (mEffectAnimator != null) mEffectAnimator.cancel();
+            resetEffect();
+        }
+
+        private void resetEffect() {
+            mEffectAnimator = null;
+            mEffectProgress = 0f;
+            mEffectBoost = 0f;
+        }
+    }
+
     /** Shared Wave Wash & inline AI badge base for {@link SummaryPreviewView} and {@link RecapPreviewView}. */
-    private abstract static class WashPreviewView extends PreviewView {
+    private abstract static class WashPreviewView extends OneShotPreviewView {
         final Paint mBadgeTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Paint mGlintTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Paint mWavePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -2578,13 +2561,10 @@ final class HyperSettingsUi {
 
         LinearGradient badge, sparkleBadge, sheen, hairline;
         Shader wave;
-        float mWashProgress;
-        float mWashBoost;
-        private ValueAnimator mWashAnimator;
 
         WashPreviewView(Context context, Palette palette, float stageHeightDp) {
-            super(context, palette, stageHeightDp);
-            rebuildWashShaders();
+            super(context, palette, stageHeightDp, 780L);
+            rebuildShaders();
             mWavePaint.setStyle(Paint.Style.FILL);
             mBadgeTextPaint.setTypeface(typeface(600));
             mBadgeTextPaint.setTextSize(dpF(context, 9.2f));
@@ -2594,54 +2574,13 @@ final class HyperSettingsUi {
             mGlintTextPaint.setLetterSpacing(0.015f);
         }
 
-        private void rebuildWashShaders() {
+        @Override
+        final void rebuildShaders() {
             badge = NebulaSummaryVisuals.createHorizontalBadgeGradient(0, 1, mPalette.dark, mXiaoAiGlow);
             sparkleBadge = NebulaSummaryVisuals.createHorizontalBadgeGradient(0, 1, mPalette.dark, mXiaoAiGlow);
             sheen = NebulaSummaryVisuals.createGlintSheenGradient(1, mPalette.dark, mXiaoAiGlow);
             hairline = NebulaSummaryVisuals.createHairlineGradient(0, 1, mPalette.dark, mXiaoAiGlow);
             wave = NebulaSummaryVisuals.createFeatheredWaveShader(1, 0, 1, mPalette.dark, mXiaoAiGlow);
-        }
-
-        @Override
-        protected void onGlowStyleChanged(boolean replayDemo) {
-            rebuildSparkle(mPalette);
-            rebuildWashShaders();
-            if (replayDemo && mEnabled) {
-                startPreviewWash();
-            }
-        }
-
-        final void startPreviewWash() {
-            if (!ValueAnimator.areAnimatorsEnabled() || !isAttachedToWindow()) return;
-            cancelSecondaryAnimator();
-            mWashAnimator = ValueAnimator.ofFloat(0f, 1f);
-            mWashAnimator.setDuration(780L);
-            mWashAnimator.setInterpolator(HYPER_EASE);
-            mWashAnimator.addUpdateListener(anim -> {
-                mWashProgress = (float) anim.getAnimatedValue();
-                mWashBoost = NebulaSummaryVisuals.smoothEnvelope(mWashProgress, 0.24f);
-                invalidate();
-            });
-            mWashAnimator.addListener(new AnimatorListenerAdapter() {
-                @Override
-                public void onAnimationEnd(Animator animation) {
-                    mWashProgress = 0f;
-                    mWashBoost = 0f;
-                    mWashAnimator = null;
-                    invalidate();
-                }
-            });
-            mWashAnimator.start();
-        }
-
-        @Override
-        protected final void cancelSecondaryAnimator() {
-            if (mWashAnimator != null) {
-                mWashAnimator.cancel();
-                mWashAnimator = null;
-            }
-            mWashProgress = 0f;
-            mWashBoost = 0f;
         }
 
         final float drawInlineBadgePrefix(Canvas canvas, float textLeft, float lineMidY,
@@ -2652,14 +2591,14 @@ final class HyperSettingsUi {
             if (singleSparkle) {
                 sparkleW = NebulaSummaryVisuals.drawSingleSparkle(
                         canvas, textLeft, lineMidY, sparkleR, mPalette.dark, mXiaoAiGlow,
-                        s, mWashBoost,
+                        s, mEffectBoost,
                         line(sparkleBadge, textLeft, lineMidY - sparkleR,
                                 textLeft + NebulaSummaryVisuals.singleSparkleWidth(sparkleR), lineMidY + sparkleR),
                         mFillPaint, mSparklePath);
             } else {
                 sparkleW = NebulaSummaryVisuals.drawDualSparkle(
                         canvas, textLeft, lineMidY, sparkleR, mPalette.dark, mXiaoAiGlow,
-                        s, mWashBoost,
+                        s, mEffectBoost,
                         line(sparkleBadge, textLeft, lineMidY - sparkleR,
                                 textLeft + NebulaSummaryVisuals.dualSparkleWidth(sparkleR), lineMidY + sparkleR),
                         mFillPaint, mSparklePath);
@@ -2674,11 +2613,11 @@ final class HyperSettingsUi {
             canvas.drawText(label, labelX, labelBase, mBadgeTextPaint);
             mBadgeTextPaint.setShader(null);
 
-            if (mWashBoost > 0.01f) {
+            if (mEffectBoost > 0.01f) {
                 float sheenW = Math.max(dpF(getContext(), 18f), labelW * 0.7f);
-                float sheenLeft = (textLeft - sheenW) + (sparkleW + labelW + sheenW * 2f) * mWashProgress;
+                float sheenLeft = (textLeft - sheenW) + (sparkleW + labelW + sheenW * 2f) * mEffectProgress;
                 mGlintTextPaint.setShader(line(sheen, sheenLeft, 0, sheenLeft + sheenW, 0));
-                mGlintTextPaint.setAlpha(NebulaSummaryVisuals.clamp255(Math.round(255f * mWashBoost * s)));
+                mGlintTextPaint.setAlpha(NebulaSummaryVisuals.clamp255(Math.round(255f * mEffectBoost * s)));
                 canvas.drawText(label, labelX, labelBase, mGlintTextPaint);
                 mGlintTextPaint.setShader(null);
             }
@@ -2700,14 +2639,14 @@ final class HyperSettingsUi {
 
         final void drawPreviewWash(Canvas canvas, float textLeft, float textRight,
                 float zoneTop, float zoneBot, float s) {
-            if (s <= 0.10f || mWashBoost <= 0.01f) return;
+            if (s <= 0.10f || mEffectBoost <= 0.01f) return;
             float textMaxW = Math.max(0f, textRight - textLeft);
             float bandW = Math.max(dpF(getContext(), 44f), textMaxW * 0.38f);
-            float waveX = (textLeft - bandW * 0.35f) + (textMaxW + bandW * 0.7f) * mWashProgress;
+            float waveX = (textLeft - bandW * 0.35f) + (textMaxW + bandW * 0.7f) * mEffectProgress;
             NebulaSummaryVisuals.drawTiltedNebulaWave(
                     canvas, textLeft - dpF(getContext(), 2f), zoneTop,
                     textRight + dpF(getContext(), 2f), zoneBot,
-                    waveX, bandW, mWashBoost * s, mPalette.dark, wave, mShaderMatrix, mWavePaint);
+                    waveX, bandW, mEffectBoost * s, mPalette.dark, wave, mShaderMatrix, mWavePaint);
         }
     }
 
@@ -2726,10 +2665,6 @@ final class HyperSettingsUi {
             super(context, palette, 166f);
             mCountPaint.setTypeface(typeface(500));
             mCountPaint.setTextSize(dpF(context, 9.4f));
-        }
-
-        void setSummaryEnabled(boolean enabled, boolean animate) {
-            setPreviewEnabled(enabled, animate, this::startPreviewWash, this::cancelSecondaryAnimator);
         }
 
         @Override
@@ -2916,10 +2851,6 @@ final class HyperSettingsUi {
             super(context, palette, 166f);
         }
 
-        void setRecapEnabled(boolean enabled, boolean animate) {
-            setPreviewEnabled(enabled, animate, this::startPreviewWash, this::cancelSecondaryAnimator);
-        }
-
         @Override
         protected void onDraw(Canvas canvas) {
             float totalW = getWidth();
@@ -3030,7 +2961,7 @@ final class HyperSettingsUi {
      * Apple Intelligence-inspired unified merged card with internal hairlines, shared bottom
      * "[Apple Intelligence 7-lobe icon] 重要通知" Footer, and crisp perimeter-only dual-style glow.
      */
-    static final class PriorityPreviewView extends PreviewView {
+    static final class PriorityPreviewView extends OneShotPreviewView {
         private static final String PRIORITY_LABEL = "重要通知";
         private static final float[] RIM_STOPS = {0f, 0.25f, 0.50f, 0.75f, 1f};
         private static final float[] COMET_STOPS = {0f, 0.68f, 0.80f, 0.88f, 0.95f, 1f};
@@ -3043,12 +2974,9 @@ final class HyperSettingsUi {
         private final Paint mTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path mAppleLogoPath = new Path();
         private SweepGradient cardRim, aura, comet;
-        private float mShimmerProgress;
-        private float mShimmerBoost;
-        private ValueAnimator mShimmerAnimator;
 
         PriorityPreviewView(Context context, Palette palette) {
-            super(context, palette, 216f);
+            super(context, palette, 216f, 1250L);
             rebuildShaders();
             mStrokePaint.setStrokeJoin(Paint.Join.ROUND);
             mAuraPaint.setStyle(Paint.Style.STROKE);
@@ -3057,7 +2985,8 @@ final class HyperSettingsUi {
             mTextPaint.setTextSize(dpF(context, 9.8f));
         }
 
-        private void rebuildShaders() {
+        @Override
+        void rebuildShaders() {
             boolean dark = mPalette.dark;
             if (mXiaoAiGlow) {
                 int orange = dark ? 0xFFFF9E57 : GlowStyle.XIAOAI_LIGHT_ORANGE;
@@ -3088,52 +3017,6 @@ final class HyperSettingsUi {
                 comet = new SweepGradient(0, 0, new int[]{0, 0, withAlpha(cyan, .74f),
                         withAlpha(0xFFFFFFFF, .95f), withAlpha(violet, .72f), 0}, COMET_STOPS);
             }
-        }
-
-        @Override
-        protected void onGlowStyleChanged(boolean replayDemo) {
-            rebuildSparkle(mPalette);
-            rebuildShaders();
-            if (replayDemo && mEnabled) {
-                startPreviewShimmer();
-            }
-        }
-
-        void setPriorityEnabled(boolean enabled, boolean animate) {
-            setPreviewEnabled(enabled, animate, this::startPreviewShimmer, this::cancelSecondaryAnimator);
-        }
-
-        private void startPreviewShimmer() {
-            if (!ValueAnimator.areAnimatorsEnabled() || !isAttachedToWindow()) return;
-            cancelSecondaryAnimator();
-            mShimmerAnimator = ValueAnimator.ofFloat(0f, 1f);
-            mShimmerAnimator.setDuration(1250L);
-            mShimmerAnimator.setInterpolator(HYPER_EASE);
-            mShimmerAnimator.addUpdateListener(anim -> {
-                mShimmerProgress = (float) anim.getAnimatedValue();
-                mShimmerBoost = NebulaSummaryVisuals.smoothEnvelope(mShimmerProgress, 0.24f);
-                invalidate();
-            });
-            mShimmerAnimator.addListener(new AnimatorListenerAdapter() {
-                @Override
-                public void onAnimationEnd(Animator animation) {
-                    mShimmerProgress = 0f;
-                    mShimmerBoost = 0f;
-                    mShimmerAnimator = null;
-                    invalidate();
-                }
-            });
-            mShimmerAnimator.start();
-        }
-
-        @Override
-        protected void cancelSecondaryAnimator() {
-            if (mShimmerAnimator != null) {
-                mShimmerAnimator.cancel();
-                mShimmerAnimator = null;
-            }
-            mShimmerProgress = 0f;
-            mShimmerBoost = 0f;
         }
 
         @Override
@@ -3191,7 +3074,7 @@ final class HyperSettingsUi {
                 buildSquirclePath(mRect, cardRadius, mCardPath);
                 float cx = mRect.centerX();
                 float cy = mRect.centerY();
-                float rot = -28f + mShimmerProgress * 360f;
+                float rot = -28f + mEffectProgress * 360f;
 
                 // 1a. Crisp Figma-calibrated Gaussian-feathered outer halo purely outside card
                 int haloSaved = canvas.save();
@@ -3199,7 +3082,7 @@ final class HyperSettingsUi {
                 mAuraPaint.setShader(sweep(aura, cx, cy, rot));
                 float[] alphas = mPalette.dark ? AURA_ALPHAS_DARK : AURA_ALPHAS_LIGHT;
                 for (int i = 0; i < AURA_WIDTHS_DP.length; i++) {
-                    float a = alphas[i] * (1f + 0.45f * mShimmerBoost) * p;
+                    float a = alphas[i] * (1f + 0.45f * mEffectBoost) * p;
                     mAuraPaint.setStrokeWidth(dpF(getContext(), AURA_WIDTHS_DP[i]));
                     mAuraPaint.setAlpha(Math.min(255, Math.round(a * 255f)));
                     canvas.drawPath(mCardPath, mAuraPaint);
@@ -3241,11 +3124,11 @@ final class HyperSettingsUi {
                 ReduceInterruptions.drawAppleIntelMono(
                         canvas, lineL, footerCenterY - logoSize * 0.5f, logoSize,
                         mIconPaint, 1.85f, mAppleLogoPath);
-                if (mShimmerBoost > 0.01f) {
+                if (mEffectBoost > 0.01f) {
                     int glint = mXiaoAiGlow
                             ? (mPalette.dark ? 0xFFFFB28A : 0xFFE53882)
                             : (mPalette.dark ? 0xFF8BEAFF : 0xFF3D8BFF);
-                    mIconPaint.setColor(withAlpha(glint, 0.55f * mShimmerBoost * p));
+                    mIconPaint.setColor(withAlpha(glint, 0.55f * mEffectBoost * p));
                     ReduceInterruptions.drawAppleIntelMono(
                             canvas, lineL, footerCenterY - logoSize * 0.5f, logoSize,
                             mIconPaint, 2.0f, mAppleLogoPath);
@@ -3263,7 +3146,7 @@ final class HyperSettingsUi {
                 buildSquirclePath(mRect, Math.max(0f, cardRadius - rimInset), mCardPath);
                 float cx = mRect.centerX();
                 float cy = mRect.centerY();
-                float rot = -28f + mShimmerProgress * 360f;
+                float rot = -28f + mEffectProgress * 360f;
 
                 mStrokePaint.setAlpha(Math.round(255 * p));
                 mStrokePaint.setShader(sweep(cardRim, cx, cy, rot));
@@ -3275,9 +3158,9 @@ final class HyperSettingsUi {
                 mStrokePaint.setStrokeWidth(dpF(getContext(), 0.45f));
                 canvas.drawPath(mCardPath, mStrokePaint);
 
-                if (mShimmerBoost > 0.01f) {
-                    mStrokePaint.setAlpha(Math.round(255 * p * mShimmerBoost));
-                    mStrokePaint.setShader(sweep(comet, cx, cy, -110f + mShimmerProgress * 360f));
+                if (mEffectBoost > 0.01f) {
+                    mStrokePaint.setAlpha(Math.round(255 * p * mEffectBoost));
+                    mStrokePaint.setShader(sweep(comet, cx, cy, -110f + mEffectProgress * 360f));
                     mStrokePaint.setStrokeWidth(dpF(getContext(), 1.5f));
                     canvas.drawPath(mCardPath, mStrokePaint);
                 }
@@ -3793,7 +3676,7 @@ final class HyperSettingsUi {
      * fold and tuck into the native-style "推广通知" entrance bar with a mini app icon strip,
      * Nebula sparkle badge, rounded chevron, and a one-shot Nebula sheen sweep when toggled ON.
      */
-    static final class PromotionPreviewView extends PreviewView {
+    static final class PromotionPreviewView extends OneShotPreviewView {
         private static final String AD_TAG_LABEL = "推广";
 
         private final Paint mTagPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -3805,12 +3688,9 @@ final class HyperSettingsUi {
         private final LinearGradient divider;
         private LinearGradient dividerGlow, rim;
         private Shader wave;
-        private float mSweepProgress;
-        private float mSweepBoost;
-        private ValueAnimator mSweepAnimator;
 
         PromotionPreviewView(Context context, Palette palette) {
-            super(context, palette, 172f);
+            super(context, palette, 172f, 760L);
             divider = linear(null, 0, palette.dark ? 0x33FFFFFF : 0x1F000000, 0);
             rebuildShaders();
             mWavePaint.setStyle(Paint.Style.FILL);
@@ -3820,7 +3700,8 @@ final class HyperSettingsUi {
             mTitlePaint.setTextSize(dpF(context, 10.0f));
         }
 
-        private void rebuildShaders() {
+        @Override
+        void rebuildShaders() {
             boolean dark = mPalette.dark;
             if (mXiaoAiGlow) {
                 dividerGlow = linear(null, 0,
@@ -3836,52 +3717,6 @@ final class HyperSettingsUi {
                         withAlpha(mPalette.previewNebulaAzure, .56f), withAlpha(mPalette.previewNebulaViolet, .64f));
             }
             wave = NebulaSummaryVisuals.createFeatheredWaveShader(1, 0, 1, dark, mXiaoAiGlow);
-        }
-
-        @Override
-        protected void onGlowStyleChanged(boolean replayDemo) {
-            rebuildSparkle(mPalette);
-            rebuildShaders();
-            if (replayDemo && mEnabled) {
-                startPreviewSweep();
-            }
-        }
-
-        void setPromotionEnabled(boolean enabled, boolean animate) {
-            setPreviewEnabled(enabled, animate, this::startPreviewSweep, this::cancelSecondaryAnimator);
-        }
-
-        private void startPreviewSweep() {
-            if (!ValueAnimator.areAnimatorsEnabled() || !isAttachedToWindow()) return;
-            cancelSecondaryAnimator();
-            mSweepAnimator = ValueAnimator.ofFloat(0f, 1f);
-            mSweepAnimator.setDuration(760L);
-            mSweepAnimator.setInterpolator(HYPER_EASE);
-            mSweepAnimator.addUpdateListener(anim -> {
-                mSweepProgress = (float) anim.getAnimatedValue();
-                mSweepBoost = NebulaSummaryVisuals.smoothEnvelope(mSweepProgress, 0.24f);
-                invalidate();
-            });
-            mSweepAnimator.addListener(new AnimatorListenerAdapter() {
-                @Override
-                public void onAnimationEnd(Animator animation) {
-                    mSweepProgress = 0f;
-                    mSweepBoost = 0f;
-                    mSweepAnimator = null;
-                    invalidate();
-                }
-            });
-            mSweepAnimator.start();
-        }
-
-        @Override
-        protected void cancelSecondaryAnimator() {
-            if (mSweepAnimator != null) {
-                mSweepAnimator.cancel();
-                mSweepAnimator = null;
-            }
-            mSweepProgress = 0f;
-            mSweepBoost = 0f;
         }
 
         @Override
@@ -3936,14 +3771,14 @@ final class HyperSettingsUi {
                 float divInset = dpF(getContext(), 16f);
                 float dl = left + divInset;
                 float dr = right - divInset;
-                mStrokePaint.setAlpha(Math.round(255 * p * (1 - mSweepBoost)));
+                mStrokePaint.setAlpha(Math.round(255 * p * (1 - mEffectBoost)));
                 mStrokePaint.setStrokeCap(Paint.Cap.ROUND);
                 mStrokePaint.setStrokeWidth(dpF(getContext(), 0.75f));
                 mStrokePaint.setShader(line(divider, dl, divY, dr, divY));
                 canvas.drawLine(dl, divY, dr, divY, mStrokePaint);
-                if (mSweepBoost > 0) {
+                if (mEffectBoost > 0) {
                     mStrokePaint.setShader(line(dividerGlow, dl, divY, dr, divY));
-                    mStrokePaint.setAlpha(Math.round(255 * p * mSweepBoost));
+                    mStrokePaint.setAlpha(Math.round(255 * p * mEffectBoost));
                     canvas.drawLine(dl, divY, dr, divY, mStrokePaint);
                 }
                 mStrokePaint.setShader(null);
@@ -4081,9 +3916,9 @@ final class HyperSettingsUi {
 
             mStrokePaint.setAlpha(255);
             mStrokePaint.setStrokeWidth(dpF(getContext(), 0.85f));
-            if (mSweepBoost > 0.02f) {
+            if (mEffectBoost > 0.02f) {
                 mStrokePaint.setShader(line(rim, left, top, right, bottom));
-                mStrokePaint.setAlpha(Math.round(255 * (.21875f + .78125f * mSweepBoost) * alpha));
+                mStrokePaint.setAlpha(Math.round(255 * (.21875f + .78125f * mEffectBoost) * alpha));
             } else {
                 mStrokePaint.setShader(null);
                 mStrokePaint.setColor(withAlpha(mPalette.previewStageBorder, alpha * 1.25f));
@@ -4103,7 +3938,7 @@ final class HyperSettingsUi {
             canvas.drawPath(mIconPath, mFillPaint);
 
             drawGradientSparkle(canvas, iconLeft + iconSize * 0.5f, cy,
-                    dpF(getContext(), 4.3f), alpha, mSweepBoost * 0.7f);
+                    dpF(getContext(), 4.3f), alpha, mEffectBoost * 0.7f);
 
             float labelX = iconLeft + iconSize + dpF(getContext(), 8.5f);
             mTitlePaint.setColor(withAlpha(mPalette.textPrimary, alpha * 0.92f));
@@ -4136,15 +3971,15 @@ final class HyperSettingsUi {
             drawMiniAppIcon(canvas, mini1Left, miniTop, miniSize, miniRadius, alpha, true);
             drawMiniAppIcon(canvas, mini2Left, miniTop, miniSize, miniRadius, alpha, false);
 
-            if (mSweepBoost > 0.01f) {
+            if (mEffectBoost > 0.01f) {
                 float barW = right - left;
                 float bandW = Math.max(dpF(getContext(), 48f), barW * 0.36f);
-                float waveX = (left - bandW * 0.35f) + (barW + bandW * 0.7f) * mSweepProgress;
+                float waveX = (left - bandW * 0.35f) + (barW + bandW * 0.7f) * mEffectProgress;
                 int saved = canvas.save();
                 canvas.clipPath(mCardPath);
                 NebulaSummaryVisuals.drawTiltedNebulaWave(
                         canvas, left, top, right, bottom,
-                        waveX, bandW, mSweepBoost * alpha * 0.78f,
+                        waveX, bandW, mEffectBoost * alpha * 0.78f,
                         mPalette.dark, wave, mShaderMatrix, mWavePaint);
                 canvas.restoreToCount(saved);
             }

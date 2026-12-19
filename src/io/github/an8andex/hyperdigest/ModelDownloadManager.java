@@ -8,7 +8,6 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -63,7 +62,6 @@ final class ModelDownloadManager {
         final int completedFiles;
         final int totalFiles;
         final long speedBytesPerSec;
-        final String currentFile;
         final String errorMessage;
         final String source;
 
@@ -75,7 +73,6 @@ final class ModelDownloadManager {
                 int completedFiles,
                 int totalFiles,
                 long speedBytesPerSec,
-                String currentFile,
                 String errorMessage,
                 String source) {
             this.modelId = modelId;
@@ -85,7 +82,6 @@ final class ModelDownloadManager {
             this.completedFiles = completedFiles;
             this.totalFiles = totalFiles;
             this.speedBytesPerSec = speedBytesPerSec;
-            this.currentFile = currentFile;
             this.errorMessage = errorMessage;
             this.source = source;
         }
@@ -144,6 +140,7 @@ final class ModelDownloadManager {
     private volatile HttpURLConnection mCurrentConn;
     private volatile String mLastCompletionNotice;
     private volatile boolean mImporting;
+    private final Object mInstallLock = new Object();
 
     boolean isImporting() {
         return mImporting;
@@ -173,6 +170,9 @@ final class ModelDownloadManager {
             for (String retired : List.of("qwen3-0.6b-mnn", "qwen3-1.7b-mnn", "qwen3-4b-mnn")) {
                 ModelCatalog.deleteRecursively(new File(root, "." + retired + ".downloading"));
             }
+            synchronized (mInstallLock) {
+                cleanupInterruptedOperations(root);
+            }
         }, "LocalAiNotif-retired-downloads").start();
     }
 
@@ -196,9 +196,9 @@ final class ModelDownloadManager {
                 && ModelCatalog.hasPartialStaging(mAppContext, spec)) {
             long partial = ModelCatalog.directorySizeBytes(ModelCatalog.stagingDir(mAppContext, spec));
             return new Snapshot(modelId, State.PAUSED, partial, spec.estimatedSizeBytes,
-                    0, 0, 0L, null, null, null);
+                    0, 0, 0L, null, null);
         }
-        return new Snapshot(modelId, State.IDLE, 0L, 0L, 0, 0, 0L, null, null, null);
+        return new Snapshot(modelId, State.IDLE, 0L, 0L, 0, 0, 0L, null, null);
     }
 
     synchronized Snapshot getActiveSnapshot() {
@@ -276,7 +276,6 @@ final class ModelDownloadManager {
                 0,
                 0,
                 0L,
-                "正在获取文件清单…",
                 null,
                 resolvedSource));
 
@@ -306,27 +305,63 @@ final class ModelDownloadManager {
         if (modelId == null) return;
         HttpURLConnection connToAbort = null;
         boolean wasActive;
+        File discarded = null;
         synchronized (this) {
             wasActive = modelId.equals(mActiveModelId) && mWorkerThread != null && mWorkerThread.isAlive();
             if (wasActive) {
                 mCancelRequested = true;
                 connToAbort = mCurrentConn;
             } else {
-                mSnapshots.put(modelId, new Snapshot(modelId, State.IDLE, 0L, 0L, 0, 0, 0L, null, null, null));
+                mSnapshots.put(modelId, new Snapshot(modelId, State.IDLE, 0L, 0L, 0, 0, 0L, null, null));
+                ModelCatalog.ModelSpec spec = ModelCatalog.findById(modelId);
+                // Detach staging while holding the lock so a restarted download never shares it.
+                if (spec != null) discarded = detachStaging(ModelCatalog.stagingDir(mAppContext, spec));
             }
         }
         if (connToAbort != null) {
             abortConnectionAsync(connToAbort);
         }
         if (!wasActive) {
-            ModelCatalog.ModelSpec spec = ModelCatalog.findById(modelId);
-            if (spec != null) {
+            if (discarded != null) {
+                File dir = discarded;
                 new Thread(() -> {
-                    ModelCatalog.deleteRecursively(ModelCatalog.stagingDir(mAppContext, spec));
+                    ModelCatalog.deleteRecursively(dir);
                     notifyListeners();
                 }, "LocalAiNotif-clean").start();
             } else {
                 notifyListeners();
+            }
+        }
+    }
+
+    private static final String TRASH_INFIX = ".trash-";
+    private static final String REPLACED_SUFFIX = ".replaced";
+
+    /** Renames staging to a unique trash directory; if rename fails, deletes synchronously under lock. */
+    private static File detachStaging(File staging) {
+        if (!staging.exists()) return null;
+        File trash = new File(staging.getParentFile(), staging.getName() + TRASH_INFIX + System.nanoTime());
+        if (staging.renameTo(trash)) return trash;
+        ModelCatalog.deleteRecursively(staging);
+        return null;
+    }
+
+    private static File replacedBackupDir(File target) {
+        return new File(target.getParentFile(), "." + target.getName() + REPLACED_SUFFIX);
+    }
+
+    /** Removes cancelled staging leftovers and restores a model left mid-replacement by a crash. */
+    private static void cleanupInterruptedOperations(File root) {
+        File[] children = root.listFiles();
+        if (children == null) return;
+        for (File child : children) {
+            String name = child.getName();
+            if (!name.startsWith(".") || !child.isDirectory()) continue;
+            if (name.contains(TRASH_INFIX)) {
+                ModelCatalog.deleteRecursively(child);
+            } else if (name.endsWith(REPLACED_SUFFIX)) {
+                File target = new File(root, name.substring(1, name.length() - REPLACED_SUFFIX.length()));
+                if (target.exists() || !child.renameTo(target)) ModelCatalog.deleteRecursively(child);
             }
         }
     }
@@ -399,7 +434,7 @@ final class ModelDownloadManager {
 
             updateSnapshot(new Snapshot(
                     spec.id, State.DOWNLOADING, alreadyDone, totalBytes,
-                    completedFiles, totalFiles, 0L, null, null, source));
+                    completedFiles, totalFiles, 0L, null, source));
 
             long downloadedSoFar = 0L;
             completedFiles = 0;
@@ -453,8 +488,7 @@ final class ModelDownloadManager {
                                 lastPublishMs[0] = nowMs;
                                 updateSnapshot(new Snapshot(
                                         spec.id, State.DOWNLOADING, totalNow, expectedTotal,
-                                        filesDoneNow, totalCount, smoothedSpeed[0],
-                                        rf.path, null, source));
+                                        filesDoneNow, totalCount, smoothedSpeed[0], null, source));
                             }
                         });
 
@@ -473,13 +507,13 @@ final class ModelDownloadManager {
                 completedFiles++;
                 updateSnapshot(new Snapshot(
                         spec.id, State.DOWNLOADING, downloadedSoFar, totalBytes,
-                        completedFiles, totalFiles, smoothedSpeed[0], rf.path, null, source));
+                        completedFiles, totalFiles, smoothedSpeed[0], null, source));
             }
 
             checkInterrupted();
             updateSnapshot(new Snapshot(
                     spec.id, State.VERIFYING, totalBytes, totalBytes,
-                    totalFiles, totalFiles, 0L, "正在校验模型文件完整性…", null, source));
+                    totalFiles, totalFiles, 0L, null, source));
 
             for (RemoteFile rf : files) {
                 checkInterrupted();
@@ -501,14 +535,30 @@ final class ModelDownloadManager {
                 throw new DownloadException("下载目录缺少有效的 config.json 或模型图文件");
             }
 
-            // Atomically replace target directory
-            if (target.exists()) {
-                // Ensure inference process releases handles if replacing active model
-                callResetEngineIfNeeded(target);
-                ModelCatalog.deleteRecursively(target);
+            // Swap directories through a backup so a failed rename restores the previous model.
+            File replacedBackup = null;
+            synchronized (mInstallLock) {
+                if (target.exists()) {
+                    // Ensure inference process releases handles if replacing active model
+                    callResetEngineIfNeeded(target);
+                    File backup = replacedBackupDir(target);
+                    ModelCatalog.deleteRecursively(backup);
+                    if (!target.renameTo(backup)) {
+                        throw new DownloadException("无法替换旧模型，请重试");
+                    }
+                    if (!staging.renameTo(target)) {
+                        if (!backup.renameTo(target)) {
+                            DiagnosticLog.e(TAG, "Failed to restore previous model after install failure: " + target);
+                        }
+                        throw new DownloadException("安装模型到私有目录失败，请重试");
+                    }
+                    replacedBackup = backup;
+                } else if (!staging.renameTo(target)) {
+                    throw new DownloadException("安装模型到私有目录失败，请重试");
+                }
             }
-            if (!staging.renameTo(target)) {
-                throw new DownloadException("安装模型到私有目录失败，请重试");
+            if (replacedBackup != null) {
+                ModelCatalog.deleteRecursively(replacedBackup);
             }
 
             boolean autoActivated = activateIfNoReadyModel(target);
@@ -519,7 +569,7 @@ final class ModelDownloadManager {
 
             synchronized (this) {
                 mSnapshots.put(spec.id, new Snapshot(
-                        spec.id, State.IDLE, 0L, 0L, 0, 0, 0L, null, null, source));
+                        spec.id, State.IDLE, 0L, 0L, 0, 0, 0L, null, source));
                 if (spec.id.equals(mActiveModelId)) {
                     mActiveModelId = null;
                 }
@@ -531,7 +581,7 @@ final class ModelDownloadManager {
             synchronized (this) {
                 mSnapshots.put(spec.id, new Snapshot(
                         spec.id, State.PAUSED, currentPartial, totalBytes,
-                        completedFiles, totalFiles, 0L, null, null, source));
+                        completedFiles, totalFiles, 0L, null, source));
                 if (spec.id.equals(mActiveModelId)) {
                     mActiveModelId = null;
                 }
@@ -542,7 +592,7 @@ final class ModelDownloadManager {
             ModelCatalog.deleteRecursively(staging);
             synchronized (this) {
                 mSnapshots.put(spec.id, new Snapshot(
-                        spec.id, State.IDLE, 0L, 0L, 0, 0, 0L, null, null, source));
+                        spec.id, State.IDLE, 0L, 0L, 0, 0, 0L, null, source));
                 if (spec.id.equals(mActiveModelId)) {
                     mActiveModelId = null;
                 }
@@ -558,7 +608,7 @@ final class ModelDownloadManager {
             synchronized (this) {
                 mSnapshots.put(spec.id, new Snapshot(
                         spec.id, State.FAILED, currentPartial, totalBytes,
-                        completedFiles, totalFiles, 0L, null, msg, source));
+                        completedFiles, totalFiles, 0L, msg, source));
                 if (spec.id.equals(mActiveModelId)) {
                     mActiveModelId = null;
                 }
@@ -610,18 +660,19 @@ final class ModelDownloadManager {
             }
             boolean append;
             String contentRange = conn.getHeaderField("Content-Range");
-            if (code == HttpURLConnection.HTTP_PARTIAL && useRange) {
-                append = true;
-            } else if (code == HttpURLConnection.HTTP_OK
-                    && useRange
+            // A resumed body is only appendable when the server confirms it starts at our offset.
+            boolean rangeMatches = useRange
                     && contentRange != null
-                    && contentRange.startsWith("bytes " + existing + "-")) {
+                    && contentRange.trim().toLowerCase(Locale.ROOT).startsWith("bytes " + existing + "-");
+            if ((code == HttpURLConnection.HTTP_PARTIAL || code == HttpURLConnection.HTTP_OK) && rangeMatches) {
                 append = true;
-            } else if (code == HttpURLConnection.HTTP_OK && contentRange == null) {
+            } else if (code == HttpURLConnection.HTTP_OK && (!useRange || contentRange == null)) {
                 append = false;
                 existing = 0L;
-            } else if (code == HttpURLConnection.HTTP_OK && useRange) {
-                // Unexpected partial Content-Range offset; restart cleanly without Range header.
+            } else if ((code == HttpURLConnection.HTTP_OK || code == HttpURLConnection.HTTP_PARTIAL) && useRange) {
+                // Missing or unexpected Content-Range offset; restart cleanly without Range header.
+                DiagnosticLog.w(TAG, "Resume offset mismatch for " + rf.path + " (HTTP " + code
+                        + ", Content-Range=" + contentRange + "); restarting file");
                 conn.disconnect();
                 partFile.delete();
                 existing = 0L;

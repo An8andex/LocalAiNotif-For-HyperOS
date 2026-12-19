@@ -909,7 +909,6 @@ final class PriorityShadeRevealAnimator {
 
         private Phase phase = Phase.IDLE_CLOSED;
         private boolean panelAppeared;
-        private boolean tracking;
         private boolean unlockedShade = true;
         private boolean hasPriority;
         private boolean animatorsEnabled = true;
@@ -979,7 +978,6 @@ final class PriorityShadeRevealAnimator {
         void onVisibleChanged(boolean visible, long nowMs) {
             if (!visible) {
                 panelAppeared = false;
-                tracking = false;
                 settledFromLayeredReveal = false;
                 closedFromMidReveal = false;
                 appearStartMs = 0L;
@@ -1057,7 +1055,6 @@ final class PriorityShadeRevealAnimator {
 
         void onExpandHeightChanged(float expandHeight, float expandThresh,
                                    boolean isTracking, boolean animate, long nowMs) {
-            tracking = isTracking;
             if (!isEligible()) return;
             if (!animate) {
                 if (panelAppeared) {
@@ -1077,7 +1074,6 @@ final class PriorityShadeRevealAnimator {
         }
 
         void onExpandFinish(long nowMs) {
-            tracking = false;
             if (phase == Phase.DRAGGING_HIDDEN && panelAppeared && isEligible()) {
                 commitReveal(nowMs);
             }

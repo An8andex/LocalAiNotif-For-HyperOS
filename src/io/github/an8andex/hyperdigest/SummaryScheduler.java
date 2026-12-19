@@ -1,9 +1,7 @@
 package io.github.an8andex.hyperdigest;
 
 import android.app.AlarmManager;
-import android.content.BroadcastReceiver;
 import android.content.Context;
-import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.PowerManager;
@@ -12,13 +10,15 @@ import android.os.SystemClock;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 
-final class SummaryScheduler extends BroadcastReceiver implements AlarmManager.OnAlarmListener {
+final class SummaryScheduler implements AlarmManager.OnAlarmListener {
     private final Handler handler;
     private final AlarmManager alarms;
     private final PowerManager power;
     private final Supplier<Bundle> config;
     private final IntFunction<Runnable> prepareDispatch;
     private long readySince = -1;
+    private volatile boolean disposed;
+    private boolean alarmArmed;
 
     SummaryScheduler(Context context, Handler handler, Supplier<Bundle> config,
             IntFunction<Runnable> prepareDispatch) {
@@ -30,20 +30,33 @@ final class SummaryScheduler extends BroadcastReceiver implements AlarmManager.O
     }
 
     void refresh() {
-        handler.post(this::schedule);
+        if (!disposed) handler.post(this::schedule);
     }
 
-    @Override
-    public void onReceive(Context context, Intent intent) {
-        refresh();
+    void shutdown() {
+        disposed = true;
+        cancelAlarmIfArmed();
     }
 
     @Override
     public void onAlarm() {
+        synchronized (this) {
+            alarmArmed = false;
+        }
         schedule();
     }
 
+    private synchronized void cancelAlarmIfArmed() {
+        if (!alarmArmed) return;
+        alarmArmed = false;
+        try {
+            alarms.cancel(this);
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void schedule() {
+        if (disposed) return;
         Bundle settings = config.get();
         if (settings == null) settings = new Bundle();
         boolean screenOn = settings.getBoolean(Config.KEY_SUMMARIZE_SCREEN_ON,
@@ -53,9 +66,9 @@ final class SummaryScheduler extends BroadcastReceiver implements AlarmManager.O
         long waitMillis = Math.max(0, settings.getInt(Config.KEY_WAIT_SECONDS,
                 Config.DEFAULT_WAIT_SECONDS)) * 1000L;
 
-        alarms.cancel(this);
+        cancelAlarmIfArmed();
         Runnable dispatch = prepareDispatch.apply(threshold);
-        if (dispatch == null || (!screenOn && power.isInteractive())) {
+        if (disposed || dispatch == null || (!screenOn && power.isInteractive())) {
             readySince = -1;
             return;
         }
@@ -67,8 +80,14 @@ final class SummaryScheduler extends BroadcastReceiver implements AlarmManager.O
             readySince = -1;
             dispatch.run();
         } else {
-            alarms.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, due,
-                    "LocalAiNotif", this, handler);
+            armAlarm(due);
         }
+    }
+
+    // Serialize registration with teardown, keeping notification collection outside the lock.
+    private synchronized void armAlarm(long due) {
+        if (disposed) return;
+        alarms.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, due, "LocalAiNotif", this, handler);
+        alarmArmed = true;
     }
 }

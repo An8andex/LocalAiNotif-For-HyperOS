@@ -4,7 +4,6 @@ import android.app.Service;
 import android.content.Intent;
 import android.os.Binder;
 import android.os.IBinder;
-import android.util.Log;
 
 /**
  * Silent keep-alive service running in the {@code :inference} process.
@@ -27,12 +26,6 @@ public final class ModelKeepAliveService extends Service {
         InferenceProvider.markSystemServerActive();
         InferenceProvider.triggerPreloadIfEnabled();
         return mBinder;
-    }
-
-    @Override
-    public void onRebind(Intent intent) {
-        InferenceProvider.markSystemServerActive();
-        InferenceProvider.triggerPreloadIfEnabled();
     }
 
     @Override

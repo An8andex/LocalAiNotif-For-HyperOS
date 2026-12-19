@@ -2,4 +2,4 @@ minApiVersion=102
 targetApiVersion=102
 exceptionMode=protective
 staticScope=true
-autoHotReload=false
+autoHotReload=true

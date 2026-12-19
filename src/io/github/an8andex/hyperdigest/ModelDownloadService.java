@@ -9,7 +9,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.IBinder;
-import android.util.Log;
 
 /**
  * Foreground data-sync service keeping 1–2.4 GB MNN model downloads alive in the background

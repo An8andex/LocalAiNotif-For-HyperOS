@@ -15,7 +15,6 @@ import android.graphics.RectF;
 import android.graphics.RuntimeShader;
 import android.graphics.SweepGradient;
 import android.os.SystemClock;
-import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -176,7 +175,6 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
     private Method getChildrenContainerMethod;
     private Method getPrivateLayoutMethod;
     private Method getRowInjectorMethod;
-    private Method getParentRowMethod;
     private Field injectorStackingProgressField;
 
     private final Paint dividerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1994,10 +1992,6 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
         getChildrenContainerMethod = ModuleMain.findMethod(cls, "getChildrenContainer");
         getPrivateLayoutMethod = ModuleMain.findMethod(cls, "getPrivateLayout");
         getRowInjectorMethod = ModuleMain.findMethod(cls, "getInjector");
-        getParentRowMethod = ModuleMain.findMethod(cls, "getParentRow");
-        if (getParentRowMethod == null) {
-            getParentRowMethod = ModuleMain.findMethod(cls, "getNotificationParent");
-        }
         sGetViewSuperTranslationZMethod = ModuleMain.findMethod(cls, "getSuperTranslationZ");
         sSetViewSuperTranslationZMethod = ModuleMain.findMethod(cls, "setSuperTranslationZ", float.class);
         sGetViewSuperTranslationXMethod = ModuleMain.findMethod(cls, "getSuperTranslationX");

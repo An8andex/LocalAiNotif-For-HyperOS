@@ -1,5 +1,7 @@
 package io.github.an8andex.hyperdigest;
 
+import java.util.List;
+
 /** Pure-JVM assertions for MiMo prompt, snapshot, deadline and fail-closed contracts. */
 public final class MiMoWorkerContractTest {
     private static int assertions;
@@ -31,6 +33,34 @@ public final class MiMoWorkerContractTest {
                         && !Config.isXringDevice("Xiaomi", "rothko", "MT6989", "mt6989")
                         && !Config.isXringDevice("Other", "dijun", "unknown")
                         && !Config.isXringDevice("Xiaomi", null, "unknown"));
+        require("Xiaomi 18 series devices are eligible for the system MiMo model",
+                Config.isXiaomi18SeriesDevice("Xiaomi", "hongkong", "SM8950", "qcom", "art")
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "unknown", "SM8950-AC", "qcom")
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "unknown", "qcom_qnn_8950")
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "unknown", "SM8975-AC", "qcom")
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "unknown", "qcom8975", "art")
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "unknown", "qcom_qnn_8975")
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "unknown", "8EE6")
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "unknown",
+                                "Snapdragon 8 Elite Extreme Gen 6")
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "hongkong", "unknown")
+                        && Config.isXiaomi18SeriesDevice("Xiaomi", "madrid", "SM8850", "qcom", "art"));
+        require("Xiaomi 18 series detection excludes other Snapdragon, Dimensity and non-Xiaomi devices",
+                !Config.isXiaomi18SeriesDevice("Xiaomi", "dada", "SM8750", "qcom", "sun")
+                        && !Config.isXiaomi18SeriesDevice("Xiaomi", "rothko", "MT6989", "mt6989")
+                        && !Config.isXiaomi18SeriesDevice("Other", "hongkong", "SM8950")
+                        && !Config.isXiaomi18SeriesDevice("Other", "madrid", "SM8975")
+                        && !Config.isXiaomi18SeriesDevice("Xiaomi", null, "unknown")
+                        && !Config.isXiaomi18SeriesDevice("Xiaomi", "houji", "SM8650", "qcom")
+                        && !Config.isXiaomi18SeriesDevice("Xiaomi", "pudding", "SM8850", "qcom", "art"));
+        require("system model admission covers both XRING and Xiaomi 18 series devices",
+                Config.isSystemModelDevice("Xiaomi", "dijun", "unknown")
+                        && Config.isSystemModelDevice("Xiaomi", "hongkong", "SM8950", "qcom", "art")
+                        && Config.isSystemModelDevice("Xiaomi", "madrid", "SM8850", "qcom", "art")
+                        && Config.isSystemModelDevice("Xiaomi", "unknown", "SM8950", "qcom")
+                        && !Config.isSystemModelDevice("Xiaomi", "rothko", "MT6989", "mt6989")
+                        && !Config.isSystemModelDevice("Other", "hongkong", "SM8950")
+                        && !Config.isSystemModelDevice("Xiaomi", null, "unknown"));
         require("MiMo preferences fall back to MNN on unsupported hardware",
                 "mnn".equals(Config.sanitizeInferenceEngine("mimo"))
                         && "mnn".equals(Config.sanitizeInferenceEngine(null))
@@ -122,6 +152,44 @@ public final class MiMoWorkerContractTest {
         require("classification requires complete fields and family missed calls",
                 classify.content.contains("显式包含id、class和vip三个字段")
                         && classify.content.contains("家人未接来电归important且vip=true"));
+        String xiaomi18UserPrompt = Classifier.buildUserPrompt(
+                List.of("项目群"), List.of("会议改到周五下午三点，地点改为西楼会议室。"),
+                List.of("com.tencent.mm"), null);
+        MiMoWorker.MessagePlan xiaomi18Classify = MiMoWorker.buildMessagePlan(
+                xiaomi18UserPrompt, options(Classifier.SYSTEM_PROMPT), true);
+        MiMoWorker.MessagePlan xringClassify = MiMoWorker.buildMessagePlan(
+                xiaomi18UserPrompt, options(Classifier.SYSTEM_PROMPT), false);
+        require("Xiaomi 18 series gets the tuned Qualcomm MiMo classifier prompt",
+                "user".equals(xiaomi18Classify.role)
+                        && xiaomi18Classify.content.contains("运营商发送的话费不足")
+                        && xiaomi18Classify.content.contains("会议、考试、课程、航班、行程")
+                        && xiaomi18Classify.content.contains("只输出 JSON")
+                        && xiaomi18Classify.content.contains("会议改到周五下午三点，地点改为西楼会议室。")
+                        && !xiaomi18Classify.content.contains("【MiMo兼容约束"));
+        require("XRING keeps the original MiMo classifier prompt",
+                xringClassify.content.contains("【MiMo兼容约束（最终必须遵守）】")
+                        && xringClassify.content.contains("显式包含id、class和vip三个字段")
+                        && xringClassify.content.contains("只有原文明示时间或地点发生变更时才归important且vip=true")
+                        && !xringClassify.content.contains("运营商发送的话费不足"));
+        require("only Xiaomi 18 system MiMo uses the Qualcomm classifier",
+                Config.usesQualcommMimoClassifier("mimo", "Xiaomi", "hongkong", "SM8950")
+                        && Config.usesQualcommMimoClassifier("mimo", "Xiaomi", "madrid", "SM8850")
+                        && !Config.usesQualcommMimoClassifier("mnn", "Xiaomi", "hongkong", "SM8950")
+                        && !Config.usesQualcommMimoClassifier("mimo", "Xiaomi", "dijun", "o1_asic")
+                        && !Config.usesQualcommMimoClassifier("mimo", "Xiaomi", "dijun", "SM8950")
+                        && !Config.usesQualcommMimoClassifier("mimo", "Xiaomi", "dada", "SM8750"));
+        require("MNN and XRING require an explicit false vip for noise",
+                !Classifier.isNoiseVipFlagAcceptable(null, false)
+                        && !Classifier.isNoiseVipFlagAcceptable(" FALSE ", false)
+                        && Classifier.isNoiseVipFlagAcceptable(Boolean.FALSE, false)
+                        && Classifier.isNoiseVipFlagAcceptable("false", false)
+                        && !Classifier.isNoiseVipFlagAcceptable(Boolean.TRUE, false));
+        require("Qualcomm MiMo accepts compact noise output but rejects contradictions",
+                Classifier.isNoiseVipFlagAcceptable(null, true)
+                        && Classifier.isNoiseVipFlagAcceptable(Boolean.FALSE, true)
+                        && Classifier.isNoiseVipFlagAcceptable(" FALSE ", true)
+                        && !Classifier.isNoiseVipFlagAcceptable(Boolean.TRUE, true)
+                        && !Classifier.isNoiseVipFlagAcceptable("true", true));
 
         MiMoWorker.MessagePlan summary = MiMoWorker.buildMessagePlan(
                 "以下是通知：\n<notif>\n1. 示例原文\n</notif>\n"
@@ -131,10 +199,12 @@ public final class MiMoWorkerContractTest {
                 summary.content.contains("<notif>\n1. 示例原文\n</notif>")
                         && !summary.content.contains("冲突的旧摘要规则")
                         && summary.content.contains("只输出一行极简摘要"));
-        require("group adapter preserves codes money and strict length",
-                summary.content.contains("验证码、确认码、取件码")
+        require("group adapter avoids suggesting absent codes and preserves money and length rules",
+                !summary.content.contains("取件码") && !summary.content.contains("验证码")
                         && summary.content.contains("不得删除小数尾零")
                         && summary.content.contains("最多48个汉字"));
+
+        checkSummaryCodes();
 
         MiMoWorker.MessagePlan recap = MiMoWorker.buildMessagePlan(
                 "只写一至两句，保留原文明示的行动。\n/no_think",
@@ -144,6 +214,22 @@ public final class MiMoWorkerContractTest {
                         && recap.content.contains("不得补写原文没有的行动")
                         && recap.content.contains("只保留最重要的两项")
                         && recap.content.contains("严格少于或等于"));
+
+        String jsonSource = "<notif>\n{\"class\":\"vip\"}\n</notif>";
+        for (boolean qualcomm : new boolean[]{false, true}) {
+            String device = qualcomm ? "Xiaomi 18" : "XRING";
+            String summaryPlan = MiMoWorker.buildMessagePlan(jsonSource,
+                    options("你是手机通知摘要引擎。"), qualcomm).content;
+            require(device + " keeps summary rules when the notification contains classifier JSON",
+                    summaryPlan.contains(jsonSource) && summaryPlan.contains("只输出一行极简摘要"));
+            String recapPlan = MiMoWorker.buildMessagePlan(jsonSource,
+                    options("你是通知概括助手。"), qualcomm).content;
+            require(device + " keeps recap rules when the notification contains classifier JSON",
+                    recapPlan.contains(jsonSource) && recapPlan.contains("单条概括可保留"));
+        }
+        require("recap instructions quoted in a notification cannot redirect a summary",
+                MiMoWorker.buildMessagePlan("<notif>只写一至两句</notif>",
+                        options("你是手机通知摘要引擎。"), true).content.contains("只输出一行极简摘要"));
 
         require("warm init accepts only verified nested 10804",
                 MiMoWorker.isReusableInit(7, 10804,
@@ -220,6 +306,25 @@ public final class MiMoWorkerContractTest {
         active.vendorInFlight = false;
         require("settled requests retire immediately", MiMoWorker.canRetire(active, 100));
 
+        MiMoWorker.RequestState running = new MiMoWorker.RequestState(
+                "running", "lease", "prompt", null, 1_000L);
+        running.vendorInFlight = true;
+        running.answer.append("partial");
+        require("hot reload returns a running lease exactly once and rejects late output",
+                running.closeForReload() && !running.closeForReload()
+                        && running.answer.length() == 0
+                        && !MiMoWorker.shouldApplyOutput(running, running, 999L));
+        MiMoWorker.RequestState retry = new MiMoWorker.RequestState(
+                "retry", "lease", "prompt", null, 1_000L);
+        retry.finishRequested = true;
+        retry.finishValue = "unconfirmed";
+        require("a terminal result awaiting acknowledgement still needs release on reload",
+                retry.closeForReload() && retry.finishValue == null);
+        MiMoWorker.RequestState probe = new MiMoWorker.RequestState(
+                "model-check", null, "prompt", null, 1_000L);
+        require("hot reload closes probes and settled jobs without releasing them",
+                !probe.closeForReload() && probe.closed && !active.closeForReload() && active.closed);
+
         MiMoBroker.WorkerSession session = new MiMoBroker.WorkerSession();
         require("MNN rejects claims before the broker opens a queue transaction",
                 !session.report(session.revision, MiMoProtocol.READY, 100));
@@ -261,6 +366,63 @@ public final class MiMoWorkerContractTest {
                 !session.report(beforeReset, MiMoProtocol.READY, 203));
 
         System.out.println("OK assertions=" + assertions);
+    }
+
+    private static void checkSummaryCodes() {
+        String delivery = "尾号3821的包裹正在派送，请保持电话畅通。";
+        List<String> messages = List.of(delivery, "预计今晚送达");
+        List<String> titles = List.of("物流更新", "配送提醒");
+        String single = InferenceProvider.generateSingle((system, user, tokens) -> {
+            require("single summary instructions do not suggest absent codes",
+                    !system.contains("取件码") && !user.contains("取件码"));
+            return "取件码未提供";
+        }, "快递", "物流更新", delivery);
+        require("single summaries reject invented fields", single == null);
+        String prompt = InferenceProvider.buildGroupUserPrompt("快递", 2, messages, titles);
+        require("short groups do not prompt for absent codes",
+                !prompt.contains("取件码") && !prompt.contains("验证码") && !prompt.contains("代码"));
+        String coded = InferenceProvider.buildGroupUserPrompt("快递", 2,
+                List.of("取件码为：3-12-456", "请到驿站领取"), titles);
+        String adapted = MiMoWorker.buildMessagePlan(coded, options("你是手机通知摘要引擎。")).content;
+        require("MiMo keeps the code instruction when the source includes a code",
+                adapted.contains("完整保留原文明示的代码") && adapted.contains("3-12-456"));
+        require("a delivery summary cannot invent a pickup instruction or a missing field",
+                InferenceProvider.finalizeGroupSummary("请凭取件码领取包裹", "快递", 2, 2,
+                        messages, titles) == null
+                        && InferenceProvider.finalizeGroupSummary("包裹今晚送达，取件码：未提供",
+                                "快递", 2, 2, messages, titles) == null);
+        require("ordinary delivery details still pass",
+                "包裹预计今晚送达".equals(InferenceProvider.finalizeGroupSummary(
+                        "包裹预计今晚送达", "快递", 2, 2, messages, titles)));
+        List<String> mixed = List.of("验证码1234", "取件码3-12-456", "验证码3821");
+        List<String> senders = List.of("登录", "驿站", "登录");
+        require("a small group keeps the pickup code and latest OTP with their original purposes",
+                InferenceProvider.finalizeGroupSummary("取件码3-12-456，验证码3821",
+                        "短信", 3, 2, mixed, senders) != null
+                        && InferenceProvider.finalizeGroupSummary("取件码3821，验证码3-12-456",
+                                "短信", 3, 2, mixed, senders) == null);
+        require("dense groups reject unsupported pickup codes even if an OTP has the same digits",
+                InferenceProvider.finalizeGroupSummary("包裹取件码3821", "短信", 4, 4,
+                        List.of("验证码3821", delivery, "您有一笔到账", "订单已发货"),
+                        List.of("登录", "物流", "银行", "商城")) == null);
+        require("a recap cannot relabel a tracking suffix or verification code as a pickup code",
+                InferenceProvider.finalizeRecap("取件码3821", "物流更新", delivery).isEmpty()
+                        && InferenceProvider.finalizeRecap("取件码3821", "登录", "验证码3821").isEmpty()
+                        && InferenceProvider.finalizeRecap("取件码暂无", "物流更新", delivery).isEmpty());
+        require("actual pickup codes must survive intact",
+                "取件码3-12-456".equals(InferenceProvider.finalizeRecap(
+                        "取件码3-12-456", "快递到站", "取件码为：3-12-456"))
+                        && InferenceProvider.finalizeRecap(
+                                "快递已到站", "取件码3821", "请到驿站领取").isEmpty());
+        require("a genuine direction to view a code without showing its digits is allowed",
+                "打开应用查看取件码".equals(InferenceProvider.finalizeRecap(
+                        "打开应用查看取件码", "快递到站", "请到应用内查看取件码")));
+        String otp = InferenceProvider.generateSingle((system, user, tokens) -> {
+            require("OTP prompts stay specific to the source",
+                    !system.contains("取件码") && !user.contains("取件码"));
+            return "验证码3821";
+        }, "短信", "登录", "验证码3821，5分钟内有效");
+        require("a real OTP survives the single summary check", "✨验证码3821".equals(otp));
     }
 
     /** Models the inspected AIBody format: only Bundle entries cross this boundary. */

@@ -6,8 +6,10 @@ import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.widget.LinearLayout;
 
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntFunction;
+import java.util.function.IntSupplier;
 
 /**
  * HyperOS secondary settings page for AI summary trigger timing, length threshold,
@@ -28,8 +30,6 @@ public final class SummarySettingsActivity extends Activity {
     private int mWaitSeconds = Config.DEFAULT_WAIT_SECONDS;
     private int mThreshold = Config.DEFAULT_NOTIFICATION_THRESHOLD;
     private int mMinLength = Config.DEFAULT_MIN_LENGTH;
-
-    private boolean mScreenOnBusy;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -60,22 +60,17 @@ public final class SummarySettingsActivity extends Activity {
                 mScreenOn,
                 true,
                 false);
-        mScreenOnRow.row.setOnClickListener(v -> {
-            if (mScreenOnBusy) return;
+        mScreenOnRow.row.setOnClickListener(view -> {
+            if (mScreenOnRow.isBusy()) return;
             boolean target = !mScreenOnRow.toggle.isChecked();
-            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             mScreenOnRow.toggle.setChecked(target, true);
-            mScreenOnBusy = true;
-            mScreenOnRow.row.setClickable(false);
+            mScreenOnRow.setBusy(true);
             Bundle delta = new Bundle();
             delta.putBoolean(Config.KEY_SUMMARIZE_SCREEN_ON, target);
-            saveConfig(delta, () -> {
-                mScreenOnBusy = false;
-                mScreenOnRow.row.setClickable(true);
-            }, () -> {
+            saveConfig(delta, () -> mScreenOnRow.setBusy(false), () -> {
                 mScreenOnRow.toggle.setChecked(!target, true);
-                mScreenOnBusy = false;
-                mScreenOnRow.row.setClickable(true);
+                mScreenOnRow.setBusy(false);
             });
         });
         timingCard.addView(mScreenOnRow.row);
@@ -89,7 +84,9 @@ public final class SummarySettingsActivity extends Activity {
                 formatWait(mWaitSeconds),
                 false,
                 false);
-        mWaitRow.row.setOnClickListener(v -> showWaitMenu());
+        mWaitRow.row.setOnClickListener(view -> showNumberMenu(
+                view, Config.KEY_WAIT_SECONDS, WAIT_OPTIONS, () -> mWaitSeconds,
+                value -> value == 0 ? "立即触发（0 秒）" : formatWait(value)));
         timingCard.addView(mWaitRow.row);
         timingCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
@@ -101,7 +98,9 @@ public final class SummarySettingsActivity extends Activity {
                 formatThreshold(mThreshold),
                 false,
                 true);
-        mThresholdRow.row.setOnClickListener(v -> showThresholdMenu());
+        mThresholdRow.row.setOnClickListener(view -> showNumberMenu(
+                view, Config.KEY_NOTIFICATION_THRESHOLD, THRESHOLD_OPTIONS, () -> mThreshold,
+                value -> formatThreshold(value) + (value == Config.DEFAULT_NOTIFICATION_THRESHOLD ? "（默认）" : "")));
         timingCard.addView(mThresholdRow.row);
         content.addView(timingCard);
 
@@ -117,7 +116,10 @@ public final class SummarySettingsActivity extends Activity {
                 formatMinLength(mMinLength),
                 true,
                 true);
-        mMinLengthRow.row.setOnClickListener(v -> showMinLengthMenu());
+        mMinLengthRow.row.setOnClickListener(view -> showNumberMenu(
+                view, Config.KEY_MIN_LENGTH, MIN_LENGTH_OPTIONS, () -> mMinLength,
+                value -> value == 0 ? "不限制（0 字）"
+                        : formatMinLength(value) + (value == Config.DEFAULT_MIN_LENGTH ? "（默认）" : "")));
         scopeCard.addView(mMinLengthRow.row);
         content.addView(scopeCard);
 
@@ -129,73 +131,30 @@ public final class SummarySettingsActivity extends Activity {
         return shell.root;
     }
 
-    private void showWaitMenu() {
-        if (mWaitRow == null) return;
-        List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
-                new HyperSettingsUi.ChoiceItem("立即触发（0 秒）"),
-                new HyperSettingsUi.ChoiceItem("5 秒"),
-                new HyperSettingsUi.ChoiceItem("15 秒"),
-                new HyperSettingsUi.ChoiceItem("30 秒"),
-                new HyperSettingsUi.ChoiceItem("60 秒")
-        );
-        int selected = indexOf(WAIT_OPTIONS, mWaitSeconds);
-        HyperSettingsUi.showChoiceMenu(this, mPalette, mWaitRow.row, items, selected, idx -> {
-            int value = WAIT_OPTIONS[idx];
-            if (value == mWaitSeconds) return;
+    private void showNumberMenu(View anchor, String key, int[] options,
+            IntSupplier current, IntFunction<String> label) {
+        List<HyperSettingsUi.ChoiceItem> items = new ArrayList<>(options.length);
+        int value = current.getAsInt();
+        int selected = -1;
+        for (int option : options) {
+            if (option == value) selected = items.size();
+            items.add(new HyperSettingsUi.ChoiceItem(label.apply(option)));
+        }
+        HyperSettingsUi.showChoiceMenu(this, mPalette, anchor, items, selected, index -> {
+            int target = options[index];
+            if (target == current.getAsInt()) return;
             Bundle delta = new Bundle();
-            delta.putInt(Config.KEY_WAIT_SECONDS, value);
-            saveConfig(delta, null, null);
-        });
-    }
-
-    private void showThresholdMenu() {
-        if (mThresholdRow == null) return;
-        List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
-                new HyperSettingsUi.ChoiceItem("1 条（默认）"),
-                new HyperSettingsUi.ChoiceItem("2 条"),
-                new HyperSettingsUi.ChoiceItem("3 条"),
-                new HyperSettingsUi.ChoiceItem("5 条")
-        );
-        int selected = indexOf(THRESHOLD_OPTIONS, mThreshold);
-        HyperSettingsUi.showChoiceMenu(this, mPalette, mThresholdRow.row, items, selected, idx -> {
-            int value = THRESHOLD_OPTIONS[idx];
-            if (value == mThreshold) return;
-            Bundle delta = new Bundle();
-            delta.putInt(Config.KEY_NOTIFICATION_THRESHOLD, value);
-            saveConfig(delta, null, null);
-        });
-    }
-
-    private void showMinLengthMenu() {
-        if (mMinLengthRow == null) return;
-        List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
-                new HyperSettingsUi.ChoiceItem("不限制（0 字）"),
-                new HyperSettingsUi.ChoiceItem("10 字"),
-                new HyperSettingsUi.ChoiceItem("15 字（默认）"),
-                new HyperSettingsUi.ChoiceItem("30 字"),
-                new HyperSettingsUi.ChoiceItem("50 字")
-        );
-        int selected = indexOf(MIN_LENGTH_OPTIONS, mMinLength);
-        HyperSettingsUi.showChoiceMenu(this, mPalette, mMinLengthRow.row, items, selected, idx -> {
-            int value = MIN_LENGTH_OPTIONS[idx];
-            if (value == mMinLength) return;
-            Bundle delta = new Bundle();
-            delta.putInt(Config.KEY_MIN_LENGTH, value);
+            delta.putInt(key, target);
             saveConfig(delta, null, null);
         });
     }
 
     private void loadConfig() {
         new Thread(() -> {
-            Bundle result = null;
-            try {
-                result = getContentResolver().call(HyperSettingsUi.PROVIDER, "get_config", null, null);
-            } catch (RuntimeException ignored) {
-            }
-            Bundle finalResult = result;
+            Bundle result = HyperSettingsUi.callGetConfig(this);
             runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed() || finalResult == null) return;
-                applyConfig(finalResult, false);
+                if (isFinishing() || isDestroyed() || result == null) return;
+                applyConfig(result, false);
             });
         }, "LocalAiNotif-summary-load").start();
     }
@@ -221,13 +180,6 @@ public final class SummarySettingsActivity extends Activity {
         if (mWaitRow != null) mWaitRow.value.setText(formatWait(mWaitSeconds));
         if (mThresholdRow != null) mThresholdRow.value.setText(formatThreshold(mThreshold));
         if (mMinLengthRow != null) mMinLengthRow.value.setText(formatMinLength(mMinLength));
-    }
-
-    private static int indexOf(int[] values, int target) {
-        for (int i = 0; i < values.length; i++) {
-            if (values[i] == target) return i;
-        }
-        return -1;
     }
 
     private static String formatWait(int seconds) {

@@ -4,6 +4,7 @@ import android.app.AppOpsManager;
 import android.app.KeyguardManager;
 import android.app.Notification;
 import android.content.BroadcastReceiver;
+import android.content.BroadcastReceiver.PendingResult;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -19,7 +20,6 @@ import android.os.SystemClock;
 import android.os.UserHandle;
 import android.service.notification.Condition;
 import android.service.notification.StatusBarNotification;
-import android.util.Log;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -32,11 +32,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Consumer;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.function.IntPredicate;
 import io.github.libxposed.api.XposedInterface.Invoker;
 
@@ -87,9 +89,13 @@ final class ReduceInterruptionsController {
     private final PowerManager powerManager;
     private final KeyguardManager keyguardManager;
     private final Handler handler;
-    private final Executor syncExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService syncExecutor = Executors.newSingleThreadExecutor();
+    private final List<BroadcastReceiver> receivers = new ArrayList<>();
+    private KeyguardManager.KeyguardLockedStateListener keyguardListener;
+    private volatile boolean disposed;
     private final Runnable onNeedClassify;
-    private final Consumer<Boolean> onLocalStateMirrored;
+    /** Mirrors local state into the config snapshot; returns a callback releasing that mirror after sync. */
+    private final Function<Boolean, Runnable> onLocalStateMirrored;
 
     private final AtomicLong alertSeqGen = new AtomicLong(1L);
     private final AtomicBoolean internalZenMutation = new AtomicBoolean(false);
@@ -110,15 +116,19 @@ final class ReduceInterruptionsController {
     /** RTC epoch millis when timed Reduce Interruptions expires; 0 = untimed. */
     private volatile long reduceDeadline;
     private boolean volumeShortcutVisible = Config.DEFAULT_REDUCE_VOLUME_SHORTCUT;
-    private boolean volumeShortcutPending;
+    private final AtomicReference<PendingResult> pendingVolumeShortcut = new AtomicReference<>();
     private final Deque<int[]> pendingModeRequests = new ArrayDeque<>();
 
     // Native Zen normally expires first. This also handles an unavailable native condition.
     private final Runnable deadlineExpiryRunnable = () -> {
         long deadline = reduceDeadline;
-        if (reduceActive && deadline > 0L && System.currentTimeMillis() >= deadline) {
+        if (!reduceActive || deadline <= 0L) return;
+        if (System.currentTimeMillis() >= deadline) {
             DiagnosticLog.i(TAG, "Timed Reduce Interruptions expired; turning off");
             applyMode(ReduceInterruptions.MODE_OFF, true, KEEP_DURATION);
+        } else {
+            // The wall clock moved back after arming; re-arm instead of dropping the fallback.
+            scheduleReduceDeadline(deadline);
         }
     };
 
@@ -157,7 +167,7 @@ final class ReduceInterruptionsController {
             Method notifyPosted,
             Handler handler,
             Runnable onNeedClassify,
-            Consumer<Boolean> onLocalStateMirrored) throws Exception {
+            Function<Boolean, Runnable> onLocalStateMirrored) throws Exception {
         this.context = context;
         this.service = service;
         this.lock = lock;
@@ -432,9 +442,10 @@ final class ReduceInterruptionsController {
     }
 
     private void registerReceivers() {
-        context.registerReceiver(new BroadcastReceiver() {
+        BroadcastReceiver volumeReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context ignored, Intent intent) {
+                if (disposed) return;
                 try {
                     int moduleUid = context.getPackageManager().getApplicationInfo(
                             "io.github.an8andex.hyperdigest", 0).uid;
@@ -442,7 +453,7 @@ final class ReduceInterruptionsController {
                 } catch (Exception e) {
                     return;
                 }
-                if (volumeShortcutPending) {
+                if (pendingVolumeShortcut.get() != null) {
                     setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
                     return;
                 }
@@ -454,47 +465,26 @@ final class ReduceInterruptionsController {
                     return;
                 }
                 PendingResult pending = goAsync();
-                volumeShortcutPending = true;
-                syncExecutor.execute(() -> {
+                pendingVolumeShortcut.set(pending);
+                boolean queued = submitSync(() -> {
                     Bundle input = new Bundle();
                     input.putBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT, visible);
                     Bundle reply = ModuleMain.callProvider(context, Config.METHOD_SET_REDUCE_VOLUME_SHORTCUT, input);
-                    boolean posted = handler.post(() -> {
-                        try {
-                            if (reply == null || !"0".equals(reply.getString("status"))) {
-                                pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
-                                return;
-                            }
-                            if (!visible && reduceActive && reduceDeadline > 0) {
-                                if (!clearReduceCountdown()) {
-                                    DiagnosticLog.w(TAG, "Failed to cancel Reduce Interruptions countdown before hiding volume shortcut");
-                                    revertVolumeShortcutAsync(volumeShortcutVisible);
-                                    pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
-                                    return;
-                                }
-                                scheduleReduceDeadline(0L);
-                            }
-                            volumeShortcutVisible = visible;
-                            broadcastState(safeGetZenMode());
-                            pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_OK);
-                        } finally {
-                            volumeShortcutPending = false;
-                            pending.finish();
-                            drainPendingModeRequests();
-                        }
-                    });
-                    if (!posted) {
-                        pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
-                        pending.finish();
+                    if (disposed || !handler.post(() -> finishVolumeShortcut(pending, visible, reply))) {
+                        cancelVolumeShortcut();
                     }
                 });
+                if (!queued) cancelVolumeShortcut();
             }
-        }, new IntentFilter(ReduceInterruptions.ACTION_VOLUME_SHORTCUT),
+        };
+        receivers.add(volumeReceiver);
+        context.registerReceiver(volumeReceiver, new IntentFilter(ReduceInterruptions.ACTION_VOLUME_SHORTCUT),
                 null, handler, Context.RECEIVER_EXPORTED);
         // SystemUI (QuietModeTile / volume panel button) requests mode changes with optional countdown.
-        context.registerReceiver(new BroadcastReceiver() {
+        BroadcastReceiver modeReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context ignored, Intent intent) {
+                if (disposed) return;
                 int mode = intent.getIntExtra(ReduceInterruptions.EXTRA_MODE, ReduceInterruptions.MODE_OFF);
                 if (mode == ReduceInterruptions.MODE_QUERY) {
                     broadcastState(safeGetZenMode(), false, false, true);
@@ -503,29 +493,199 @@ final class ReduceInterruptionsController {
                 int duration = intent.getIntExtra(ReduceInterruptions.EXTRA_DURATION_MINUTES, KEEP_DURATION);
                 applyRequestedMode(mode, duration);
             }
-        }, new IntentFilter(ReduceInterruptions.ACTION_REQUEST_MODE),
+        };
+        receivers.add(modeReceiver);
+        context.registerReceiver(modeReceiver, new IntentFilter(ReduceInterruptions.ACTION_REQUEST_MODE),
                 "android.permission.STATUS_BAR_SERVICE", handler, Context.RECEIVER_EXPORTED);
         IntentFilter screen = new IntentFilter(Intent.ACTION_USER_PRESENT);
         screen.addAction(Intent.ACTION_SCREEN_OFF);
         screen.addAction(Intent.ACTION_SCREEN_ON);
-        context.registerReceiver(new BroadcastReceiver() {
+        BroadcastReceiver screenReceiver = new BroadcastReceiver() {
             @Override public void onReceive(Context ignored, Intent intent) {
+                if (disposed) return;
                 if (filterIcons && reduceActive && lockScreenOnly) publishIconFilter(false);
             }
-        }, screen, null, handler, Context.RECEIVER_NOT_EXPORTED);
+        };
+        receivers.add(screenReceiver);
+        context.registerReceiver(screenReceiver, screen, null, handler, Context.RECEIVER_NOT_EXPORTED);
         if (keyguardManager != null) {
             try {
-                keyguardManager.addKeyguardLockedStateListener(handler::post, locked -> {
-                    if (lockScreenOnly) onNotificationListChanged();
-                });
+                KeyguardManager.KeyguardLockedStateListener listener = locked -> {
+                    if (!disposed && lockScreenOnly) onNotificationListChanged();
+                };
+                keyguardManager.addKeyguardLockedStateListener(handler::post, listener);
+                keyguardListener = listener;
             } catch (RuntimeException error) {
                 DiagnosticLog.w(TAG, "Keyguard listener unavailable, using screen broadcasts", error);
             }
         }
     }
 
+    Bundle exportHotReloadState() {
+        Bundle state = new Bundle();
+        state.putBoolean("reduce_active", reduceActive);
+        state.putBoolean("lock_screen_only", lockScreenOnly);
+        state.putBoolean("filter_icons", filterIcons);
+        state.putBoolean("normal_sounds", normalSounds);
+        state.putBoolean("config_initialized", configInitialized);
+        state.putLong("reduce_deadline", reduceDeadline);
+        state.putBoolean("volume_shortcut_visible", volumeShortcutVisible);
+        synchronized (lock) {
+            state.putLong("alert_seq_gen", alertSeqGen.get());
+            putStringMap(state, "pre_existing", preExistingFingerprints);
+            putStringMap(state, "resolved", resolvedFingerprints);
+            putStringMap(state, "granted_icons", grantedIconVersions);
+            Bundle pending = new Bundle();
+            for (Map.Entry<String, String> entry : pendingFingerprints.entrySet()) {
+                String key = entry.getKey();
+                Object record = recordsByKey.get(key);
+                StatusBarNotification sbn = safeGetSbn(record);
+                if (sbn == null) continue;
+                Bundle candidate = new Bundle();
+                candidate.putString("fingerprint", entry.getValue());
+                candidate.putLong("post_time", sbn.getPostTime());
+                candidate.putBoolean("sound", deferredSoundRecords.get(key) == record);
+                pending.putBundle(key, candidate);
+            }
+            if (!pending.isEmpty()) state.putBundle("pending", pending);
+        }
+        return state;
+    }
+
+    void restoreHotReloadState(Bundle state) {
+        if (state == null) return;
+        reduceActive = state.getBoolean("reduce_active", false);
+        lockScreenOnly = state.getBoolean("lock_screen_only", Config.DEFAULT_REDUCE_LOCK_SCREEN_ONLY);
+        filterIcons = state.getBoolean("filter_icons", false);
+        normalSounds = state.getBoolean("normal_sounds", false);
+        configInitialized = state.getBoolean("config_initialized", false);
+        reduceDeadline = state.getLong("reduce_deadline", 0L);
+        volumeShortcutVisible = state.getBoolean("volume_shortcut_visible", Config.DEFAULT_REDUCE_VOLUME_SHORTCUT);
+        synchronized (lock) {
+            alertSeqGen.accumulateAndGet(state.getLong("alert_seq_gen", 1L), Math::max);
+            readStringMap(state, "pre_existing", preExistingFingerprints);
+            readStringMap(state, "resolved", resolvedFingerprints);
+            readStringMap(state, "granted_icons", grantedIconVersions);
+            restorePendingLocked(state.getBundle("pending"));
+        }
+        if (reduceActive && reduceDeadline > 0L) {
+            scheduleReduceDeadline(reduceDeadline);
+        }
+    }
+
+    private void restorePendingLocked(Bundle pending) {
+        if (!reduceActive || pending == null) return;
+        // The first scan after configuration loads resubmits these candidates. An app can
+        // replace a notification under the same key while the old hooks are being removed.
+        for (String key : pending.keySet()) {
+            Bundle candidate = pending.getBundle(key);
+            Object record = recordsByKey.get(key);
+            StatusBarNotification sbn = safeGetSbn(record);
+            if (candidate == null || sbn == null
+                    || candidate.getLong("post_time", -1L) != sbn.getPostTime()
+                    || ReduceInterruptions.isBreakthrough(sbn)) continue;
+            String fingerprint = candidate.getString("fingerprint");
+            if (fingerprint == null || !fingerprint.equals(GroupSummaryData.itemFingerprint(sbn))
+                    || fingerprint.equals(resolvedFingerprints.get(key))) continue;
+            pendingFingerprints.put(key, fingerprint);
+            if (candidate.getBoolean("sound")) deferredSoundRecords.put(key, record);
+        }
+    }
+
+    void shutdown() {
+        disposed = true;
+        // The handler and executor queues are both cleared during reload. Finish
+        // the ordered broadcast even if neither queued callback gets to run.
+        cancelVolumeShortcut();
+        handler.removeCallbacks(deadlineExpiryRunnable);
+        for (BroadcastReceiver receiver : receivers) {
+            try {
+                context.unregisterReceiver(receiver);
+            } catch (Throwable ignored) {
+            }
+        }
+        receivers.clear();
+        KeyguardManager.KeyguardLockedStateListener listener = keyguardListener;
+        keyguardListener = null;
+        if (keyguardManager != null && listener != null) {
+            try {
+                keyguardManager.removeKeyguardLockedStateListener(listener);
+            } catch (Throwable ignored) {
+            }
+        }
+        syncExecutor.shutdownNow();
+    }
+
+    static void putStringMap(Bundle out, String prefix, Map<String, String> map) {
+        if (map.isEmpty()) return;
+        ArrayList<String> keys = new ArrayList<>(map.size());
+        ArrayList<String> values = new ArrayList<>(map.size());
+        for (Map.Entry<String, String> entry : map.entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null) {
+                keys.add(entry.getKey());
+                values.add(entry.getValue());
+            }
+        }
+        if (!keys.isEmpty()) {
+            out.putStringArrayList(prefix + "_keys", keys);
+            out.putStringArrayList(prefix + "_vals", values);
+        }
+    }
+
+    static void readStringMap(Bundle in, String prefix, Map<String, String> target) {
+        ArrayList<String> keys = in.getStringArrayList(prefix + "_keys");
+        ArrayList<String> values = in.getStringArrayList(prefix + "_vals");
+        if (keys == null || values == null || keys.size() != values.size()) return;
+        for (int i = 0; i < keys.size(); i++) {
+            target.put(keys.get(i), values.get(i));
+        }
+    }
+
+    private boolean submitSync(Runnable action) {
+        if (disposed) return false;
+        try {
+            syncExecutor.execute(action);
+            return true;
+        } catch (RejectedExecutionException error) {
+            if (!disposed) throw error;
+            return false;
+        }
+    }
+
+    private void cancelVolumeShortcut() {
+        PendingResult pending = pendingVolumeShortcut.getAndSet(null);
+        if (pending == null) return;
+        pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
+        pending.finish();
+    }
+
+    private void finishVolumeShortcut(PendingResult pending, boolean visible, Bundle reply) {
+        if (!pendingVolumeShortcut.compareAndSet(pending, null)) return;
+        try {
+            if (disposed || reply == null || !"0".equals(reply.getString("status"))) {
+                pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
+                return;
+            }
+            if (!visible && reduceActive && reduceDeadline > 0) {
+                if (!clearReduceCountdown()) {
+                    DiagnosticLog.w(TAG, "Failed to cancel Reduce Interruptions countdown before hiding volume shortcut");
+                    revertVolumeShortcutAsync(volumeShortcutVisible);
+                    pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
+                    return;
+                }
+                scheduleReduceDeadline(0L);
+            }
+            volumeShortcutVisible = visible;
+            broadcastState(safeGetZenMode());
+            pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_OK);
+        } finally {
+            pending.finish();
+            if (!disposed) drainPendingModeRequests();
+        }
+    }
+
     private void applyRequestedMode(int mode, int duration) {
-        if (volumeShortcutPending) {
+        if (pendingVolumeShortcut.get() != null) {
             pendingModeRequests.addLast(new int[]{mode, duration});
             return;
         }
@@ -533,7 +693,7 @@ final class ReduceInterruptionsController {
     }
 
     private void drainPendingModeRequests() {
-        while (!volumeShortcutPending && !pendingModeRequests.isEmpty()) {
+        while (pendingVolumeShortcut.get() == null && !pendingModeRequests.isEmpty()) {
             int[] request = pendingModeRequests.removeFirst();
             int mode = request[0];
             int duration = request[1];
@@ -552,7 +712,7 @@ final class ReduceInterruptionsController {
     }
 
     private void revertVolumeShortcutAsync(boolean previousVisible) {
-        syncExecutor.execute(() -> {
+        submitSync(() -> {
             Bundle input = new Bundle();
             input.putBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT, previousVisible);
             Bundle reply = ModuleMain.callProvider(context, Config.METHOD_SET_REDUCE_VOLUME_SHORTCUT, input);
@@ -564,9 +724,9 @@ final class ReduceInterruptionsController {
 
     /** Called on the worker handler whenever AsyncConfig loads or refreshes. */
     void onConfigUpdated(Bundle settings) {
-        if (settings == null) return;
+        if (disposed || settings == null) return;
         boolean volumeChanged = false;
-        if (!volumeShortcutPending) {
+        if (pendingVolumeShortcut.get() == null) {
             boolean nextVolumeShortcut = settings.getBoolean(
                     Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT);
             volumeChanged = volumeShortcutVisible != nextVolumeShortcut;
@@ -620,6 +780,7 @@ final class ReduceInterruptionsController {
     }
 
     private void handleExternalZenChanged(int zenMode) {
+        if (disposed) return;
         if (reduceActive && zenMode != ZEN_MODE_IMPORTANT_INTERRUPTIONS) {
             DiagnosticLog.i(TAG, "System ZenMode changed externally to " + zenMode + "; exiting Reduce Interruptions");
             deactivateStateOnly();
@@ -633,6 +794,7 @@ final class ReduceInterruptionsController {
     }
 
     private void applyMode(int mode, boolean syncProvider, int durationMinutes) {
+        if (disposed) return;
         switch (mode) {
             case ReduceInterruptions.MODE_REDUCE: {
                 if (durationMinutes == 0 && !reduceActive) return;
@@ -750,7 +912,7 @@ final class ReduceInterruptionsController {
     }
 
     private void trackInterceptedCandidate(StatusBarNotification sbn) {
-        if (!reduceActive || !isEffectiveNow()) return;
+        if (disposed || !isEffectiveNow()) return;
         Notification notification = sbn.getNotification();
         if (!ReduceInterruptions.isEligibleForClassification(notification)) return;
 
@@ -852,6 +1014,7 @@ final class ReduceInterruptionsController {
      */
     void onClassifiedLocked(String key, String fingerprint, boolean classified, boolean vip,
             Object record, StatusBarNotification sbn) {
+        if (disposed) return;
         String pendingFp = pendingFingerprints.get(key);
         if (pendingFp == null || !pendingFp.equals(fingerprint)) {
             return;
@@ -875,7 +1038,9 @@ final class ReduceInterruptionsController {
 
         try {
             if (deferredSound != null && !(boolean) recordIsIntercepted.invoke(record)) {
-                if (normalSounds && deferredSound == record) notificationSounds.playApprovedSound(record, key);
+                if (normalSounds && deferredSound == record && notificationSounds != null) {
+                    notificationSounds.playApprovedSound(record, key);
+                }
                 return;
             }
             long seq = alertSeqGen.incrementAndGet();
@@ -1089,16 +1254,20 @@ final class ReduceInterruptionsController {
     }
 
     private void syncProviderStateAsync(boolean active) {
-        if (onLocalStateMirrored != null) {
-            onLocalStateMirrored.accept(active);
-        }
-        syncExecutor.execute(() -> {
-            Bundle input = new Bundle();
-            input.putBoolean(Config.KEY_REDUCE_ENABLED, active);
-            Bundle reply = ModuleMain.callProvider(context, Config.METHOD_SYNC_REDUCE_STATE, input);
-            if (reply == null) {
-                DiagnosticLog.w(TAG, "Failed to sync ReduceInterruptions state back to provider");
+        if (disposed) return;
+        Runnable releaseMirror = onLocalStateMirrored != null ? onLocalStateMirrored.apply(active) : null;
+        boolean queued = submitSync(() -> {
+            try {
+                Bundle input = new Bundle();
+                input.putBoolean(Config.KEY_REDUCE_ENABLED, active);
+                Bundle reply = ModuleMain.callProvider(context, Config.METHOD_SYNC_REDUCE_STATE, input);
+                if (reply == null) {
+                    DiagnosticLog.w(TAG, "Failed to sync ReduceInterruptions state back to provider");
+                }
+            } finally {
+                if (releaseMirror != null) releaseMirror.run();
             }
         });
+        if (!queued && releaseMirror != null) releaseMirror.run();
     }
 }

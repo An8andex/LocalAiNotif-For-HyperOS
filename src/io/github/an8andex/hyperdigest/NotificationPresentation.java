@@ -7,10 +7,13 @@ import android.view.View;
 import android.view.ViewTreeObserver;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Executor;
+import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 final class NotificationPresentation {
@@ -19,36 +22,65 @@ final class NotificationPresentation {
     static final String TIMES = "post_times";
     private final Map<String, Long> sent = new HashMap<>();
     private Map<String, Long> latest = Map.of();
-    private final Executor sender = Executors.newSingleThreadExecutor();
+    private final ExecutorService sender = Executors.newSingleThreadExecutor();
+    // A detached stack can disappear without ever drawing its last frame.
+    private final Set<FrameReport> pending = Collections.newSetFromMap(new WeakHashMap<>());
 
     void afterRender(View root, Map<String, Long> versions) {
+        if (sender.isShutdown()) return;
         latest = versions;
         sent.keySet().retainAll(versions.keySet());
         if (sent.equals(versions)) return;
-        Context context = root.getContext();
-        Runnable report = () -> send(context, versions);
         if (!root.isShown() || root.getWindowVisibility() != View.VISIBLE) {
-            report.run();
+            send(root.getContext(), versions);
             return;
         }
-        ViewTreeObserver observer = root.getViewTreeObserver();
-        if (root.isHardwareAccelerated()) {
-            observer.registerFrameCommitCallback(report);
-        } else {
-            observer.addOnDrawListener(new ViewTreeObserver.OnDrawListener() {
-                private boolean drawn;
-
-                @Override public void onDraw() {
-                    if (drawn) return;
-                    drawn = true;
-                    root.post(() -> {
-                        if (observer.isAlive()) observer.removeOnDrawListener(this);
-                        report.run();
-                    });
-                }
-            });
-        }
+        FrameReport report = new FrameReport(root, versions);
+        pending.add(report);
+        if (report.hardware) report.observer.registerFrameCommitCallback(report);
+        else report.observer.addOnDrawListener(report);
         root.invalidate();
+    }
+
+    void shutdown() {
+        sender.shutdownNow();
+        for (FrameReport report : new ArrayList<>(pending)) report.cancel();
+        pending.clear();
+    }
+
+    private final class FrameReport implements Runnable, ViewTreeObserver.OnDrawListener {
+        final View root;
+        final ViewTreeObserver observer;
+        final boolean hardware;
+        final Map<String, Long> versions;
+        boolean drawn;
+
+        FrameReport(View root, Map<String, Long> versions) {
+            this.root = root;
+            this.observer = root.getViewTreeObserver();
+            this.hardware = root.isHardwareAccelerated();
+            this.versions = versions;
+        }
+
+        @Override public void onDraw() {
+            if (drawn || sender.isShutdown()) return;
+            drawn = true;
+            root.post(this);
+        }
+
+        @Override public void run() {
+            // A frame commit may already have left the observer when the hooks unload.
+            if (!pending.remove(this) || sender.isShutdown()) return;
+            if (!hardware && observer.isAlive()) observer.removeOnDrawListener(this);
+            send(root.getContext(), versions);
+        }
+
+        void cancel() {
+            if (drawn) root.removeCallbacks(this);
+            if (!observer.isAlive()) return;
+            if (hardware) observer.unregisterFrameCommitCallback(this);
+            else observer.removeOnDrawListener(this);
+        }
     }
 
     private void send(Context context, Map<String, Long> versions) {

@@ -109,7 +109,6 @@ final class LogExporter {
         final String fileName;
         final long sizeBytes;
         final boolean providerResponded;
-        final int inferencePid;
         final int inferenceHistoryLines;
         final int appLogcatLines;
         final int crashLines;
@@ -120,7 +119,6 @@ final class LogExporter {
                 String fileName,
                 long sizeBytes,
                 boolean providerResponded,
-                int inferencePid,
                 int inferenceHistoryLines,
                 int appLogcatLines,
                 int crashLines,
@@ -129,7 +127,6 @@ final class LogExporter {
             this.fileName = fileName;
             this.sizeBytes = sizeBytes;
             this.providerResponded = providerResponded;
-            this.inferencePid = inferencePid;
             this.inferenceHistoryLines = inferenceHistoryLines;
             this.appLogcatLines = appLogcatLines;
             this.crashLines = crashLines;
@@ -194,7 +191,6 @@ final class LogExporter {
 
         // 4. Finish session on :inference and gather all process snapshots + persisted inference logs.
         boolean providerResponded = false;
-        int inferencePid = 0;
         String inferenceDiagnostics = "";
         String inferenceFileLogs = "";
         String inferenceRingLogs = "";
@@ -207,7 +203,6 @@ final class LogExporter {
                     HyperSettingsUi.PROVIDER, Config.METHOD_FINISH_LOG_EXPORT, requestId, null);
             if (finish != null && "0".equals(finish.getString("status"))) {
                 providerResponded = true;
-                inferencePid = finish.getInt(Config.KEY_INFERENCE_PID, 0);
                 inferenceDiagnostics = nonNull(finish.getString(Config.KEY_INFERENCE_DIAGNOSTICS));
                 inferenceFileLogs = nonNull(finish.getString(Config.KEY_INFERENCE_FILE_LOGS));
                 inferenceRingLogs = nonNull(finish.getString(Config.KEY_INFERENCE_RING_LOGS));
@@ -235,8 +230,7 @@ final class LogExporter {
             }
         }
 
-        List<String> filteredMainLogcat = filterAppAndInferenceLogcat(
-                rawMainLogcat, Process.myPid(), inferencePid);
+        List<String> filteredMainLogcat = filterAppAndInferenceLogcat(rawMainLogcat, Process.myPid());
         List<String> sanitizedCrashLogcat = sanitizeLines(rawCrashLogcat);
 
         String inferenceHistoryText = !inferenceFileLogs.isEmpty() ? inferenceFileLogs : inferenceRingLogs;
@@ -355,7 +349,6 @@ final class LogExporter {
                 fileName,
                 outFile.length(),
                 providerResponded,
-                inferencePid,
                 inferenceHistoryLines,
                 filteredMainLogcat.size(),
                 sanitizedCrashLogcat.size(),
@@ -431,7 +424,7 @@ final class LogExporter {
      * restarted non-UI PIDs), keeps warnings/errors/module lines from the UI PID, and retains
      * a short tail of recent UI lines for context.
      */
-    static List<String> filterAppAndInferenceLogcat(List<String> rawLines, int uiPid, int inferencePid) {
+    private static List<String> filterAppAndInferenceLogcat(List<String> rawLines, int uiPid) {
         if (rawLines == null || rawLines.isEmpty()) return List.of();
         List<String> sanitized = new ArrayList<>(rawLines.size());
         for (String line : rawLines) {
@@ -589,8 +582,8 @@ final class LogExporter {
                 .append(", device=").append(Build.DEVICE)
                 .append(", hardware=").append(Build.HARDWARE)
                 .append('\n');
-        String socModel = Build.VERSION.SDK_INT >= 31 ? nonNull(Build.SOC_MODEL) : "";
-        String socMfr = Build.VERSION.SDK_INT >= 31 ? nonNull(Build.SOC_MANUFACTURER) : "";
+        String socModel = nonNull(Build.SOC_MODEL);
+        String socMfr = nonNull(Build.SOC_MANUFACTURER);
         String boardPlatform = getSystemProperty("ro.board.platform");
         sb.append("soc=").append(socMfr).append(' ').append(socModel)
                 .append(", board_platform=").append(boardPlatform)

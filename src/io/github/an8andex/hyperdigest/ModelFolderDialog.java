@@ -34,7 +34,7 @@ final class ModelFolderDialog {
         this.activity = activity;
         this.palette = palette;
         tree = source;
-        dialog = HyperSettingsUi.createBottomSheetDialog(activity, palette);
+        dialog = HyperSettingsUi.createBottomSheetDialog(activity);
         LinearLayout sheet = HyperSettingsUi.createDialogCard(activity, palette);
         sheet.setPadding(dp(16), dp(16), dp(16), dp(12));
         path = new TextView(activity);

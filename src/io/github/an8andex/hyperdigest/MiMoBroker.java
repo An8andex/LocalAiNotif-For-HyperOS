@@ -108,37 +108,6 @@ public final class MiMoBroker {
         return error("unknown MiMo worker method");
     }
 
-    /** Convenience entry points for a direct switch in InferenceProvider.call. */
-    public Bundle claim(String arg, Bundle extras) {
-        return handleWorkerCall(MiMoProtocol.METHOD_CLAIM, arg, extras);
-    }
-
-    public Bundle renew(Bundle extras) {
-        enforceAiServiceCaller();
-        return renewTrusted(extras);
-    }
-
-    public Bundle complete(String arg, Bundle extras) {
-        enforceAiServiceCaller();
-        return finishTrusted(true, arg, extras);
-    }
-
-    public Bundle fail(String arg, Bundle extras) {
-        enforceAiServiceCaller();
-        return finishTrusted(false, arg, extras);
-    }
-
-    public Bundle release(Bundle extras) {
-        enforceAiServiceCaller();
-        return releaseTrusted(extras);
-    }
-
-    public Bundle enqueueAndAwait(String systemPrompt, String userPrompt, double temperature,
-            int maxTokens, boolean enableThinking, long timeoutMs) {
-        return enqueueAndAwait(systemPrompt, userPrompt, temperature, maxTokens,
-                enableThinking, timeoutMs, null);
-    }
-
     /**
      * Enqueues and synchronously waits for one raw model result.
      *
