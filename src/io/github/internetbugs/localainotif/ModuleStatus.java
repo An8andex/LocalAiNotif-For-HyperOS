@@ -1,5 +1,7 @@
 package io.github.internetbugs.localainotif;
 
+import static io.github.internetbugs.localainotif.UiText.tr;
+
 /**
  * Holds runtime LSPosed self-hook metadata for the module app process.
  * Populated via reflection by {@link ModuleMain} when {@code io.github.internetbugs.localainotif} loads.
@@ -25,7 +27,7 @@ final class ModuleStatus {
 
     static String formatFrameworkSummary() {
         if (!sSelfHooked) {
-            return "未检测到框架注入";
+            return tr("未检测到框架注入", "No framework detected");
         }
         StringBuilder sb = new StringBuilder();
         sb.append(sFrameworkName.isEmpty() ? "LSPosed" : sFrameworkName);

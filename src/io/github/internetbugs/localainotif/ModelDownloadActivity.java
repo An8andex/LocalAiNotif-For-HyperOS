@@ -626,7 +626,6 @@ public final class ModelDownloadActivity extends Activity implements ModelDownlo
         });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        button.setMinimumHeight(dp(46));
         boolean closeOnly = action == null;
         if (closeOnly || container.getChildCount() > 0) lp.topMargin = dp(10);
         container.addView(button, lp);

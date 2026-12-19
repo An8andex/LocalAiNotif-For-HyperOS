@@ -1126,7 +1126,9 @@ final class HyperSettingsUi {
         rowLp.setMargins(dp(activity, 20), 0, dp(activity, 20), dp(activity, 20));
         sheet.addView(createSheetButtons(activity, palette, dialog, closeText, null, actionText, style, action), rowLp);
 
-        attachBottomSheetContent(activity, dialog, sheet);
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(sheet);
+        attachBottomSheetContent(activity, dialog, scroll);
         dialog.show();
         return dialog;
     }
@@ -1155,6 +1157,7 @@ final class HyperSettingsUi {
             valueLp.weight = 1f;
             parts.value.setLayoutParams(valueLp);
         }
+        parts.value.setMaxWidth(Integer.MAX_VALUE);
         parts.value.setGravity(Gravity.END);
         parts.value.setLineSpacing(dp(context, 2), 1.0f);
         parts.value.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
@@ -1216,14 +1219,15 @@ final class HyperSettingsUi {
             String secondaryText, Runnable onSecondary, String primaryText, CapsuleStyle style, Runnable onPrimary) {
         LinearLayout buttons = new LinearLayout(context);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
+        buttons.setGravity(Gravity.CENTER_VERTICAL);
         TextView secondary = createSheetButton(context, palette, secondaryText, CapsuleStyle.SECONDARY_GRAY);
         secondary.setOnClickListener(onSecondary == null ? view -> dialog.dismiss() : dismissAndRun(dialog, onSecondary));
-        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, dp(context, 46), 1f);
+        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         left.setMarginEnd(dp(context, 10));
         buttons.addView(secondary, left);
         TextView primary = createSheetButton(context, palette, primaryText, style);
         primary.setOnClickListener(dismissAndRun(dialog, onPrimary));
-        buttons.addView(primary, new LinearLayout.LayoutParams(0, dp(context, 46), 1f));
+        buttons.addView(primary, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         return buttons;
     }
 
@@ -1259,6 +1263,7 @@ final class HyperSettingsUi {
 
     static TextView createSheetButton(Context context, Palette palette, String text, CapsuleStyle style) {
         TextView btn = createButtonLabel(context, text, 15f);
+        btn.setMinimumHeight(dp(context, 46));
         btn.setClickable(true);
         btn.setFocusable(true);
         applyCapsuleStyle(context, palette, btn, style, 23f);

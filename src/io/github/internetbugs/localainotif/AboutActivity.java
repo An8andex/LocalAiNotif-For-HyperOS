@@ -1,5 +1,8 @@
 package io.github.internetbugs.localainotif;
 
+import static io.github.internetbugs.localainotif.UiText.fmt;
+import static io.github.internetbugs.localainotif.UiText.tr;
+
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
@@ -59,12 +62,14 @@ public final class AboutActivity extends Activity {
     private static final String REPO_URL = ReleaseUpdate.REPO_URL;
     private static final String RELEASES_URL = REPO_URL + "/releases";
     private static final String LICENSE_URL = REPO_URL + "/blob/main/LICENSE";
-    private static final String DEVELOPER_NAME = "酥鱼 (InternetBugs)";
+    private static final UiText DEVELOPER_NAME = new UiText("酥鱼 (InternetBugs)", "InternetBugs");
     private static final long HOOK_PROBE_TIMEOUT_MS = 750L;
     private static final int REQUEST_CODE_SAVE_LOG_AS = 1042;
     private static final String STATE_PENDING_LOG_PATH = "state_pending_log_path";
-    private static final String DEFAULT_EXPORT_LOG_SUMMARY =
-            "汇总诊断信息与各进程运行日志，自动隐藏通知标题。";
+    private static final UiText EXPORT = new UiText("导出", "Export");
+    private static final UiText DEFAULT_EXPORT_LOG_SUMMARY = new UiText(
+            "汇总诊断信息与各进程运行日志，自动隐藏通知标题。",
+            "Collect diagnostics and logs from each process. Notification titles are hidden.");
 
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
     private HyperSettingsUi.Palette mPalette;
@@ -180,26 +185,27 @@ public final class AboutActivity extends Activity {
         }
         String cachedPath = mPendingSaveLogPath;
         if (cachedPath == null || cachedPath.isEmpty()) {
-            Toast.makeText(this, "日志缓存已失效，请重新导出", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("日志缓存已失效，请重新导出",
+                    "The cached log expired. Export it again."), Toast.LENGTH_SHORT).show();
             return;
         }
         Uri destination = data.getData();
         File source = new File(cachedPath);
-        setExportLogStatus("正在保存日志…", "保存中…", true);
+        setExportLogStatus(tr("正在保存日志…", "Saving logs…"), tr("保存中…", "Saving…"), true);
         new Thread(() -> {
             try {
                 LogExporter.copyToUri(getApplicationContext(), source, destination);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    setExportLogStatus("日志已保存到选定位置。", "导出", false);
-                    Toast.makeText(this, "已保存运行日志", Toast.LENGTH_SHORT).show();
+                    setExportLogStatus(tr("日志已保存到选定位置。", "Logs saved to the selected location."), EXPORT.get(), false);
+                    Toast.makeText(this, tr("已保存运行日志", "Logs saved"), Toast.LENGTH_SHORT).show();
                 });
             } catch (IOException | RuntimeException e) {
                 DiagnosticLog.w("LocalAiNotif", "Failed to save log via SAF", e);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    setExportLogStatus("保存失败，点按重试。", "导出", false);
-                    Toast.makeText(this, "保存日志失败", Toast.LENGTH_SHORT).show();
+                    setExportLogStatus(tr("保存失败，点按重试。", "Couldn’t save. Tap to retry."), EXPORT.get(), false);
+                    Toast.makeText(this, tr("保存日志失败", "Couldn’t save logs"), Toast.LENGTH_SHORT).show();
                 });
             }
         }, "LocalAiNotif-save-log-saf").start();
@@ -220,7 +226,7 @@ public final class AboutActivity extends Activity {
 
     private View buildContentView() {
         HyperSettingsUi.PageShell shell = HyperSettingsUi.buildPageShell(
-                this, mPalette, "关于", true);
+                this, mPalette, UiText.ABOUT.get(), true);
         // Use HyperOS classic centered hero header at top; collapsed sticky "关于" fades in on scroll.
         shell.largeTitle.setVisibility(View.GONE);
         LinearLayout content = shell.content;
@@ -228,14 +234,15 @@ public final class AboutActivity extends Activity {
         content.addView(buildHeroHeader());
 
         // Group 1: 入口设置
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "入口设置", 8));
+        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, tr("入口设置", "App shortcuts"), 8));
         LinearLayout entryCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
 
         mSystemEntryRow = HyperSettingsUi.createSwitchRow(
                 this,
                 mPalette,
-                "在系统设置中显示入口",
-                "在系统「通知与状态栏」的「小米超级岛」下方显示入口。",
+                tr("在系统设置中显示入口", "Show in system settings"),
+                tr("在系统「通知与状态栏」的「小米超级岛」下方显示入口。",
+                        "Add a shortcut below Xiaomi HyperIsland in Notifications & status bar."),
                 mShowInSystemSettings,
                 true,
                 false);
@@ -247,7 +254,7 @@ public final class AboutActivity extends Activity {
         mHideIconRow = HyperSettingsUi.createSwitchRow(
                 this,
                 mPalette,
-                "隐藏桌面图标",
+                tr("隐藏桌面图标", "Hide home screen icon"),
                 buildHideIconSubtitle(mShowInSystemSettings),
                 iconHidden,
                 false,
@@ -257,41 +264,43 @@ public final class AboutActivity extends Activity {
         content.addView(entryCard);
 
         // Group 2: 项目信息
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "项目信息", 20));
+        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, tr("项目信息", "Project"), 20));
         LinearLayout projectCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
 
         HyperSettingsUi.NavRowParts devRow = HyperSettingsUi.createNavRow(
-                this, mPalette, "开发者", null, DEVELOPER_NAME, false, true, false);
+                this, mPalette, tr("开发者", "Developer"), null, DEVELOPER_NAME.get(), false, true, false);
         makeStaticInfoRow(devRow);
         projectCard.addView(devRow.row);
         projectCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         HyperSettingsUi.NavRowParts licenseRow = HyperSettingsUi.createNavRow(
-                this, mPalette, "开源协议", null, "GPL-3.0", false, false, false);
+                this, mPalette, tr("开源协议", "License"), null, "GPL-3.0", false, false, false);
         licenseRow.row.setOnClickListener(v -> showLicenseBottomSheet());
         projectCard.addView(licenseRow.row);
         projectCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         HyperSettingsUi.NavRowParts repoRow = HyperSettingsUi.createNavRow(
-                this, mPalette, "GitHub 仓库", null, null, false, false, false);
+                this, mPalette, tr("GitHub 仓库", "GitHub repository"), null, null, false, false, false);
         HyperSettingsUi.setWrappingPathValue(this, repoRow, "InternetBugs/LocalAiNotif-For-HyperOS");
         repoRow.row.setOnClickListener(v -> openExternalUrl(REPO_URL));
         projectCard.addView(repoRow.row);
         projectCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mUpdateRow = HyperSettingsUi.createNavRow(
-                this, mPalette, "检查更新", "检查是否有新的正式版。", null, false, false, true);
+                this, mPalette, tr("检查更新", "Check for updates"), tr("检查是否有新的正式版。",
+                        "Look for a new stable release."), null, false, false, true);
         mUpdateRow.summary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         mUpdateRow.row.setOnClickListener(view -> checkForUpdate());
         projectCard.addView(mUpdateRow.row);
         content.addView(projectCard);
 
         // Group 3: 运行环境
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "运行环境", 20));
+        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, tr("运行环境", "System information"), 20));
         LinearLayout envCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
 
         mModuleStatusRow = HyperSettingsUi.createNavRow(
-                this, mPalette, "LSPosed 模块状态", "正在检测模块激活状态…", "检测中", true, true, false);
+                this, mPalette, tr("LSPosed 模块状态", "LSPosed status"), tr("正在检测模块激活状态…",
+                        "Checking module status…"), tr("检测中", "Checking"), true, true, false);
         mModuleStatusRow.chevron.setVisibility(View.GONE);
         LinearLayout.LayoutParams statusValLp =
                 (LinearLayout.LayoutParams) mModuleStatusRow.value.getLayoutParams();
@@ -302,37 +311,40 @@ public final class AboutActivity extends Activity {
         mModuleStatusRow.row.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             refreshConfigAndProbe(true);
-            Toast.makeText(this, "正在重新检测模块状态…", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("正在重新检测模块状态…", "Checking module status again…"), Toast.LENGTH_SHORT).show();
         });
         envCard.addView(mModuleStatusRow.row);
         envCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mDeviceRow = HyperSettingsUi.createNavRow(
-                this, mPalette, "设备与系统", "", null, false, false, false);
+                this, mPalette, tr("设备与系统", "Device and system"), "", null, false, false, false);
         makeStaticInfoRow(mDeviceRow);
         envCard.addView(mDeviceRow.row);
         envCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mModelStatusRow = HyperSettingsUi.createNavRow(
-                this, mPalette, "当前模型与引擎", "正在检测模型状态…", "检测中", true, false, false);
+                this, mPalette, tr("当前模型与引擎", "Model and engine"),
+                tr("正在检测模型状态…", "Checking model status…"), tr("检测中", "Checking"), true, false, false);
         makeStaticInfoRow(mModelStatusRow);
         envCard.addView(mModelStatusRow.row);
         envCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         HyperSettingsUi.NavRowParts copyDiagRow = HyperSettingsUi.createNavRow(
-                this, mPalette, "复制诊断信息", "汇总版本、模块状态、系统与模型信息，便于反馈问题。",
-                "复制", false, false, false);
+                this, mPalette, tr("复制诊断信息", "Copy diagnostics"), tr("汇总版本、模块状态、系统与模型信息，便于反馈问题。",
+                        "Include version, module, system and model details in a bug report."),
+                tr("复制", "Copy"), false, false, false);
         copyDiagRow.value.setTextColor(mPalette.accent);
         copyDiagRow.row.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            copyToClipboard("LocalAiNotif 诊断信息", buildDiagnosticsText(), "已复制诊断信息");
+            copyToClipboard(tr("LocalAiNotif 诊断信息",
+                    "LocalAiNotif diagnostics"), buildDiagnosticsText(), tr("已复制诊断信息", "Diagnostics copied"));
         });
         envCard.addView(copyDiagRow.row);
         envCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mExportLogRow = HyperSettingsUi.createNavRow(
-                this, mPalette, "导出日志", DEFAULT_EXPORT_LOG_SUMMARY,
-                "导出", false, false, true);
+                this, mPalette, tr("导出日志", "Export logs"), DEFAULT_EXPORT_LOG_SUMMARY.get(),
+                EXPORT.get(), false, false, true);
         mExportLogRow.value.setTextColor(mPalette.accent);
         mExportLogRow.summary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         mExportLogRow.row.setOnClickListener(v -> onExportLogClicked());
@@ -343,7 +355,8 @@ public final class AboutActivity extends Activity {
         content.addView(HyperSettingsUi.createFooter(
                 this,
                 mPalette,
-                "所有通知分类与摘要均在设备本地通过端侧模型完成，不上传任何隐私数据，无需云端 API。"));
+                tr("所有通知分类与摘要均在设备本地通过端侧模型完成，不上传任何隐私数据，无需云端 API。",
+                        "Classification and summaries run on your device. No private data is uploaded or sent to a cloud API.")));
 
         return shell.root;
     }
@@ -387,14 +400,16 @@ public final class AboutActivity extends Activity {
                 this, mPalette, versionPill, HyperSettingsUi.CapsuleStyle.SOFT_BLUE, 12f);
         versionPill.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            copyToClipboard("应用版本", HyperSettingsUi.resolveAppTitle(this) + " " + versionPillText, "已复制版本信息");
+            copyToClipboard(tr("应用版本", "App version"),
+                    HyperSettingsUi.resolveAppTitle(this) + " " + versionPillText, tr("已复制版本信息", "Version copied"));
         });
         LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pillLp.topMargin = dp(8);
         hero.addView(versionPill, pillLp);
 
-        TextView tagline = HyperSettingsUi.createText(this, "本地端侧大模型驱动的 HyperOS 智能通知模块",
+        TextView tagline = HyperSettingsUi.createText(this, tr("本地端侧大模型驱动的 HyperOS 智能通知模块",
+                "On-device AI for HyperOS notifications"),
                 13.5f, 400, mPalette.textSecondary);
         tagline.setGravity(Gravity.CENTER);
         tagline.setLineSpacing(dp(3), 1.0f);
@@ -410,9 +425,10 @@ public final class AboutActivity extends Activity {
             HyperSettingsUi.showConfirmDialog(
                     this,
                     mPalette,
-                    "关闭系统设置入口",
-                    "当前已隐藏桌面图标。关闭系统设置入口后，后续仅能从「LSPosed 管理器」重新打开本应用。",
-                    "仍要关闭",
+                    tr("关闭系统设置入口", "Hide settings shortcut?"),
+                    tr("当前已隐藏桌面图标。关闭系统设置入口后，后续仅能从「LSPosed 管理器」重新打开本应用。",
+                            "The home screen icon is already hidden. If you hide this shortcut, you can only open the app from LSPosed Manager."),
+                    tr("仍要关闭", "Hide shortcut"),
                     true,
                     () -> commitSystemEntryToggle(false));
             return;
@@ -442,21 +458,23 @@ public final class AboutActivity extends Activity {
                         mSystemEntryRow.toggle.setChecked(!target, true);
                     }
                 },
-                "无法保存入口设置");
+                tr("无法保存入口设置", "Couldn’t save shortcut settings"));
     }
 
     private void onHideIconClicked(View view) {
         boolean currentlyHidden = isLauncherIconHidden();
         if (!currentlyHidden) {
             String message = mShowInSystemSettings
-                    ? "隐藏后桌面将不再显示应用图标，你仍可从「系统设置 › 通知与状态栏 › 端侧AI通知总结」或「LSPosed 管理器」重新打开。"
-                    : "当前未开启系统设置入口。隐藏桌面图标后，你仅能从「LSPosed 管理器」重新打开本应用。";
+                    ? tr("隐藏后桌面将不再显示应用图标，你仍可从「系统设置 › 通知与状态栏 › 端侧AI通知总结」或「LSPosed 管理器」重新打开。",
+                            "You can still open the app from Settings › Notifications & status bar or LSPosed Manager.")
+                    : tr("当前未开启系统设置入口。隐藏桌面图标后，你仅能从「LSPosed 管理器」重新打开本应用。",
+                            "The system settings shortcut is off. If you hide the icon, you can only open the app from LSPosed Manager.");
             HyperSettingsUi.showConfirmDialog(
                     this,
                     mPalette,
-                    "隐藏桌面图标",
+                    tr("隐藏桌面图标", "Hide home screen icon"),
                     message,
-                    "确认隐藏",
+                    tr("确认隐藏", "Hide icon"),
                     !mShowInSystemSettings,
                     () -> applyLauncherIconHidden(true));
         } else {
@@ -476,10 +494,13 @@ public final class AboutActivity extends Activity {
                             : PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                     PackageManager.DONT_KILL_APP);
             renderLauncherIconState(true);
-            Toast.makeText(this, hidden ? "已隐藏桌面图标" : "已恢复桌面图标", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, hidden ? tr("已隐藏桌面图标",
+                    "Home screen icon hidden") : tr("已恢复桌面图标",
+                    "Home screen icon restored"), Toast.LENGTH_SHORT).show();
         } catch (RuntimeException e) {
             renderLauncherIconState(true);
-            Toast.makeText(this, "切换桌面图标失败", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("切换桌面图标失败",
+                    "Couldn’t change the home screen icon"), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -501,8 +522,9 @@ public final class AboutActivity extends Activity {
 
     private static String buildHideIconSubtitle(boolean systemEntryEnabled) {
         return systemEntryEnabled
-                ? "隐藏桌面启动图标，可从「系统设置 › 通知与状态栏」或 LSPosed 管理器打开。"
-                : "隐藏桌面启动图标，隐藏后可从「LSPosed 管理器」重新打开。";
+                ? tr("隐藏桌面启动图标，可从「系统设置 › 通知与状态栏」或 LSPosed 管理器打开。",
+                        "You can still open the app from Settings › Notifications & status bar or LSPosed Manager.")
+                : tr("隐藏桌面启动图标，隐藏后可从「LSPosed 管理器」重新打开。", "You can still open the app from LSPosed Manager.");
     }
 
     private void refreshConfigAndProbe(boolean allowPing) {
@@ -583,29 +605,34 @@ public final class AboutActivity extends Activity {
         if (currentSystemVerified) {
             mModuleStatusRow.statusDot.setColor(mPalette.statusReady);
             mModuleStatusRow.value.setTextColor(mPalette.statusReady);
-            mModuleStatusRow.value.setText("已激活");
-            mModuleStatusRow.summary.setText(resolveFrameworkDisplay() + " · 系统 Hook 运行中");
+            mModuleStatusRow.value.setText(tr("已激活", "Active"));
+            mModuleStatusRow.summary.setText(resolveFrameworkDisplay() + tr(" · 系统 Hook 运行中",
+                    " · System hooks active"));
         } else if (mHookProbePending) {
             mModuleStatusRow.statusDot.setColor(mPalette.accent);
             mModuleStatusRow.value.setTextColor(mPalette.accent);
-            mModuleStatusRow.value.setText("检测中");
-            mModuleStatusRow.summary.setText("正在探测 LSPosed 与系统服务 Hook 状态…");
+            mModuleStatusRow.value.setText(tr("检测中", "Checking"));
+            mModuleStatusRow.summary.setText(tr("正在探测 LSPosed 与系统服务 Hook 状态…",
+                    "Checking LSPosed and system hooks…"));
         } else if (mSystemHookActive) {
             mModuleStatusRow.statusDot.setColor(mPalette.statusWarn);
             mModuleStatusRow.value.setTextColor(mPalette.statusWarn);
-            mModuleStatusRow.value.setText("需软重启");
-            mModuleStatusRow.summary.setText("旧版系统 Hook 运行中，更新模块后请软重启使新版生效。");
+            mModuleStatusRow.value.setText(tr("需软重启", "Restart needed"));
+            mModuleStatusRow.summary.setText(tr("旧版系统 Hook 运行中，更新模块后请软重启使新版生效。",
+                    "An older version of the system hooks is running. Soft reboot to apply the update."));
         } else if (selfHooked) {
             mModuleStatusRow.statusDot.setColor(mPalette.statusWarn);
             mModuleStatusRow.value.setTextColor(mPalette.statusWarn);
-            mModuleStatusRow.value.setText("需软重启");
+            mModuleStatusRow.value.setText(tr("需软重启", "Restart needed"));
             mModuleStatusRow.summary.setText(
-                    ModuleStatus.formatFrameworkSummary() + " 已注入本应用，但系统服务尚未加载，请软重启设备。");
+                    ModuleStatus.formatFrameworkSummary() + tr(" 已注入本应用，但系统服务尚未加载，请软重启设备。",
+                            " is active in the app, but the system service hasn’t loaded the module. Soft reboot your phone."));
         } else {
             mModuleStatusRow.statusDot.setColor(mPalette.danger);
             mModuleStatusRow.value.setTextColor(mPalette.danger);
-            mModuleStatusRow.value.setText("未激活");
-            mModuleStatusRow.summary.setText("未检测到模块生效，请在 LSPosed 管理器中启用并软重启设备。");
+            mModuleStatusRow.value.setText(tr("未激活", "Inactive"));
+            mModuleStatusRow.summary.setText(tr("未检测到模块生效，请在 LSPosed 管理器中启用并软重启设备。",
+                    "Enable the module in LSPosed Manager and soft reboot your phone."));
         }
     }
 
@@ -647,31 +674,37 @@ public final class AboutActivity extends Activity {
             int hexArch = mLastConfig != null ? mLastConfig.getInt(Config.KEY_HEXAGON_ARCH, 0) : 0;
             String activeLabel = Config.formatActiveBackendLabel(activeBackend, hexArch);
             String engineState = loading
-                    ? "正在加载"
+                    ? tr("正在加载", "Loading")
                     : (loaded
-                            ? ("引擎已加载" + (activeLabel.isEmpty() ? "" : " · " + activeLabel))
-                            : "引擎待机");
+                            ? (tr("引擎已加载", "Engine loaded") + (activeLabel.isEmpty() ? "" : " · " + activeLabel))
+                            : tr("引擎待机", "Engine idle"));
             mModelStatusRow.statusDot.setColor(mPalette.statusReady);
             mModelStatusRow.value.setTextColor(mPalette.textSecondary);
             mModelStatusRow.value.setText(displayName);
             String size = mActiveSize != null && modelPath.equals(mActiveSize.path())
-                    ? "（" + ModelCatalog.formatBytes(mActiveSize.bytes()) + "）" : "";
-            mModelStatusRow.summary.setText("已就绪" + size + " · " + engineState);
+                    ? UiText.inParentheses(ModelCatalog.formatBytes(mActiveSize.bytes())) : "";
+            mModelStatusRow.summary.setText(tr("已就绪", "Ready") + size + " · " + engineState);
         } else {
             mModelStatusRow.statusDot.setColor(mPalette.statusWarn);
             mModelStatusRow.value.setTextColor(mPalette.statusWarn);
-            mModelStatusRow.value.setText("未下载");
-            mModelStatusRow.summary.setText("尚未下载或配置本地端侧模型。");
+            mModelStatusRow.value.setText(UiText.NOT_DOWNLOADED.get());
+            mModelStatusRow.summary.setText(tr("尚未下载或配置本地端侧模型。",
+                    "No local model has been downloaded or configured."));
         }
     }
 
     private void showLicenseBottomSheet() {
-        HyperSettingsUi.showMessageSheet(this, mPalette, "GNU GPL v3.0 开源协议",
-                "LocalAiNotif 依据 GNU General Public License v3.0 发布。\n\n"
+        HyperSettingsUi.showMessageSheet(this, mPalette, tr("GNU GPL v3.0 开源协议", "GNU GPL v3.0"),
+                tr("LocalAiNotif 依据 GNU General Public License v3.0 发布。\n\n"
                         + "• 你可以自由使用、学习、修改与再分发本项目源代码。\n"
                         + "• 基于本项目的修改或衍生作品须同样以 GPL-3.0 协议开放源码，并保留原作者版权与协议声明。\n"
                         + "• 本软件按「现状」提供，不附带任何明示或暗示的担保。",
-                false, "关闭", "在 GitHub 查看全文", HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE,
+                        "LocalAiNotif is released under the GNU General Public License v3.0.\n\n"
+                        + "• You may use, study, modify and redistribute the source code.\n"
+                        + "• When distributing modified versions, make the source available under GPL-3.0 "
+                        + "and retain the original copyright and license notices.\n"
+                        + "• The software comes as is, without any express or implied warranty."),
+                false, UiText.CLOSE.get(), tr("在 GitHub 查看全文", "View on GitHub"), HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE,
                 () -> openExternalUrl(LICENSE_URL));
     }
 
@@ -705,7 +738,7 @@ public final class AboutActivity extends Activity {
 
     private void checkForUpdate() {
         mUpdateRow.row.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-        setUpdateStatus("正在检查更新…", true);
+        setUpdateStatus(tr("正在检查更新…", "Checking for updates…"), true);
         new Thread(() -> {
             try {
                 PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
@@ -714,18 +747,19 @@ public final class AboutActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     if (update == null) {
-                        setUpdateStatus("当前版本 v" + installed + " 无需更新。", false);
+                        setUpdateStatus(fmt("当前版本 v%s 无需更新。", "v%s is up to date.", installed), false);
                         return;
                     }
-                    setUpdateStatus("发现新版本 " + update.tag, false);
+                    setUpdateStatus(tr("发现新版本 ", "Update available · ") + update.tag, false);
                     if (!hasWindowFocus()) return;
                     showUpdateDialog(update, installed);
                 });
             } catch (IOException | JSONException | PackageManager.NameNotFoundException | RuntimeException failure) {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    setUpdateStatus("检查失败，点按重试。", false);
-                    if (hasWindowFocus()) showUpdateFallback("暂时无法获取版本信息，可前往发布页查看。", RELEASES_URL);
+                    setUpdateStatus(tr("检查失败，点按重试。", "Check failed. Tap to retry."), false);
+                    if (hasWindowFocus()) showUpdateFallback(tr("暂时无法获取版本信息，可前往发布页查看。",
+                            "Version information is unavailable. You can check the releases page."), RELEASES_URL);
                 });
             }
         }, "LocalAiNotif-check-update").start();
@@ -740,10 +774,11 @@ public final class AboutActivity extends Activity {
         List<ReleaseUpdate.NoteBlock> blocks = ReleaseUpdate.parseNotes(update.notes);
 
         Dialog dialog = HyperSettingsUi.createBottomSheetDialog(this);
-        LinearLayout sheet = createDetailSheet("发现新版本", update.tag);
+        LinearLayout sheet = createDetailSheet(tr("发现新版本", "Update available"), update.tag);
         TextView meta = HyperSettingsUi.createText(this, downloadable
-                ? "当前版本 v" + installedVersion + " · 安装包 " + ModelCatalog.formatBytes(update.size)
-                : "当前版本 v" + installedVersion + " · 暂未提供直链安装包",
+                ? fmt("当前版本 v%s · 安装包 %s", "Installed v%s · APK %s",
+                        installedVersion, ModelCatalog.formatBytes(update.size))
+                : fmt("当前版本 v%s · 暂未提供直链安装包", "Installed v%s · No direct download", installedVersion),
                 13.5f, 400, mPalette.textSecondary);
         meta.setLineSpacing(dp(2.5f), 1.0f);
         sheet.addView(meta, HyperSettingsUi.fullWidthParams(dp(8)));
@@ -775,7 +810,7 @@ public final class AboutActivity extends Activity {
 
             ReleaseUpdate.NoteBlockType prevType = null;
             if (blocks.get(0).type() != ReleaseUpdate.NoteBlockType.HEADING) {
-                notesContent.addView(createNoteHeadingView("更新内容", 2, true));
+                notesContent.addView(createNoteHeadingView(tr("更新内容", "What’s new"), 2, true));
                 prevType = ReleaseUpdate.NoteBlockType.HEADING;
             }
             for (ReleaseUpdate.NoteBlock block : blocks) {
@@ -791,8 +826,9 @@ public final class AboutActivity extends Activity {
             sheet.addView(notesCard, HyperSettingsUi.fullWidthParams(dp(14)));
         } else {
             TextView emptyNotes = HyperSettingsUi.createText(this, downloadable
-                    ? "此版本暂无更新说明。"
-                    : "此版本暂未提供可下载的安装包，也暂无更新说明，可前往发布页查看。",
+                    ? tr("此版本暂无更新说明。", "No release notes available.")
+                    : tr("此版本暂未提供可下载的安装包，也暂无更新说明，可前往发布页查看。",
+                            "No APK or release notes available. Check the releases page for details."),
                     13.5f, 400, mPalette.textSecondary);
             emptyNotes.setLineSpacing(dp(3f), 1.0f);
             sheet.addView(emptyNotes, HyperSettingsUi.fullWidthParams(dp(12)));
@@ -800,13 +836,13 @@ public final class AboutActivity extends Activity {
 
         if (downloadable || !blocks.isEmpty()) {
             addSheetHint(sheet, dialog, downloadable
-                    ? "安装包将保存到系统「下载」文件夹。"
-                    : "此版本暂未提供可下载的安装包，可前往发布页查看。",
-                    8, downloadable ? "查看发布页" : null, 4, () -> openExternalUrl(releaseUrl));
+                    ? tr("安装包将保存到系统「下载」文件夹。", "The APK will be saved to Downloads.")
+                    : tr("此版本暂未提供可下载的安装包，可前往发布页查看。", "No APK is available. Check the releases page for details."),
+                    8, downloadable ? tr("查看发布页", "Releases") : null, 4, () -> openExternalUrl(releaseUrl));
         }
 
-        sheet.addView(HyperSettingsUi.createSheetButtons(this, mPalette, dialog, "取消", null,
-                downloadable ? "下载更新" : "查看发布页", HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE,
+        sheet.addView(HyperSettingsUi.createSheetButtons(this, mPalette, dialog, UiText.CANCEL.get(), null,
+                downloadable ? tr("下载更新", "Download") : tr("查看发布页", "Releases"), HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE,
                 downloadable ? () -> downloadUpdate(update) : () -> openExternalUrl(releaseUrl)),
                 HyperSettingsUi.fullWidthParams(dp(16)));
 
@@ -961,14 +997,17 @@ public final class AboutActivity extends Activity {
     }
 
     private void downloadUpdate(ReleaseUpdate update) {
-        setUpdateStatus("正在准备下载…", true);
+        setUpdateStatus(tr("正在准备下载…", "Preparing download…"), true);
         new Thread(() -> {
             try {
                 ReleaseUpdate.DownloadState state = ReleaseUpdate.download(getApplicationContext(), update);
                 String status = switch (state) {
-                    case QUEUED -> "已开始下载 " + update.tag + "，可在系统「下载」中查看。";
-                    case IN_PROGRESS -> "正在下载 " + update.tag + "，可在系统「下载」中查看。";
-                    case ALREADY_DOWNLOADED -> "已下载 " + update.tag + "，可在系统「下载」中打开。";
+                    case QUEUED -> fmt("已开始下载 %s，可在系统「下载」中查看。",
+                                "Started downloading %s. Check Downloads for progress.", update.tag);
+                    case IN_PROGRESS -> fmt("正在下载 %s，可在系统「下载」中查看。",
+                                "Downloading %s. Check Downloads for progress.", update.tag);
+                    case ALREADY_DOWNLOADED -> fmt("已下载 %s，可在系统「下载」中打开。",
+                                "%s is ready. Open it in Downloads.", update.tag);
                 };
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
@@ -977,8 +1016,9 @@ public final class AboutActivity extends Activity {
             } catch (IOException | RuntimeException failure) {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    setUpdateStatus("无法开始下载，点按重试。", false);
-                    if (hasWindowFocus()) showUpdateFallback("系统下载服务不可用，可前往发布页下载。",
+                    setUpdateStatus(tr("无法开始下载，点按重试。", "Couldn’t start download. Tap to retry."), false);
+                    if (hasWindowFocus()) showUpdateFallback(tr("系统下载服务不可用，可前往发布页下载。",
+                            "The download service is unavailable. Try the releases page."),
                             REPO_URL + "/releases/tag/" + update.tag);
                 });
             }
@@ -991,7 +1031,8 @@ public final class AboutActivity extends Activity {
     }
 
     private void showUpdateFallback(String message, String url) {
-        HyperSettingsUi.showConfirmDialog(this, mPalette, "检查更新", message, "查看发布页", false,
+        HyperSettingsUi.showConfirmDialog(this, mPalette, tr("检查更新", "Check for updates"), message,
+                tr("查看发布页", "Releases"), false,
                 () -> openExternalUrl(url));
     }
 
@@ -1001,7 +1042,7 @@ public final class AboutActivity extends Activity {
         try {
             startActivity(intent);
         } catch (ActivityNotFoundException e) {
-            copyToClipboard("链接", url, "未找到浏览器，已复制链接");
+            copyToClipboard(tr("链接", "Link"), url, tr("未找到浏览器，已复制链接", "No browser found. Link copied."));
         }
     }
 
@@ -1016,7 +1057,8 @@ public final class AboutActivity extends Activity {
     private void onExportLogClicked() {
         if (mLogExportBusy || mExportLogRow == null) return;
         mExportLogRow.row.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-        setExportLogStatus("正在汇总诊断信息与各进程运行日志…", "采集中…", true);
+        setExportLogStatus(tr("正在汇总诊断信息与各进程运行日志…",
+                "Collecting diagnostics and logs from each process…"), tr("采集中…", "Collecting…"), true);
         String uiDiagnostics = buildDiagnosticsText();
         new Thread(() -> {
             try {
@@ -1025,15 +1067,15 @@ public final class AboutActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     mPendingSaveLogPath = result.file.getAbsolutePath();
-                    setExportLogStatus(DEFAULT_EXPORT_LOG_SUMMARY, "导出", false);
+                    setExportLogStatus(DEFAULT_EXPORT_LOG_SUMMARY.get(), EXPORT.get(), false);
                     showExportLogDialog(result);
                 });
             } catch (IOException | RuntimeException e) {
                 DiagnosticLog.e("LocalAiNotif", "Failed to collect diagnostic logs", e);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    setExportLogStatus("采集失败，点按重试。", "导出", false);
-                    Toast.makeText(this, "导出日志失败", Toast.LENGTH_SHORT).show();
+                    setExportLogStatus(tr("采集失败，点按重试。", "Collection failed. Tap to retry."), EXPORT.get(), false);
+                    Toast.makeText(this, tr("导出日志失败", "Couldn’t export logs"), Toast.LENGTH_SHORT).show();
                 });
             }
         }, "LocalAiNotif-export-log").start();
@@ -1052,7 +1094,7 @@ public final class AboutActivity extends Activity {
             mExportDialog.dismiss();
         }
         Dialog dialog = HyperSettingsUi.createBottomSheetDialog(this);
-        LinearLayout sheet = createDetailSheet("导出运行日志", ModelCatalog.formatBytes(result.sizeBytes));
+        LinearLayout sheet = createDetailSheet(tr("导出运行日志", "Export logs"), ModelCatalog.formatBytes(result.sizeBytes));
         TextView fileMeta = HyperSettingsUi.createText(this, null, 13f, 400, mPalette.textSecondary);
         fileMeta.setLineSpacing(dp(2.5f), 1.0f);
         HyperSettingsUi.setPathText(fileMeta, result.fileName);
@@ -1061,19 +1103,22 @@ public final class AboutActivity extends Activity {
         LinearLayout summaryCard = HyperSettingsUi.createSheetInfoBox(this, mPalette);
         addExportSummaryRow(
                 summaryCard,
-                "诊断与配置状态",
-                result.providerResponded ? "已包含" : "部分（引擎未响应）",
+                tr("诊断与配置状态", "Diagnostics and settings"),
+                result.providerResponded ? tr("已包含", "Included") : tr("部分（引擎未响应）", "Engine offline · Partial"),
                 result.providerResponded ? mPalette.statusReady : mPalette.statusWarn);
 
-        boolean sysOk = addProcessReport(summaryCard, "系统服务 Hook", result.reportOf(LogExporter.PROC_SYSTEM_SERVER));
-        boolean uiOk = addProcessReport(summaryCard, "系统界面 Hook", result.reportOf(LogExporter.PROC_SYSTEM_UI));
+        boolean sysOk = addProcessReport(summaryCard, tr("系统服务 Hook", "System service hooks"),
+                result.reportOf(LogExporter.PROC_SYSTEM_SERVER));
+        boolean uiOk = addProcessReport(summaryCard, tr("系统界面 Hook", "System UI hooks"),
+                result.reportOf(LogExporter.PROC_SYSTEM_UI));
 
         String inferenceText = result.inferenceHistoryLines > 0
-                ? ("历史 " + result.inferenceHistoryLines + " 行 · 实时 " + result.appLogcatLines + " 行")
-                : ("实时 " + result.appLogcatLines + " 行");
+                ? fmt("历史 %d 行 · 实时 %d 行", "Saved %d · Live %d",
+                        result.inferenceHistoryLines, result.appLogcatLines)
+                : fmt("实时 %d 行", "Live %d", result.appLogcatLines);
         addExportSummaryRow(
                 summaryCard,
-                "推理与原生日志",
+                tr("推理与原生日志", "Inference and native logs"),
                 inferenceText,
                 (result.inferenceHistoryLines > 0 || result.appLogcatLines > 0)
                         ? mPalette.statusReady
@@ -1082,8 +1127,8 @@ public final class AboutActivity extends Activity {
         if (result.crashLines > 0) {
             addExportSummaryRow(
                     summaryCard,
-                    "崩溃日志",
-                    "捕获 " + result.crashLines + " 行",
+                    tr("崩溃日志", "Crash logs"),
+                    fmt("捕获 %d 行", "Lines captured · %d", result.crashLines),
                     mPalette.danger);
         }
         LogExporter.ProcessReport settingsRep = result.reportOf(LogExporter.PROC_SETTINGS);
@@ -1093,18 +1138,20 @@ public final class AboutActivity extends Activity {
         if ((settingsRep != null && settingsRep.responded) || (miuiNotifRep != null && miuiNotifRep.responded)) {
             addExportSummaryRow(
                     summaryCard,
-                    "其他系统 Hook",
-                    "已采集 " + extraEntries + " 条",
+                    tr("其他系统 Hook", "Other system hooks"),
+                    fmt("已采集 %d 条", "Entries · %d", extraEntries),
                     mPalette.statusReady);
         }
 
         sheet.addView(summaryCard);
         addSheetHint(sheet, dialog, (!sysOk || !uiOk)
-                ? "已隐藏通知标题。更新模块后软重启可采集完整 Hook 日志。"
-                : "已自动隐藏通知标题，不含通知正文与摘要。",
-                10, "另存为…", 6, () -> launchSaveLogAsPicker(result.fileName));
-        sheet.addView(HyperSettingsUi.createSheetButtons(this, mPalette, dialog, "分享",
-                () -> shareExportedLog(result), "保存到下载", HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE,
+                ? tr("已隐藏通知标题。更新模块后软重启可采集完整 Hook 日志。",
+                        "Notification titles are hidden. Soft reboot after updating the module to collect all hook logs.")
+                : tr("已自动隐藏通知标题，不含通知正文与摘要。",
+                        "Notification titles are hidden. Logs exclude message text and summaries."),
+                10, tr("另存为…", "Save as…"), 6, () -> launchSaveLogAsPicker(result.fileName));
+        sheet.addView(HyperSettingsUi.createSheetButtons(this, mPalette, dialog, tr("分享", "Share"),
+                () -> shareExportedLog(result), tr("保存到下载", "Save to Downloads"), HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE,
                 () -> saveExportedLogToDownloads(result)), HyperSettingsUi.fullWidthParams(dp(16)));
 
         dialog.setOnDismissListener(d -> {
@@ -1113,13 +1160,16 @@ public final class AboutActivity extends Activity {
             }
         });
         mExportDialog = dialog;
-        HyperSettingsUi.attachBottomSheetContent(this, dialog, sheet);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(sheet);
+        HyperSettingsUi.attachBottomSheetContent(this, dialog, scroll);
         dialog.show();
     }
 
     private boolean addProcessReport(LinearLayout container, String label, LogExporter.ProcessReport report) {
         boolean responded = report != null && report.responded;
-        addExportSummaryRow(container, label, responded ? "已采集 " + report.entryCount + " 条" : "未响应",
+        addExportSummaryRow(container, label, responded
+                        ? fmt("已采集 %d 条", "Entries · %d", report.entryCount) : tr("未响应", "No response"),
                 responded ? mPalette.statusReady : mPalette.statusWarn);
         return responded;
     }
@@ -1131,6 +1181,8 @@ public final class AboutActivity extends Activity {
         row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView status = HyperSettingsUi.createLabel(this, statusText, 13.5f, 500, statusColor);
+        status.setMaxWidth(Math.min(dp(190), getResources().getDisplayMetrics().widthPixels / 2));
+        status.setGravity(Gravity.END);
         LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         statusLp.setMarginStart(dp(12));
@@ -1140,22 +1192,24 @@ public final class AboutActivity extends Activity {
     }
 
     private void saveExportedLogToDownloads(LogExporter.ExportResult result) {
-        setExportLogStatus("正在保存到「下载」文件夹…", "保存中…", true);
+        setExportLogStatus(tr("正在保存到「下载」文件夹…", "Saving to Downloads…"), tr("保存中…", "Saving…"), true);
         new Thread(() -> {
             try {
                 String savedPath = LogExporter.saveToDownloads(
                         getApplicationContext(), result.file, result.fileName);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    setExportLogStatus("已保存到 " + savedPath, "导出", false);
-                    Toast.makeText(this, "已保存到「下载/LocalAiNotif」文件夹", Toast.LENGTH_LONG).show();
+                    setExportLogStatus(tr("已保存到 ", "Saved to ") + savedPath, EXPORT.get(), false);
+                    Toast.makeText(this, tr("已保存到「下载/LocalAiNotif」文件夹",
+                            "Saved to Downloads/LocalAiNotif"), Toast.LENGTH_LONG).show();
                 });
             } catch (IOException | RuntimeException e) {
                 DiagnosticLog.e("LocalAiNotif", "Failed to save log to Downloads", e);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    setExportLogStatus("保存失败，点按重试。", "导出", false);
-                    Toast.makeText(this, "保存到下载失败，可尝试「另存为」", Toast.LENGTH_SHORT).show();
+                    setExportLogStatus(tr("保存失败，点按重试。", "Couldn’t save. Tap to retry."), EXPORT.get(), false);
+                    Toast.makeText(this, tr("保存到下载失败，可尝试「另存为」",
+                            "Couldn’t save to Downloads. Try Save as."), Toast.LENGTH_SHORT).show();
                 });
             }
         }, "LocalAiNotif-save-log-downloads").start();
@@ -1166,7 +1220,8 @@ public final class AboutActivity extends Activity {
             startActivity(LogExporter.createShareIntent(result.file, result.fileName));
         } catch (RuntimeException e) {
             DiagnosticLog.w("LocalAiNotif", "Failed to share exported log", e);
-            Toast.makeText(this, "无法打开分享菜单，请使用「保存到下载」", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("无法打开分享菜单，请使用「保存到下载」",
+                    "Can’t open the share menu. Use Save to Downloads."), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -1180,37 +1235,42 @@ public final class AboutActivity extends Activity {
             startActivityForResult(intent, REQUEST_CODE_SAVE_LOG_AS);
         } catch (RuntimeException e) {
             DiagnosticLog.w("LocalAiNotif", "Failed to launch SAF create document picker", e);
-            Toast.makeText(this, "系统未提供文件选择器，请使用「保存到下载」", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("系统未提供文件选择器，请使用「保存到下载」",
+                    "No file picker available. Use Save to Downloads."), Toast.LENGTH_SHORT).show();
         }
     }
 
     private String buildDiagnosticsText() {
         StringBuilder sb = new StringBuilder();
-        sb.append("LocalAiNotif 诊断信息\n");
-        sb.append("版本: ").append(resolveFullVersionLabel()).append('\n');
-        sb.append("LSPosed 框架: ").append(resolveFrameworkDisplay()).append('\n');
-        sb.append("LSPosed 自注入: ").append(ModuleStatus.isSelfHooked() ? "已注入" : "未注入").append('\n');
+        sb.append(tr("LocalAiNotif 诊断信息\n", "LocalAiNotif diagnostics\n"));
+        sb.append(tr("版本: ", "Version · ")).append(resolveFullVersionLabel()).append('\n');
+        sb.append(tr("LSPosed 框架: ", "LSPosed framework · ")).append(resolveFrameworkDisplay()).append('\n');
+        sb.append(tr("LSPosed 自注入: ", "LSPosed app hook · "))
+                .append(ModuleStatus.isSelfHooked() ? tr("已注入", "Active") : tr("未注入", "Inactive")).append('\n');
         sb.append("system_server Hook: ")
                 .append(isCurrentSystemHookVerified()
-                        ? "运行中 (code=" + mSystemHookVersionCode + ")"
-                        : (mSystemHookActive ? "旧版运行中（需软重启）" : "未检测到"))
+                        ? tr("运行中 (code=", "Running (code=") + mSystemHookVersionCode + ")"
+                        : (mSystemHookActive ? tr("旧版运行中（需软重启）",
+                                "Old version running (soft reboot needed)") : tr("未检测到", "Not detected")))
                 .append('\n');
-        sb.append("设备与系统: ").append(buildDeviceSummary()).append('\n');
+        sb.append(tr("设备与系统: ", "Device and system · ")).append(buildDeviceSummary()).append('\n');
         if (mModelStatusRow != null) {
-            sb.append("模型与引擎: ")
+            sb.append(tr("模型与引擎: ", "Model and engine · "))
                     .append(mModelStatusRow.value.getText())
                     .append(" / ")
                     .append(mModelStatusRow.summary.getText())
                     .append('\n');
         }
-        sb.append("推理后端: ").append(buildBackendDiagnosticsSummary()).append('\n');
-        sb.append("系统设置入口: ").append(mShowInSystemSettings ? "开启" : "关闭").append('\n');
-        sb.append("隐藏桌面图标: ").append(isLauncherIconHidden() ? "开启" : "关闭");
+        sb.append(tr("推理后端: ", "Inference backend · ")).append(buildBackendDiagnosticsSummary()).append('\n');
+        sb.append(tr("系统设置入口: ", "System settings shortcut · "))
+                .append(mShowInSystemSettings ? tr("开启", "On") : tr("关闭", "Off")).append('\n');
+        sb.append(tr("隐藏桌面图标: ", "Hide home screen icon · "))
+                .append(isLauncherIconHidden() ? tr("开启", "On") : tr("关闭", "Off"));
         return sb.toString();
     }
 
     private String buildBackendDiagnosticsSummary() {
-        if (mLastConfig == null) return "未知";
+        if (mLastConfig == null) return tr("未知", "Unknown");
         String pref = Config.sanitizeInferenceBackend(
                 mLastConfig.getString(Config.KEY_INFERENCE_BACKEND, Config.DEFAULT_INFERENCE_BACKEND));
         String active = mLastConfig.getString(Config.KEY_ACTIVE_BACKEND, "");
@@ -1218,9 +1278,9 @@ public final class AboutActivity extends Activity {
         String fallback = mLastConfig.getString(Config.KEY_BACKEND_FALLBACK_REASON, "");
         String activeLabel = Config.formatActiveBackendLabel(active, hexArch);
         StringBuilder sb = new StringBuilder();
-        sb.append("偏好=").append(Config.backendShortLabel(pref));
-        sb.append(", 当前=").append(activeLabel.isEmpty() ? "未加载" : activeLabel);
-        sb.append(", DSP=").append(hexArch > 0 ? String.format(java.util.Locale.ROOT, "v%02x", hexArch) : "无");
+        sb.append(tr("偏好=", "Preferred=")).append(Config.backendShortLabel(pref));
+        sb.append(tr(", 当前=", ", active=")).append(activeLabel.isEmpty() ? tr("未加载", "Not loaded") : activeLabel);
+        sb.append(", DSP=").append(hexArch > 0 ? String.format(java.util.Locale.ROOT, "v%02x", hexArch) : tr("无", "None"));
         if (fallback != null && !fallback.isEmpty()) {
             sb.append(" (").append(fallback).append(')');
         }
