@@ -55,12 +55,15 @@ import android.widget.Toast;
 
 import java.util.List;
 import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 /**
  * Pure-View Xiaomi HyperOS design system helpers shared by LocalAiNotif settings pages.
  */
 final class HyperSettingsUi {
+    // A quick return from a feature page must read the configuration after its pending save.
+    static final Executor FEATURE_IO = Executors.newSingleThreadExecutor();
     static final Uri PROVIDER = Uri.parse("content://" + Config.AUTHORITY);
     private static final PathInterpolator HYPER_EASE = new PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f);
     private static final PathInterpolator MENU_EXIT_EASE = new PathInterpolator(0.4f, 0f, 1f, 1f);
@@ -137,10 +140,29 @@ final class HyperSettingsUi {
         return wrap;
     }
 
+    /** The caption belongs to the illustration. The switch below has its own touch target. */
+    static TextView addFeaturePreview(LinearLayout content, Palette palette, View preview, String text) {
+        Context context = content.getContext();
+        LinearLayout card = createGroupCard(context, palette, 12);
+        FrameLayout wrap = new FrameLayout(context);
+        wrap.setPadding(dp(context, 16), dp(context, 16), dp(context, 16), dp(context, 4));
+        wrap.addView(preview, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.addView(wrap, fullWidthParams(0));
+        TextView caption = createLabel(context, text, 13f, 400, palette.textSecondary);
+        caption.setGravity(Gravity.CENTER_HORIZONTAL);
+        caption.setLineSpacing(dp(context, 3), 1f);
+        caption.setPadding(dp(context, 16), dp(context, 8), dp(context, 16), dp(context, 16));
+        card.addView(caption, fullWidthParams(0));
+        content.addView(card);
+        return caption;
+    }
+
     static final class Palette {
         final boolean dark;
         final int background;
         final int cardBackground;
+        final int cardShadow;
         final int cardPressed;
         final int dialogBackground;
         final int textPrimary;
@@ -184,6 +206,7 @@ final class HyperSettingsUi {
             this.dark = dark;
             background = dark ? 0xFF000000 : 0xFFF7F7F7;
             cardBackground = dark ? 0xFF1F1F1F : 0xFFFFFFFF;
+            cardShadow = dark ? Color.TRANSPARENT : 0x1B000000;
             cardPressed = dark ? 0xFF2B2B2B : 0xFFEDEDED;
             dialogBackground = dark ? 0xFF242424 : 0xFFFFFFFF;
             textPrimary = dark ? 0xE6FFFFFF : 0xE6000000;
@@ -311,8 +334,7 @@ final class HyperSettingsUi {
         scrollView.setVerticalScrollBarEnabled(false);
 
         FrameLayout maxWidthWrapper = new FrameLayout(activity);
-        LinearLayout content = new LinearLayout(activity);
-        content.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout content = new PageContent(activity, palette);
 
         boolean landscape = activity.getResources().getConfiguration().orientation
                 == Configuration.ORIENTATION_LANDSCAPE;
@@ -481,13 +503,47 @@ final class HyperSettingsUi {
         return footer;
     }
 
+    /** Draw outside each card's bounds, once per group, beneath the individual press states. */
+    private static final class PageContent extends LinearLayout {
+        private final Paint shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path outline = new Path();
+        private final RectF bounds = new RectF();
+        private final float radius;
+
+        PageContent(Context context, Palette palette) {
+            super(context);
+            setOrientation(VERTICAL);
+            radius = dpF(context, 18);
+            setWillNotDraw(palette.cardShadow == Color.TRANSPARENT);
+            shadow.setColor(palette.cardBackground);
+            shadow.setShadowLayer(dpF(context, 10), 0, dpF(context, 2), palette.cardShadow);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            for (int i = 0; i < getChildCount(); i++) {
+                View child = getChildAt(i);
+                if (!(child instanceof GroupCard) || child.getVisibility() != VISIBLE) continue;
+                bounds.set(child.getLeft(), child.getTop(), child.getRight(), child.getBottom());
+                buildSquirclePath(bounds, radius, outline);
+                canvas.drawPath(outline, shadow);
+            }
+        }
+    }
+
+    private static class GroupCard extends LinearLayout {
+        GroupCard(Context context, int bottomMarginDp) {
+            super(context);
+            setOrientation(VERTICAL);
+            LinearLayout.LayoutParams lp = fullWidthParams(0);
+            lp.setMargins(dp(context, 12), 0, dp(context, 12), dp(context, bottomMarginDp));
+            setLayoutParams(lp);
+        }
+    }
+
     static LinearLayout createGroupCard(Context context, Palette palette, int bottomMarginDp) {
-        LinearLayout card = new LinearLayout(context);
-        card.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout card = new GroupCard(context, bottomMarginDp);
         card.setBackground(createCardBackground(context, palette, 18f, false));
-        LinearLayout.LayoutParams lp = fullWidthParams(0);
-        lp.setMargins(dp(context, 12), 0, dp(context, 12), dp(context, bottomMarginDp));
-        card.setLayoutParams(lp);
         return card;
     }
 
@@ -499,6 +555,10 @@ final class HyperSettingsUi {
         lp.setMargins(dp(context, 16), 0, dp(context, 16), 0);
         divider.setLayoutParams(lp);
         return divider;
+    }
+
+    static void setRowDimmed(View row, boolean dimmed) {
+        if (row != null) row.setAlpha(dimmed ? 0.62f : 1.0f);
     }
 
     static Typeface typeface(int weight) {
@@ -662,11 +722,13 @@ final class HyperSettingsUi {
             boolean initialChecked,
             boolean roundTop,
             boolean roundBottom) {
-        LinearLayout row = createInteractiveRow(context, palette, roundTop, roundBottom, 72);
+        LinearLayout row = createInteractiveRow(context, palette, roundTop, roundBottom,
+                TextUtils.isEmpty(summaryText) ? 60 : 72);
         LinearLayout textCol = new LinearLayout(context);
         textCol.setOrientation(LinearLayout.VERTICAL);
         textCol.addView(createLabel(context, titleText, 16.5f, 500, palette.textPrimary));
         TextView summary = addRowSummary(context, palette, textCol, summaryText);
+        if (TextUtils.isEmpty(summaryText)) summary.setVisibility(View.GONE);
         row.addView(textCol, weightedParams(dp(context, 16)));
 
         HyperSwitchView toggle = new HyperSwitchView(context, palette);
@@ -2544,7 +2606,7 @@ final class HyperSettingsUi {
         private final Paint mCountPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         SummaryPreviewView(Context context, Palette palette) {
-            super(context, palette, 120f);
+            super(context, palette, 166f);
             mCountPaint.setTypeface(typeface(500));
             mCountPaint.setTextSize(dpF(context, 9.4f));
         }
@@ -2565,8 +2627,8 @@ final class HyperSettingsUi {
             float cardRadius = dpF(getContext(), 12f);
 
             // OFF state: 3 separate raw cards from same app
-            float rawCardH = dpF(getContext(), 28f);
-            float rawGap = dpF(getContext(), 6f);
+            float rawCardH = dpF(getContext(), 38f);
+            float rawGap = dpF(getContext(), 8f);
             float rawTotalH = rawCardH * 3f + rawGap * 2f;
             float rawStartY = (totalH - rawTotalH) * 0.5f;
 
@@ -2731,7 +2793,7 @@ final class HyperSettingsUi {
         private static final float[] LONG_LINE_RATIOS = {0.96f, 0.92f, 0.88f, 0.94f, 0.62f};
 
         RecapPreviewView(Context context, Palette palette) {
-            super(context, palette, 112f);
+            super(context, palette, 166f);
         }
 
         @Override
@@ -2750,7 +2812,7 @@ final class HyperSettingsUi {
             float cardRadius = dpF(getContext(), 12f);
 
             // OFF: tall dense 5-line single card; ON: sleek condensed 2-line single card
-            float cardH = lerp(dpF(getContext(), 92f), dpF(getContext(), 72f), s);
+            float cardH = lerp(dpF(getContext(), 124f), dpF(getContext(), 76f), s);
             float cardTop = (totalH - cardH) * 0.5f;
 
             mRect.set(left, cardTop, right, cardTop + cardH);
@@ -2859,7 +2921,7 @@ final class HyperSettingsUi {
         private SweepGradient cardRim, aura, comet;
 
         PriorityPreviewView(Context context, Palette palette) {
-            super(context, palette, 156f, 1250L);
+            super(context, palette, 216f, 1250L);
             rebuildShaders();
             mStrokePaint.setStrokeJoin(Paint.Join.ROUND);
             mAuraPaint.setStyle(Paint.Style.STROKE);
@@ -2915,10 +2977,10 @@ final class HyperSettingsUi {
             float outerPadH = dpF(getContext(), 16f);
             float cardLeft = stageLeft + outerPadH;
             float cardRight = stageRight - outerPadH;
-            float rowH = dpF(getContext(), 32f);
-            float normalGap = dpF(getContext(), 7f);
-            float footerH = dpF(getContext(), 24f);
-            float sectionGap = dpF(getContext(), 10f);
+            float rowH = dpF(getContext(), 41f);
+            float normalGap = dpF(getContext(), 9f);
+            float footerH = dpF(getContext(), 28f);
+            float sectionGap = dpF(getContext(), 14f);
             float cardRadius = dpF(getContext(), 13.5f);
 
             // OFF layout: 3 ordinary independent cards
@@ -3153,7 +3215,7 @@ final class HyperSettingsUi {
         private ValueAnimator mShimmerAnimator;
 
         ReducePreviewView(Context context, Palette palette) {
-            super(context, palette, 152f);
+            super(context, palette, 178f);
             mAppleIconPainter = new ReduceInterruptions.AppleIntelIridescentPainter(true);
             rebuildShaders();
             mPillBorderPaint.setStyle(Paint.Style.STROKE);
@@ -3266,8 +3328,8 @@ final class HyperSettingsUi {
             float left = stageLeft + padH;
             float right = stageRight - padH;
             float cardRadius = dpF(getContext(), 11f);
-            float cardH = dpF(getContext(), 30f);
-            float cardGap = dpF(getContext(), 6f);
+            float cardH = dpF(getContext(), 38f);
+            float cardGap = dpF(getContext(), 8f);
 
             // OFF vertical layout: 3 ordinary interrupting cards centered
             float offTotalH = cardH * 3f + cardGap * 2f;
@@ -3574,7 +3636,7 @@ final class HyperSettingsUi {
         private Shader wave;
 
         PromotionPreviewView(Context context, Palette palette) {
-            super(context, palette, 128f, 760L);
+            super(context, palette, 172f, 760L);
             divider = linear(null, 0, palette.dark ? 0x33FFFFFF : 0x1F000000, 0);
             rebuildShaders();
             mWavePaint.setStyle(Paint.Style.FILL);
@@ -3617,8 +3679,8 @@ final class HyperSettingsUi {
             float left = stageLeft + padH;
             float right = stageRight - padH;
             float cardRadius = dpF(getContext(), 11f);
-            float cardH = dpF(getContext(), 30f);
-            float cardGap = dpF(getContext(), 6f);
+            float cardH = dpF(getContext(), 38f);
+            float cardGap = dpF(getContext(), 8f);
 
             // OFF vertical layout: 3 notification cards (1 normal + 2 ad cards) centered
             float offTotalH = cardH * 3f + cardGap * 2f;
@@ -3626,7 +3688,7 @@ final class HyperSettingsUi {
 
             // ON vertical layout: 1 normal card + subtle divider + folded "推广通知" entrance bar + 2 tucked peeks
             float dividerGap = dpF(getContext(), 16f);
-            float entranceH = dpF(getContext(), 36f);
+            float entranceH = dpF(getContext(), 42f);
             float stackPeek1 = dpF(getContext(), 5.5f);
             float stackPeek2 = dpF(getContext(), 10.5f);
             float onTotalH = cardH + dividerGap + entranceH + stackPeek2;

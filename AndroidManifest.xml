@@ -72,6 +72,10 @@
             android:name=".ModelDownloadActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".RecapSettingsActivity"
+            android:exported="false" />
+
         <service
             android:name=".ModelDownloadService"
             android:exported="false"
