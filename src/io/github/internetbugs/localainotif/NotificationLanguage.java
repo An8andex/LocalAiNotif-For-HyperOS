@@ -32,7 +32,9 @@ final class NotificationLanguage {
     private static final Pattern HAN_RUN = Pattern.compile("\\p{sc=Han}+");
     private final EnumSet<UnicodeScript> scripts = EnumSet.noneOf(UnicodeScript.class);
     private final StringBuilder original = new StringBuilder();
+    private final StringBuilder bodies = new StringBuilder();
     private JapaneseKoreanFacts facts;
+    private DeliveryFacts delivery;
     private boolean mixedProse;
 
     boolean useChinesePrompt() {
@@ -54,6 +56,8 @@ final class NotificationLanguage {
 
     void add(String body, String title) {
         facts = null;
+        delivery = null;
+        if (body != null) bodies.append(body).append('\n');
         original.append('\n').append(title).append('\n').append(body);
         // A localized app name or a sender's name must not override the language of the message.
         String prose = body;
@@ -94,6 +98,10 @@ final class NotificationLanguage {
     boolean accepts(String output) {
         if (output == null || output.isEmpty()) return false;
         if (nativePrompt() != null && !facts().accepts(output)) return false;
+        if (scripts.size() == 1 && !mixedProse) {
+            if (delivery == null) delivery = DeliveryFacts.from(bodies);
+            if (!delivery.accepts(output)) return false;
+        }
         if (useChinesePrompt()) return HAN_RUN.matcher(output).find();
         if (scripts.isEmpty()) return false;
         if (!scripts.contains(UnicodeScript.HAN) && !scripts.contains(UnicodeScript.HIRAGANA)) {

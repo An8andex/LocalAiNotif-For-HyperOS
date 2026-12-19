@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
 /** Compare clocks separately from other numbers so a room number cannot justify a time. */
 final class JapaneseKoreanFacts {
     private static final String AM_PM = "[ap]\\.? *m(?![a-z])";
-    private static final Pattern CLOCK = Pattern.compile(
+    static final Pattern CLOCK = Pattern.compile(
             "(?i)(?<![0-9])(?:(午前|午後|上午|下午|오전|오후) *)?"
             + "([0-9]{1,2}|十[一二]?|[一二三四五六七八九兩两]|열한|열두|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열) *"
             + "(?:: *([0-9]{2})(?![0-9])|(?:時(?!間)|点|點|시(?!간))(?: *([0-9]{1,2}) *(?:分|분)| *(半|반))?"
@@ -87,7 +87,7 @@ final class JapaneseKoreanFacts {
         return end == 0 ? text : result.append(text, end, text.length()).toString();
     }
 
-    private static String canonicalTime(Matcher clock) {
+    static String canonicalTime(Matcher clock) {
         int hour = switch (clock.group(2)) {
             case "一", "한" -> 1;
             case "二", "兩", "两", "두" -> 2;
