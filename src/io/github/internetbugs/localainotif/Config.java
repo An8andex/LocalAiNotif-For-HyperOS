@@ -1,5 +1,7 @@
 package io.github.internetbugs.localainotif;
 
+import static io.github.internetbugs.localainotif.UiText.tr;
+
 import android.os.Build;
 
 import java.util.Locale;
@@ -227,7 +229,7 @@ public final class Config {
             case BACKEND_HEXAGON -> "Hexagon NPU";
             case BACKEND_VULKAN -> "Vulkan GPU";
             case BACKEND_CPU -> "CPU";
-            default -> "自动";
+            default -> tr("自动", "Auto");
         };
     }
 

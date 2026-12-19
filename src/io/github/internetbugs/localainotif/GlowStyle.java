@@ -1,5 +1,7 @@
 package io.github.internetbugs.localainotif;
 
+import static io.github.internetbugs.localainotif.UiText.tr;
+
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -274,7 +276,7 @@ final class GlowStyle {
     }
 
     static String displayLabel(String styleKey) {
-        return Config.isXiaoAiGlow(styleKey) ? "超级小爱流光" : "星云极光";
+        return Config.isXiaoAiGlow(styleKey) ? tr("超级小爱流光", "XiaoAi glow") : tr("星云极光", "Nebula aurora");
     }
 
     static void setCurrent(String styleKey) {

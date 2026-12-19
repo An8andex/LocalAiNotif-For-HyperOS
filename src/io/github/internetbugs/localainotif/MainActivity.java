@@ -1,5 +1,7 @@
 package io.github.internetbugs.localainotif;
 
+import static io.github.internetbugs.localainotif.UiText.tr;
+
 import android.app.Activity;
 import android.app.BroadcastOptions;
 import android.app.StatusBarManager;
@@ -19,14 +21,36 @@ import android.widget.LinearLayout;
 import android.widget.Toast;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity implements ModelDownloadManager.Listener {
+    private static final UiText FILTER_PROMOTIONS = new UiText(
+            "噪音过滤",
+            "Filter promotions");
+    private static final UiText REDUCE_SUMMARY = new UiText(
+            "开启系统勿扰，由 AI 放行重要通知。",
+            "Turn on Do Not Disturb and let AI allow priority notifications through.");
+    private static final UiText ADD_TILE_MANUALLY = new UiText(
+            "请在控制中心编辑页面手动添加「减少干扰」",
+            "Edit Control center to add Reduce interruptions manually");
+    private static final UiText AUTO_HARDWARE_SUMMARY = new UiText(
+            "优先使用已验证的 NPU，异常时回退 CPU。",
+            "Use a verified NPU when available. Switch to the CPU if it fails.");
+    private static final UiText KEEP_LOADED_SUMMARY = new UiText(
+            "保持模型常驻内存，通知到达时免冷启动。",
+            "Keep the model in memory so it’s ready when notifications arrive.");
+    private static final UiText LOAD_ON_DEMAND_SUMMARY = new UiText(
+            "关闭时按需加载，空闲 3 分钟无推理后自动释放内存。",
+            "When off, load the model as needed and free memory after 3 minutes of inactivity.");
+    private static final UiText SAVE_BACKEND_ERROR = new UiText(
+            "无法保存推理后端设置",
+            "Couldn’t save backend settings");
+
     private static final Executor OPTION_IO = Executors.newSingleThreadExecutor();
-    private static final String SYSTEM_SETTINGS_TITLE = "端侧AI通知总结";
     private static final String STATE_PRIORITY_ENABLED = "state_priority_enabled";
     private static final String STATE_GROUP_SUMMARY = "state_group_summary";
     private static final String STATE_RECAP_SCREEN_ON = "state_recap_screen_on";
@@ -275,7 +299,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         LinearLayout content = shell.content;
 
         // 1. Section: AI 摘要 (preview + toggle + subpage unified inside one 18dp squircle card)
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "AI 摘要", 2));
+        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, UiText.SUMMARY.get(), 2));
 
         LinearLayout summaryCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
 
@@ -287,21 +311,23 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         mSummaryRow = HyperSettingsUi.createSwitchRow(
                 this,
                 mPalette,
-                "AI 摘要",
-                "将同一应用的多条折叠通知汇总为简明摘要。",
+                UiText.SUMMARY.get(),
+                tr("将同一应用的多条折叠通知汇总为简明摘要。",
+                        "Combine grouped notifications from the same app into a short summary."),
                 initialSummary,
                 false,
                 false);
         bindSwitch(mSummaryRow, Config.KEY_GROUP_SUMMARY, this::setSummaryVisual,
-                true, "无法保存 AI 摘要设置");
+                true, tr("无法保存 AI 摘要设置", "Couldn’t save AI summary settings"));
         summaryCard.addView(mSummaryRow.row);
         summaryCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mSummaryAdvancedRow = HyperSettingsUi.createNavRow(
                 this,
                 mPalette,
-                "摘要触发设置",
-                "亮屏时生效，超过 15 字",
+                tr("摘要触发设置", "Summary settings"),
+                summarySubtitle(Config.DEFAULT_SUMMARIZE_SCREEN_ON,
+                        Config.DEFAULT_MIN_LENGTH, Config.DEFAULT_WAIT_SECONDS),
                 null,
                 false,
                 false,
@@ -312,13 +338,13 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         content.addView(summaryCard);
 
         // 2. Section: AI 概括 (dedicated preview + toggle + screen-on + min-length threshold)
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, NotificationRecap.LABEL, 20));
+        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, UiText.RECAP.get(), 20));
         content.addView(buildRecapCard(
                 state.getBoolean(Config.KEY_NOTIFICATION_RECAP, Config.DEFAULT_NOTIFICATION_RECAP),
                 state.getBoolean(STATE_RECAP_SCREEN_ON, Config.DEFAULT_RECAP_SCREEN_ON)));
 
         // 2. Section: 重要通知 (preview + toggle unified inside one 18dp squircle card)
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "重要通知", 20));
+        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, UiText.PRIORITY.get(), 20));
 
         LinearLayout priorityCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
 
@@ -330,23 +356,24 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         mPriorityRow = HyperSettingsUi.createSwitchRow(
                 this,
                 mPalette,
-                "重要通知",
-                "在锁屏和通知中心置顶显示重要通知。",
+                UiText.PRIORITY.get(),
+                tr("在锁屏和通知中心置顶显示重要通知。",
+                        "Pin important notifications to the top of the lock screen and notification center."),
                 initialPriority,
                 false,
                 true);
         bindSwitch(mPriorityRow, Config.KEY_PRIORITY_ENABLED, this::setPriorityVisual,
-                true, "无法保存重要通知设置");
+                true, tr("无法保存重要通知设置", "Couldn’t save priority notification settings"));
         priorityCard.addView(mPriorityRow.row);
         content.addView(priorityCard);
 
-        mPromotionHeading = HyperSettingsUi.createSmallTitle(this, mPalette, "噪音过滤", 20);
+        mPromotionHeading = HyperSettingsUi.createSmallTitle(this, mPalette, FILTER_PROMOTIONS.get(), 20);
         content.addView(mPromotionHeading);
         content.addView(buildPromotionCard(state.getBoolean(
                 Config.KEY_PROMOTION_FILTER, Config.DEFAULT_PROMOTION_FILTER)));
 
         // 3. Section: 减少干扰 (preview + master toggle + lock-screen-only + QS tile shortcut)
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "减少干扰", 20));
+        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, UiText.REDUCE.get(), 20));
 
         LinearLayout reduceCard = HyperSettingsUi.createGroupCard(this, mPalette, 12);
 
@@ -358,21 +385,22 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         mReduceRow = HyperSettingsUi.createSwitchRow(
                 this,
                 mPalette,
-                "减少干扰",
-                "开启系统勿扰，由 AI 放行重要通知。",
+                UiText.REDUCE.get(),
+                REDUCE_SUMMARY.get(),
                 initialReduce,
                 false,
                 false);
         bindSwitch(mReduceRow, Config.KEY_REDUCE_ENABLED, this::setReduceVisual,
-                true, "无法保存减少干扰设置");
+                true, tr("无法保存减少干扰设置", "Couldn’t save Reduce interruptions settings"));
         reduceCard.addView(mReduceRow.row);
         reduceCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mReduceLockOnlyRow = HyperSettingsUi.createSwitchRow(
                 this,
                 mPalette,
-                "仅锁屏时生效",
-                "亮屏解锁使用手机时保持正常提醒，息屏或锁屏时拦截打扰。",
+                tr("仅锁屏时生效", "Only when locked"),
+                tr("亮屏解锁使用手机时保持正常提醒，息屏或锁屏时拦截打扰。",
+                        "Silence alerts only when the screen is off or the phone is locked."),
                 state.getBoolean(STATE_REDUCE_LOCK_ONLY, Config.DEFAULT_REDUCE_LOCK_SCREEN_ONLY),
                 false,
                 false);
@@ -381,21 +409,27 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         reduceCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mReduceIconsRow = HyperSettingsUi.createSwitchRow(this, mPalette,
-                "仅显示已放行通知的图标", "隐藏未放行的通知图标。模式图标在解锁时移到左侧首位，锁屏时显示在右侧。",
+                tr("仅显示已放行通知的图标", "Show only allowed icons"),
+                tr("隐藏未放行的通知图标。模式图标在解锁时移到左侧首位，锁屏时显示在右侧。",
+                        "Hide icons for silenced notifications. The mode icon appears on the left when unlocked and on the right when locked."),
                 state.getBoolean(Config.KEY_REDUCE_FILTER_ICONS, Config.DEFAULT_REDUCE_FILTER_ICONS), false, false);
         bindSwitchOption(mReduceIconsRow, Config.KEY_REDUCE_FILTER_ICONS);
         reduceCard.addView(mReduceIconsRow.row);
         reduceCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mReduceSoundsRow = HyperSettingsUi.createSwitchRow(this, mPalette,
-                "保留应用内声音和系统音效", "音乐、游戏和触摸音效按原设置播放。普通通知静音，重要通知放行后可响铃。",
+                tr("保留应用内声音和系统音效", "Keep app and system sounds"),
+                tr("音乐、游戏和触摸音效按原设置播放。普通通知静音，重要通知放行后可响铃。",
+                        "Music, games and touch sounds play as usual. Only priority notifications can make a sound."),
                 state.getBoolean(Config.KEY_REDUCE_NORMAL_SOUNDS), false, false);
         bindSwitchOption(mReduceSoundsRow, Config.KEY_REDUCE_NORMAL_SOUNDS);
         reduceCard.addView(mReduceSoundsRow.row);
         reduceCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mReduceVolumeRow = HyperSettingsUi.createSwitchRow(this, mPalette,
-                "侧边音量面板显示快捷开关", "在音量面板中显示减少干扰开关和定时。",
+                tr("侧边音量面板显示快捷开关", "Show in volume panel"),
+                tr("在音量面板中显示减少干扰开关和定时。",
+                        "Add a switch and timer for Reduce interruptions to the volume panel."),
                 state.getBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT), false, false);
         mReduceVolumeRow.row.setOnClickListener(view -> {
             if (mReduceVolumeBusy) return;
@@ -408,9 +442,10 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         mReduceTileRow = HyperSettingsUi.createNavRow(
                 this,
                 mPalette,
-                "添加到控制中心",
-                "在下拉控制中心快速切换，与系统勿扰互斥。",
-                "添加",
+                tr("添加到控制中心", "Add to Control center"),
+                tr("在下拉控制中心快速切换，与系统勿扰互斥。",
+                        "Toggle this mode from Control center. It can’t run alongside regular Do Not Disturb."),
+                tr("添加", "Add"),
                 false,
                 false,
                 true);
@@ -420,8 +455,9 @@ public final class MainActivity extends Activity implements ModelDownloadManager
 
         LinearLayout lockscreenCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
         mDisableReduceLockscreenRow = HyperSettingsUi.createSwitchRow(this, mPalette,
-                "关闭锁屏修改",
-                "锁屏 Hook 逻辑较复杂，容易与其他模块冲突。开启后将关闭「减少干扰」的锁屏修改，重启系统界面后生效。",
+                tr("关闭锁屏修改", "Disable lock screen changes"),
+                tr("锁屏 Hook 逻辑较复杂，容易与其他模块冲突。开启后将关闭「减少干扰」的锁屏修改，重启系统界面后生效。",
+                        "Turn off lock screen changes for Reduce interruptions if they conflict with other modules. Restart System UI to apply."),
                 state.getBoolean(Config.KEY_DISABLE_REDUCE_LOCKSCREEN, Config.DEFAULT_DISABLE_REDUCE_LOCKSCREEN),
                 true, true);
         bindSwitchOption(mDisableReduceLockscreenRow, Config.KEY_DISABLE_REDUCE_LOCKSCREEN);
@@ -430,14 +466,18 @@ public final class MainActivity extends Activity implements ModelDownloadManager
 
         // 4. Section: 本地模型
         content.addView(HyperSettingsUi.createSmallTitle(
-                this, mPalette, "本地模型", 20));
+                this, mPalette, UiText.MODELS.get(), 20));
         LinearLayout modelCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
         boolean mimoSupported = Config.supportsMimoBackend();
         mBackendRow = HyperSettingsUi.createNavRow(
                 this,
                 mPalette,
-                "推理后端",
-                mimoSupported ? "每次请求都使用所选的本地模型。" : "小米系统模型仅支持玄戒芯片与小米 18 系列设备。",
+                tr("推理后端", "Inference engine"),
+                mimoSupported
+                        ? tr("每次请求都使用所选的本地模型。",
+                        "Use the selected model for every request.")
+                        : tr("小米系统模型仅支持玄戒芯片与小米 18 系列设备。",
+                        "Xiaomi’s built-in model requires a device with an XRING chip or a Xiaomi 18 series phone."),
                 inferenceEngineLabel(mInferenceEngine),
                 false,
                 true,
@@ -455,9 +495,9 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         mModelRow = HyperSettingsUi.createNavRow(
                 this,
                 mPalette,
-                "端侧模型",
-                "正在检测本地模型状态…",
-                "检查中",
+                UiText.MODEL.get(),
+                tr("正在检测本地模型状态…", "Checking for a local model…"),
+                tr("检查中", "Checking"),
                 true,
                 false,
                 false);
@@ -468,8 +508,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         mMnnBackendRow = HyperSettingsUi.createDropdownRow(
                 this,
                 mPalette,
-                "MNN 硬件后端",
-                "优先使用已验证的 NPU，异常时回退 CPU。",
+                tr("MNN 硬件后端", "MNN hardware"),
+                AUTO_HARDWARE_SUMMARY.get(),
                 Config.backendShortLabel(mMnnBackend),
                 false,
                 false);
@@ -481,25 +521,25 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         mAlwaysLoadRow = HyperSettingsUi.createSwitchRow(
                 this,
                 mPalette,
-                "始终加载 AI 模型",
+                tr("始终加载 AI 模型", "Keep AI model loaded"),
                 initialAlwaysLoad
-                        ? "保持模型常驻内存，通知到达时免冷启动。"
-                        : "关闭时按需加载，空闲 3 分钟无推理后自动释放内存。",
+                        ? KEEP_LOADED_SUMMARY.get()
+                        : LOAD_ON_DEMAND_SUMMARY.get(),
                 initialAlwaysLoad,
                 false,
                 true);
         bindSwitch(mAlwaysLoadRow, Config.KEY_ALWAYS_LOAD_MODEL, this::setAlwaysLoadVisual,
-                true, "无法保存模型常驻设置");
+                true, tr("无法保存模型常驻设置", "Couldn’t save model loading settings"));
         modelCard.addView(mAlwaysLoadRow.row);
         content.addView(modelCard);
 
         // 5. Section: 其他
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "其他", 20));
+        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, tr("其他", "Other"), 20));
         LinearLayout otherCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
         mGlowStyleRow = HyperSettingsUi.createDropdownRow(
                 this,
                 mPalette,
-                "光效风格",
+                tr("光效风格", "Glow style"),
                 null,
                 GlowStyle.displayLabel(mGlowStyle),
                 true,
@@ -511,7 +551,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         HyperSettingsUi.NavRowParts aboutRow = HyperSettingsUi.createNavRow(
                 this,
                 mPalette,
-                "关于",
+                UiText.ABOUT.get(),
                 null,
                 resolveVersionDisplay(),
                 false,
@@ -526,7 +566,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         content.addView(HyperSettingsUi.createFooter(
                 this,
                 mPalette,
-                "请在 LSPosed 中启用本模块并重启设备。所有通知识别与摘要均在本地完成，不上传任何数据。"));
+                tr("请在 LSPosed 中启用本模块并重启设备。所有通知识别与摘要均在本地完成，不上传任何数据。",
+                        "Enable this module in LSPosed and restart your phone. Notifications are classified and summarized on your device. No data is uploaded.")));
 
         applySummaryDependentAlpha(initialSummary);
         setInferenceEngineVisual(mInferenceEngine);
@@ -544,21 +585,23 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         mRecapRow = HyperSettingsUi.createSwitchRow(
                 this,
                 mPalette,
-                NotificationRecap.LABEL,
-                "自动提炼单条长通知要点，展开后可查看完整原文。",
+                UiText.RECAP.get(),
+                tr("自动提炼单条长通知要点，展开后可查看完整原文。",
+                        "Show the key points of a long notification. Expand it to read the original."),
                 enabled,
                 false,
                 false);
         bindSwitch(mRecapRow, Config.KEY_NOTIFICATION_RECAP, this::setRecapVisual,
-                true, "无法保存 AI 概括设置");
+                true, tr("无法保存 AI 概括设置", "Couldn’t save AI recap settings"));
         card.addView(mRecapRow.row);
         card.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mRecapScreenOnRow = HyperSettingsUi.createSwitchRow(
                 this,
                 mPalette,
-                "亮屏时概括",
-                "关闭后仅在息屏时生成新概括，亮屏期间保持原文。",
+                tr("亮屏时概括", "Recap while the screen is on"),
+                tr("关闭后仅在息屏时生成新概括，亮屏期间保持原文。",
+                        "Turn this off to keep the original text on screen and generate recaps only when the screen is off."),
                 screenOn,
                 false,
                 false);
@@ -569,8 +612,9 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         mRecapMinLengthRow = HyperSettingsUi.createDropdownRow(
                 this,
                 mPalette,
-                "触发字数门槛",
-                "正文超过此字数时自动概括，英文按约 2 字母折 1 字。",
+                tr("触发字数门槛", "Minimum length"),
+                tr("正文超过此字数时自动概括，英文按约 2 字母折 1 字。",
+                        "Recap notifications longer than this. Roughly two English letters count as one character."),
                 formatRecapMinLength(mRecapMinLength),
                 false,
                 true);
@@ -589,13 +633,13 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         mPromotionRow = HyperSettingsUi.createSwitchRow(
                 this,
                 mPalette,
-                "噪音过滤",
-                "将识别出的广告收进「推广通知」，锁屏时隐藏。",
+                FILTER_PROMOTIONS.get(),
+                tr("将识别出的广告收进「推广通知」，锁屏时隐藏。", "Move ads to Promotions and hide them on the lock screen."),
                 enabled,
                 false,
                 true);
         bindSwitch(mPromotionRow, Config.KEY_PROMOTION_FILTER, this::setPromotionVisual,
-                false, "无法保存噪音过滤设置");
+                false, tr("无法保存噪音过滤设置", "Couldn’t save promotion filter settings"));
         card.addView(mPromotionRow.row);
         return card;
     }
@@ -630,19 +674,13 @@ public final class MainActivity extends Activity implements ModelDownloadManager
 
     private void showRecapMinLengthMenu() {
         if (mRecapMinLengthBusy || mRecapMinLengthRow == null) return;
-        int selected = 1;
-        for (int i = 0; i < Config.RECAP_MIN_LENGTH_OPTIONS.length; i++) {
-            if (Config.RECAP_MIN_LENGTH_OPTIONS[i] == mRecapMinLength) {
-                selected = i;
-                break;
-            }
+        int selected = 0;
+        List<HyperSettingsUi.ChoiceItem> items = new ArrayList<>();
+        for (int option : Config.RECAP_MIN_LENGTH_OPTIONS) {
+            if (option == mRecapMinLength) selected = items.size();
+            items.add(new HyperSettingsUi.ChoiceItem(UiText.withDefault(
+                    formatRecapMinLength(option), option == Config.DEFAULT_RECAP_MIN_LENGTH)));
         }
-        List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
-                new HyperSettingsUi.ChoiceItem("50 字"),
-                new HyperSettingsUi.ChoiceItem("80 字（默认）"),
-                new HyperSettingsUi.ChoiceItem("120 字"),
-                new HyperSettingsUi.ChoiceItem("200 字")
-        );
         HyperSettingsUi.showChoiceMenu(this, mPalette, mRecapMinLengthRow.row, items, selected, idx -> {
             if (idx < 0 || idx >= Config.RECAP_MIN_LENGTH_OPTIONS.length) return;
             int target = Config.RECAP_MIN_LENGTH_OPTIONS[idx];
@@ -662,7 +700,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     }
 
     private static String formatRecapMinLength(int minLength) {
-        return Config.sanitizeRecapMinLength(minLength) + " 字";
+        return UiText.characters(Config.sanitizeRecapMinLength(minLength));
     }
 
     private void setPriorityVisual(boolean enabled, boolean animate) {
@@ -689,37 +727,41 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         boolean modelReady = mLastConfig != null && mLastConfig.getBoolean(Config.KEY_MODEL_READY);
         if (!modelReady) {
             mReduceRow.summary.setText(Config.isMimoBackend(mInferenceEngine)
-                    ? "使用系统勿扰规则。系统模型就绪后可智能放行重要通知。"
-                    : "使用系统勿扰规则。下载模型后可智能放行重要通知。");
+                    ? tr("使用系统勿扰规则。系统模型就绪后可智能放行重要通知。",
+                            "Do Not Disturb rules apply. AI can let priority notifications through once the system model is ready.")
+                    : tr("使用系统勿扰规则。下载模型后可智能放行重要通知。",
+                            "Do Not Disturb rules apply. Download a model to let priority notifications through."));
         } else {
-            mReduceRow.summary.setText("开启系统勿扰，由 AI 放行重要通知。");
+            mReduceRow.summary.setText(REDUCE_SUMMARY.get());
         }
     }
 
     private void requestAddReduceTile() {
         StatusBarManager sbm = getSystemService(StatusBarManager.class);
         if (sbm == null) {
-            Toast.makeText(this, "请在控制中心编辑页面手动添加「减少干扰」", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, ADD_TILE_MANUALLY.get(), Toast.LENGTH_SHORT).show();
             return;
         }
         try {
             sbm.requestAddTileService(
                     new ComponentName(this, ReduceInterruptionsTileService.class),
-                    "减少干扰",
+                    UiText.REDUCE.get(),
                     ReduceInterruptions.createTileIcon(this),
                     getMainExecutor(),
                     resultCode -> {
                         if (isFinishing() || isDestroyed()) return;
                         if (resultCode == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED) {
-                            Toast.makeText(this, "已添加到控制中心", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, tr("已添加到控制中心",
+                                    "Added to Control center"), Toast.LENGTH_SHORT).show();
                         } else if (resultCode == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) {
-                            Toast.makeText(this, "控制中心已包含「减少干扰」开关", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, tr("控制中心已包含「减少干扰」开关",
+                                    "Reduce interruptions is already in Control center"), Toast.LENGTH_SHORT).show();
                         } else if (resultCode != StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED) {
-                            Toast.makeText(this, "请在控制中心编辑页面手动添加「减少干扰」", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, ADD_TILE_MANUALLY.get(), Toast.LENGTH_SHORT).show();
                         }
                     });
         } catch (RuntimeException e) {
-            Toast.makeText(this, "请在控制中心编辑页面手动添加「减少干扰」", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, ADD_TILE_MANUALLY.get(), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -735,11 +777,12 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         int selected = Config.isMimoBackend(mInferenceEngine) ? 0 : 1;
         List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
                 new HyperSettingsUi.ChoiceItem(
-                        "小米系统模型",
-                        "使用 HyperOS 内置模型，无需另行下载模型"),
+                        inferenceEngineLabel(Config.INFERENCE_BACKEND_MIMO),
+                        tr("使用 HyperOS 内置模型，无需另行下载模型",
+                                "Use the built-in HyperOS model without a separate download")),
                 new HyperSettingsUi.ChoiceItem(
-                        "MNN 本地模型",
-                        "使用模块私有目录中下载的本地模型")
+                        inferenceEngineLabel(Config.INFERENCE_BACKEND_MNN),
+                        tr("使用模块私有目录中下载的本地模型", "Use a model stored in the app’s private folder"))
         );
         HyperSettingsUi.showChoiceMenu(this, mPalette, mBackendRow.row, items, selected, index -> {
             String target = index == 0
@@ -769,7 +812,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
 
     private static String inferenceEngineLabel(String backend) {
         return Config.isMimoBackend(backend)
-                ? "小米系统模型" : "MNN 本地模型";
+                ? tr("小米系统模型", "Xiaomi model") : tr("MNN 本地模型", "Local MNN");
     }
 
     private void saveInferenceEngine(String target, String previous) {
@@ -789,7 +832,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                     if (mBackendRow != null) mBackendRow.row.setClickable(true);
                     setInferenceEngineVisual(previous);
                 },
-                "无法保存推理后端设置");
+                SAVE_BACKEND_ERROR.get());
     }
 
     private void showMnnBackendMenu() {
@@ -808,28 +851,32 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 && !Config.isHexagonAutoVerified(hexArch);
         String autoDesc = hexExperimental
                 ? String.format(java.util.Locale.ROOT,
-                        "当前 Hexagon v%02x 默认跳过 NPU，优先使用 Vulkan GPU 和 CPU", hexArch)
-                : "已验证的 NPU 异常时回退 CPU，其他平台优先尝试 Vulkan GPU";
+                        tr("当前 Hexagon v%02x 默认跳过 NPU，优先使用 Vulkan GPU 和 CPU",
+                                "Skip the Hexagon v%02x NPU by default and use the Vulkan GPU or CPU"), hexArch)
+                : tr("已验证的 NPU 异常时回退 CPU，其他平台优先尝试 Vulkan GPU",
+                        "Try a verified NPU first and switch to CPU on failure. On other devices, try the Vulkan GPU first.");
         String hexTitle = hexSupported && hexArch > 0
                 ? String.format(java.util.Locale.ROOT, "Hexagon NPU (v%02x)", hexArch)
                 : "Hexagon NPU";
         String hexDesc;
         if (hexExperimental) {
-            hexDesc = "实验性支持，异常或超时后回退 CPU";
+            hexDesc = tr("实验性支持，异常或超时后回退 CPU", "Experimental. Switch to CPU on errors or timeouts.");
         } else if (hexSupported) {
-            hexDesc = "优先使用高通 NPU，连续超时后暂用 CPU 并自动重试";
+            hexDesc = tr("优先使用高通 NPU，连续超时后暂用 CPU 并自动重试",
+                    "Use the Qualcomm NPU. After repeated timeouts, use the CPU temporarily and retry.");
         } else {
-            hexDesc = "当前设备不支持，选择后将使用 CPU";
+            hexDesc = tr("当前设备不支持，选择后将使用 CPU", "Unsupported on this device. The CPU will be used.");
         }
         List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
-                new HyperSettingsUi.ChoiceItem("自动（推荐）", autoDesc),
+                new HyperSettingsUi.ChoiceItem(tr("自动（推荐）", "Auto (recommended)"), autoDesc),
                 new HyperSettingsUi.ChoiceItem(hexTitle, hexDesc),
                 new HyperSettingsUi.ChoiceItem(
                         "Vulkan GPU",
-                        "使用 GPU 计算加速，不可用或异常时自动回退 CPU"),
+                        tr("使用 GPU 计算加速，不可用或异常时自动回退 CPU",
+                                "Use GPU acceleration and switch to CPU if unavailable or if it fails")),
                 new HyperSettingsUi.ChoiceItem(
                         "CPU",
-                        "仅使用处理器推理，兼容全部设备")
+                        tr("仅使用处理器推理，兼容全部设备", "Use the CPU only. Works on all devices."))
         );
         HyperSettingsUi.showChoiceMenu(this, mPalette, mMnnBackendRow.row, items, selected, idx -> {
             if (idx < 0 || idx >= Config.INFERENCE_BACKEND_OPTIONS.length) return;
@@ -869,7 +916,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                     if (mMnnBackendRow != null) mMnnBackendRow.row.setClickable(true);
                     setMnnBackendVisual(previous);
                 },
-                "无法保存推理后端设置");
+                SAVE_BACKEND_ERROR.get());
     }
 
     private void renderMnnBackendSubtitle() {
@@ -884,25 +931,27 @@ public final class MainActivity extends Activity implements ModelDownloadManager
 
         String subtitle;
         if (engineLoading) {
-            subtitle = "正在初始化推理后端…";
+            subtitle = tr("正在初始化推理后端…", "Starting the inference engine…");
         } else if (engineLoaded && !active.isEmpty()) {
             String activeLabel = Config.formatActiveBackendLabel(active, hexArch);
-            subtitle = fallback.isEmpty()
-                    ? "当前使用 " + activeLabel
-                    : "当前使用 " + activeLabel + "（" + fallback + "）";
+            subtitle = tr("当前使用 ", "Using ") + activeLabel
+                    + (fallback.isEmpty() ? "" : UiText.inParentheses(fallback));
         } else if (!fallback.isEmpty()) {
-            subtitle = fallback + "，下次推理将自动回退。";
+            subtitle = fallback + tr("，下次推理将自动回退。", ". The next request will use a fallback backend.");
         } else {
             subtitle = switch (mMnnBackend) {
                 case Config.BACKEND_HEXAGON -> (mLastConfig != null
                         && mLastConfig.getBoolean(Config.KEY_HEXAGON_SUPPORTED, false)
                         && hexArch > 0)
                         ? String.format(java.util.Locale.ROOT,
-                                "已选择 Hexagon NPU (v%02x)，异常或超时自动回退。", hexArch)
-                        : "优先尝试高通 Hexagon NPU，不可用或超时自动回退。";
-                case Config.BACKEND_VULKAN -> "使用 Vulkan GPU 加速，不可用时自动回退 CPU。";
-                case Config.BACKEND_CPU -> "仅使用 CPU 推理，兼容全部设备。";
-                default -> "优先使用已验证的 NPU，异常时回退 CPU。";
+                                tr("已选择 Hexagon NPU (v%02x)，异常或超时自动回退。",
+                                        "Hexagon NPU (v%02x) selected. Switch automatically on errors or timeouts."), hexArch)
+                        : tr("优先尝试高通 Hexagon NPU，不可用或超时自动回退。",
+                                "Try the Qualcomm Hexagon NPU first. Switch automatically if unavailable or unresponsive.");
+                case Config.BACKEND_VULKAN -> tr("使用 Vulkan GPU 加速，不可用时自动回退 CPU。",
+                        "Use the Vulkan GPU and switch to CPU if unavailable.");
+                case Config.BACKEND_CPU -> tr("仅使用 CPU 推理，兼容全部设备。", "Use the CPU only. Works on all devices.");
+                default -> AUTO_HARDWARE_SUMMARY.get();
             };
         }
         mMnnBackendRow.summary.setText(subtitle);
@@ -914,11 +963,11 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         int selected = Config.isXiaoAiGlow(mGlowStyle) ? 0 : 1;
         List<HyperSettingsUi.ChoiceItem> items = Arrays.asList(
                 new HyperSettingsUi.ChoiceItem(
-                        "超级小爱流光",
-                        "暖橙、粉红与电光紫蓝霓虹光效"),
+                        GlowStyle.displayLabel(Config.GLOW_STYLE_XIAOAI),
+                        tr("暖橙、粉红与电光紫蓝霓虹光效", "Neon orange, pink, violet and electric blue")),
                 new HyperSettingsUi.ChoiceItem(
-                        "星云极光",
-                        "经典天青、晴空蓝与冰紫液态玻璃")
+                        GlowStyle.displayLabel(Config.GLOW_STYLE_NEBULA),
+                        tr("经典天青、晴空蓝与冰紫液态玻璃", "Liquid glass in cyan, sky blue and icy violet"))
         );
         HyperSettingsUi.showChoiceMenu(this, mPalette, mGlowStyleRow.row, items, selected, index -> {
             String target = index == 0 ? Config.GLOW_STYLE_XIAOAI : Config.GLOW_STYLE_NEBULA;
@@ -966,7 +1015,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                     if (mGlowStyleRow != null) mGlowStyleRow.row.setClickable(true);
                     setGlowStyleVisual(previous, false);
                 },
-                "无法保存光效风格设置");
+                tr("无法保存光效风格设置", "Couldn’t save glow style"));
     }
 
     private void applySummaryDependentAlpha(boolean summaryEnabled) {
@@ -1002,7 +1051,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     }
 
     private void bindSwitchOption(HyperSettingsUi.SwitchRowParts row, String key) {
-        bindSwitch(row, key, row.toggle::setChecked, false, "无法保存设置");
+        bindSwitch(row, key, row.toggle::setChecked, false, tr("无法保存设置", "Couldn’t save settings"));
     }
 
     private void bindSwitch(HyperSettingsUi.SwitchRowParts row, String key, SwitchVisual visual,
@@ -1038,9 +1087,10 @@ public final class MainActivity extends Activity implements ModelDownloadManager
     }
 
     private void showSystemUiRestartDialog() {
-        HyperSettingsUi.showMessageSheet(this, mPalette, "重启系统界面？",
-                "设置已保存，重启系统界面后生效。重启时状态栏和导航栏会短暂消失。",
-                true, "稍后重启", "立即重启系统界面", HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE,
+        HyperSettingsUi.showMessageSheet(this, mPalette, tr("重启系统界面？", "Restart System UI?"),
+                tr("设置已保存，重启系统界面后生效。重启时状态栏和导航栏会短暂消失。",
+                        "Settings saved. Restart System UI to apply them. The status and navigation bars will disappear briefly."),
+                true, tr("稍后重启", "Later"), tr("立即重启系统界面", "Restart now"), HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE,
                 this::requestSystemUiRestart);
     }
 
@@ -1062,7 +1112,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
 
     private void showRestartFailure() {
         if (isFinishing() || isDestroyed()) return;
-        Toast.makeText(this, "设置已保存，请手动重启系统界面或手机", Toast.LENGTH_LONG).show();
+        Toast.makeText(this, tr("设置已保存，请手动重启系统界面或手机",
+                "Settings saved. Restart System UI or your phone to apply them."), Toast.LENGTH_LONG).show();
     }
 
     private void saveRecapMinLength(int target, int previous) {
@@ -1081,7 +1132,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                     if (mRecapMinLengthRow != null) mRecapMinLengthRow.row.setClickable(true);
                     setRecapMinLengthVisual(previous);
                 },
-                "无法保存触发字数门槛设置");
+                tr("无法保存触发字数门槛设置", "Couldn’t save the minimum length"));
     }
 
     private void requestVolumeShortcut(boolean visible, boolean confirmed) {
@@ -1097,7 +1148,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             mVolumeRequestTimeout = null;
             mReduceVolumeBusy = false;
             mReduceVolumeRow.row.setClickable(true);
-            Toast.makeText(this, "无法连接系统服务，请稍后重试", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("无法连接系统服务，请稍后重试",
+                    "Can’t connect to the system service. Try again later."), Toast.LENGTH_SHORT).show();
             refreshConfigFromProvider(true);
         };
         mVolumeRequestTimeout = timeout;
@@ -1119,17 +1171,20 @@ public final class MainActivity extends Activity implements ModelDownloadManager
                 int code = getResultCode();
                 if (code == ReduceInterruptions.VOLUME_RESULT_CONFIRM) {
                     HyperSettingsUi.showConfirmDialog(MainActivity.this, mPalette,
-                            "隐藏侧边音量面板快捷开关？",
-                            "当前减少干扰正在定时运行。隐藏后将取消定时，模式会持续开启，直到手动关闭。",
-                            "隐藏并取消定时", false, () -> requestVolumeShortcut(false, true));
+                            tr("隐藏侧边音量面板快捷开关？", "Hide the volume panel switch?"),
+                            tr("当前减少干扰正在定时运行。隐藏后将取消定时，模式会持续开启，直到手动关闭。",
+                                    "This will cancel the timer. Reduce interruptions will stay on until you turn it off manually."),
+                            tr("隐藏并取消定时", "Hide switch"), false, () -> requestVolumeShortcut(false, true));
                 } else if (code == ReduceInterruptions.VOLUME_RESULT_OK) {
                     mReduceVolumeRow.toggle.setChecked(visible, true);
                     refreshConfigFromProvider(true);
                 } else if (code == ReduceInterruptions.VOLUME_RESULT_ERROR) {
-                    Toast.makeText(MainActivity.this, "无法保存音量面板设置", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, tr("无法保存音量面板设置",
+                            "Couldn’t save volume panel settings"), Toast.LENGTH_SHORT).show();
                     refreshConfigFromProvider(true);
                 } else {
-                    Toast.makeText(MainActivity.this, "系统服务未就绪，请重启手机后重试", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, tr("系统服务未就绪，请重启手机后重试",
+                            "System service unavailable. Restart your phone and try again."), Toast.LENGTH_SHORT).show();
                     refreshConfigFromProvider(true);
                 }
             }
@@ -1217,7 +1272,8 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         mAlwaysLoadRow.row.setClickable(!mimo && !mAlwaysLoadRow.isBusy() && !mBackendBusy);
         mAlwaysLoadRow.row.setAlpha(mimo ? 0.62f : 1.0f);
         if (mimo) {
-            mAlwaysLoadRow.summary.setText("系统模型由 HyperOS 管理，无需模块保持模型常驻。");
+            mAlwaysLoadRow.summary.setText(tr("系统模型由 HyperOS 管理，无需模块保持模型常驻。",
+                    "HyperOS manages the built-in model and decides when to keep it in memory."));
             return;
         }
         boolean modelReady = mLastConfig != null && mLastConfig.getBoolean(Config.KEY_MODEL_READY);
@@ -1229,21 +1285,25 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         String subtitle;
         if (alwaysLoad) {
             if (!modelReady) {
-                subtitle = "已开启，下载或启用模型后将自动常驻内存。";
+                subtitle = tr("已开启，下载或启用模型后将自动常驻内存。",
+                        "The model will stay in memory once downloaded or enabled.");
             } else if (engineLoading) {
-                subtitle = "正在将模型加载至内存…";
+                subtitle = tr("正在将模型加载至内存…", "Loading the model into memory…");
             } else if (engineLoaded) {
-                subtitle = "模型已常驻内存，通知到达时免冷启动。";
+                subtitle = tr("模型已常驻内存，通知到达时免冷启动。",
+                        "The model is in memory and ready for incoming notifications.");
             } else {
-                subtitle = "保持模型常驻内存，通知到达时免冷启动。";
+                subtitle = KEEP_LOADED_SUMMARY.get();
             }
         } else {
             if (engineLoading) {
-                subtitle = "按需加载中，空闲 3 分钟无推理后自动释放内存。";
+                subtitle = tr("按需加载中，空闲 3 分钟无推理后自动释放内存。",
+                        "Loading on demand. Memory will be freed after 3 minutes of inactivity.");
             } else if (engineLoaded) {
-                subtitle = "当前已按需加载，空闲 3 分钟无推理后自动释放内存。";
+                subtitle = tr("当前已按需加载，空闲 3 分钟无推理后自动释放内存。",
+                        "Loaded on demand. Memory will be freed after 3 minutes of inactivity.");
             } else {
-                subtitle = "关闭时按需加载，空闲 3 分钟无推理后自动释放内存。";
+                subtitle = LOAD_ON_DEMAND_SUMMARY.get();
             }
         }
         mAlwaysLoadRow.summary.setText(subtitle);
@@ -1255,18 +1315,22 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         int minLen = config.getInt(Config.KEY_MIN_LENGTH, Config.DEFAULT_MIN_LENGTH);
         int waitSec = config.getInt(Config.KEY_WAIT_SECONDS, Config.DEFAULT_WAIT_SECONDS);
 
+        mSummaryAdvancedRow.summary.setText(summarySubtitle(screenOn, minLen, waitSec));
+        mSummaryAdvancedRow.summary.setVisibility(View.VISIBLE);
+    }
+
+    private static String summarySubtitle(boolean screenOn, int minLen, int waitSec) {
         StringBuilder sb = new StringBuilder();
-        sb.append(screenOn ? "亮屏时生效" : "仅息屏生效");
+        sb.append(screenOn ? tr("亮屏时生效", "Screen on or off") : tr("仅息屏生效", "Screen off only"));
         if (minLen > 0) {
-            sb.append("，超过 ").append(minLen).append(" 字");
+            sb.append(tr("，超过 ", ", over ")).append(UiText.characters(minLen));
         } else {
-            sb.append("，不限字数");
+            sb.append(tr("，不限字数", ", no length limit"));
         }
         if (waitSec > 0) {
-            sb.append("，等待 ").append(waitSec).append(" 秒");
+            sb.append(tr("，等待 ", ", delay ")).append(UiText.seconds(waitSec));
         }
-        mSummaryAdvancedRow.summary.setText(sb.toString());
-        mSummaryAdvancedRow.summary.setVisibility(View.VISIBLE);
+        return sb.toString();
     }
 
     private void renderModelEntry() {
@@ -1279,7 +1343,7 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             mModelRow.row.setClickable(false);
             mModelRow.row.setFocusable(false);
             mModelRow.chevron.setVisibility(View.GONE);
-            mModelRow.title.setText("模型状态");
+            mModelRow.title.setText(tr("模型状态", "Model status"));
             mModelRow.statusDot.setVisibility(View.VISIBLE);
             mModelRow.statusDot.setColor(ready ? mPalette.statusReady : mPalette.statusWarn);
             mModelRow.value.setVisibility(View.VISIBLE);
@@ -1295,27 +1359,27 @@ public final class MainActivity extends Activity implements ModelDownloadManager
         mModelRow.row.setClickable(true);
         mModelRow.row.setFocusable(true);
         mModelRow.chevron.setVisibility(View.VISIBLE);
-        mModelRow.title.setText("端侧模型");
+        mModelRow.title.setText(UiText.MODEL.get());
         ModelDownloadManager.Snapshot activeDl = mDownloadManager != null
                 ? mDownloadManager.getActiveSnapshot()
                 : null;
         if (activeDl != null) {
             ModelCatalog.ModelSpec dlSpec = ModelCatalog.findById(activeDl.modelId);
-            String name = dlSpec != null ? dlSpec.displayName : "端侧模型";
+            String name = dlSpec != null ? dlSpec.displayName : UiText.MODEL.get();
             mModelRow.statusDot.setVisibility(View.VISIBLE);
             mModelRow.statusDot.setColor(mPalette.accent);
             mModelRow.value.setVisibility(View.VISIBLE);
             mModelRow.value.setTextColor(mPalette.accent);
             if (activeDl.state == ModelDownloadManager.State.VERIFYING) {
-                mModelRow.value.setText("校验中");
-                mModelRow.summary.setText("正在校验 " + name);
+                mModelRow.value.setText(UiText.VERIFYING.get());
+                mModelRow.summary.setText(tr("正在校验 ", "Verifying ") + name);
             } else if (activeDl.state == ModelDownloadManager.State.FETCHING_META) {
-                mModelRow.value.setText("准备中");
-                mModelRow.summary.setText("正在准备下载 " + name);
+                mModelRow.value.setText(tr("准备中", "Preparing"));
+                mModelRow.summary.setText(tr("正在准备下载 ", "Preparing to download ") + name);
             } else {
                 mModelRow.value.setText(activeDl.progressPercent() + "%");
                 String speed = ModelCatalog.formatSpeed(activeDl.speedBytesPerSec);
-                mModelRow.summary.setText("正在下载 " + name + (speed.isEmpty() ? "" : "（" + speed + "）"));
+                mModelRow.summary.setText(tr("正在下载 ", "Downloading ") + name + (speed.isEmpty() ? "" : UiText.inParentheses(speed)));
             }
             mModelRow.summary.setVisibility(View.VISIBLE);
             return;
@@ -1338,18 +1402,19 @@ public final class MainActivity extends Activity implements ModelDownloadManager
             mModelRow.value.setTextColor(mPalette.textSecondary);
             mModelRow.value.setText(displayName);
             mModelRow.summary.setText(mActiveSize != null && modelPath.equals(mActiveSize.path())
-                    ? "已就绪，占用 " + ModelCatalog.formatBytes(mActiveSize.bytes()) : "已就绪");
+                    ? tr("已就绪，占用 ", "Ready · ") + ModelCatalog.formatBytes(mActiveSize.bytes()) : tr("已就绪", "Ready"));
         } else {
             mModelRow.statusDot.setColor(mPalette.statusWarn);
             mModelRow.value.setTextColor(mPalette.accent);
-            mModelRow.value.setText("去下载");
-            mModelRow.summary.setText("未下载模型，下载后启用端侧 AI 识别与摘要。");
+            mModelRow.value.setText(tr("去下载", "Download"));
+            mModelRow.summary.setText(tr("未下载模型，下载后启用端侧 AI 识别与摘要。",
+                    "Download a model to enable on-device classification and summaries."));
         }
     }
 
     private String resolvePageTitle(Intent intent) {
         if (isFromSystemSettings(intent)) {
-            return SYSTEM_SETTINGS_TITLE;
+            return tr("端侧AI通知总结", "LocalAiNotif");
         }
         return HyperSettingsUi.resolveAppTitle(this);
     }

@@ -1,0 +1,47 @@
+package io.github.internetbugs.localainotif;
+
+import java.util.Locale;
+
+/** Bilingual strings for Java-built views and messages. Keep both versions in long-lived objects. */
+record UiText(String zh, String en) {
+    static final UiText SUMMARY = new UiText("AI 摘要", "AI summary");
+    static final UiText RECAP = new UiText("AI 概括", "AI recap");
+    static final UiText PRIORITY = new UiText("重要通知", "Priority notifications");
+    static final UiText REDUCE = new UiText("减少干扰", "Reduce interruptions");
+    static final UiText MODELS = new UiText("本地模型", "Local models");
+    static final UiText MODEL = new UiText("端侧模型", "On-device model");
+    static final UiText ABOUT = new UiText("关于", "About");
+    static final UiText CANCEL = new UiText("取消", "Cancel");
+    static final UiText CLOSE = new UiText("关闭", "Close");
+    static final UiText NOT_DOWNLOADED = new UiText("未下载", "Not downloaded");
+    static final UiText VERIFYING = new UiText("校验中", "Verifying");
+
+    String get() {
+        return tr(zh, en);
+    }
+
+    // Android updates the process locale on a language change. Never cache the resolved language.
+    static String tr(String zh, String en) {
+        return "zh".equals(Locale.getDefault().getLanguage()) ? zh : en;
+    }
+
+    static String fmt(String zh, String en, Object... args) {
+        return String.format(Locale.ROOT, tr(zh, en), args);
+    }
+
+    static String characters(int count) {
+        return count + tr(" 字", " characters");
+    }
+
+    static String seconds(int count) {
+        return count + tr(" 秒", " s");
+    }
+
+    static String withDefault(String label, boolean isDefault) {
+        return isDefault ? label + tr("（默认）", " (default)") : label;
+    }
+
+    static String inParentheses(String detail) {
+        return fmt("（%s）", " (%s)", detail);
+    }
+}

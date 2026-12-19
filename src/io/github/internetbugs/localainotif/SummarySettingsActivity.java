@@ -1,5 +1,7 @@
 package io.github.internetbugs.localainotif;
 
+import static io.github.internetbugs.localainotif.UiText.tr;
+
 import android.app.Activity;
 import android.os.Bundle;
 import android.view.HapticFeedbackConstants;
@@ -45,18 +47,19 @@ public final class SummarySettingsActivity extends Activity {
 
     private View buildContentView() {
         HyperSettingsUi.PageShell shell = HyperSettingsUi.buildPageShell(
-                this, mPalette, "摘要设置", true);
+                this, mPalette, tr("摘要设置", "Summary settings"), true);
         LinearLayout content = shell.content;
 
         // Group 1: 触发时机
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "触发时机", 4));
+        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, tr("触发时机", "Timing"), 4));
         LinearLayout timingCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
 
         mScreenOnRow = HyperSettingsUi.createSwitchRow(
                 this,
                 mPalette,
-                "亮屏时生成摘要",
-                "关闭后仅在息屏时生成摘要，亮屏期间保持原文。",
+                tr("亮屏时生成摘要", "Summarize while the screen is on"),
+                tr("关闭后仅在息屏时生成摘要，亮屏期间保持原文。",
+                        "Turn this off to keep the original text on screen and generate summaries only when the screen is off."),
                 mScreenOn,
                 true,
                 false);
@@ -79,54 +82,55 @@ public final class SummarySettingsActivity extends Activity {
         mWaitRow = HyperSettingsUi.createDropdownRow(
                 this,
                 mPalette,
-                "合并等待时间",
-                "收到通知后延迟汇总，减少短时间内重复推理。",
+                tr("合并等待时间", "Summary delay"),
+                tr("收到通知后延迟汇总，减少短时间内重复推理。", "Wait for more notifications so they can be summarized together."),
                 formatWait(mWaitSeconds),
                 false,
                 false);
         mWaitRow.row.setOnClickListener(view -> showNumberMenu(
                 view, Config.KEY_WAIT_SECONDS, WAIT_OPTIONS, () -> mWaitSeconds,
-                value -> value == 0 ? "立即触发（0 秒）" : formatWait(value)));
+                value -> value == 0 ? tr("立即触发（0 秒）", "Immediately (0 s)") : formatWait(value)));
         timingCard.addView(mWaitRow.row);
         timingCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mThresholdRow = HyperSettingsUi.createDropdownRow(
                 this,
                 mPalette,
-                "最小触发数量",
-                "待处理通知达到设定数量后再启动调度。",
+                tr("最小触发数量", "Minimum notifications"),
+                tr("待处理通知达到设定数量后再启动调度。", "Start once this many notifications are waiting."),
                 formatThreshold(mThreshold),
                 false,
                 true);
         mThresholdRow.row.setOnClickListener(view -> showNumberMenu(
                 view, Config.KEY_NOTIFICATION_THRESHOLD, THRESHOLD_OPTIONS, () -> mThreshold,
-                value -> formatThreshold(value) + (value == Config.DEFAULT_NOTIFICATION_THRESHOLD ? "（默认）" : "")));
+                value -> UiText.withDefault(formatThreshold(value), value == Config.DEFAULT_NOTIFICATION_THRESHOLD)));
         timingCard.addView(mThresholdRow.row);
         content.addView(timingCard);
 
         // Group 2: 内容门槛
-        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, "内容门槛", 18));
+        content.addView(HyperSettingsUi.createSmallTitle(this, mPalette, tr("内容门槛", "Content"), 18));
         LinearLayout scopeCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
 
         mMinLengthRow = HyperSettingsUi.createDropdownRow(
                 this,
                 mPalette,
-                "最小字数门槛",
-                "普通折叠通知总正文超过此字数才生成摘要，重要通知不受限制。",
+                tr("最小字数门槛", "Minimum length"),
+                tr("普通折叠通知总正文超过此字数才生成摘要，重要通知不受限制。",
+                        "Summarize grouped notifications when their combined text exceeds this length. Priority notifications are exempt."),
                 formatMinLength(mMinLength),
                 true,
                 true);
         mMinLengthRow.row.setOnClickListener(view -> showNumberMenu(
                 view, Config.KEY_MIN_LENGTH, MIN_LENGTH_OPTIONS, () -> mMinLength,
-                value -> value == 0 ? "不限制（0 字）"
-                        : formatMinLength(value) + (value == Config.DEFAULT_MIN_LENGTH ? "（默认）" : "")));
+                value -> value == 0 ? tr("不限制（0 字）", "No limit (0 characters)")
+                        : UiText.withDefault(formatMinLength(value), value == Config.DEFAULT_MIN_LENGTH)));
         scopeCard.addView(mMinLengthRow.row);
         content.addView(scopeCard);
 
         content.addView(HyperSettingsUi.createFooter(
                 this,
                 mPalette,
-                "修改后会立即同步至系统通知服务，无需重启设备。"));
+                tr("修改后会立即同步至系统通知服务，无需重启设备。", "Changes apply immediately. No restart needed.")));
 
         return shell.root;
     }
@@ -167,7 +171,7 @@ public final class SummarySettingsActivity extends Activity {
                     if (onSuccess != null) onSuccess.run();
                 },
                 onFailure,
-                "无法保存摘要设置");
+                tr("无法保存摘要设置", "Couldn’t save summary settings"));
     }
 
     private void applyConfig(Bundle config, boolean animate) {
@@ -183,14 +187,14 @@ public final class SummarySettingsActivity extends Activity {
     }
 
     private static String formatWait(int seconds) {
-        return seconds <= 0 ? "立即触发" : seconds + " 秒";
+        return seconds <= 0 ? tr("立即触发", "Immediately") : UiText.seconds(seconds);
     }
 
     private static String formatThreshold(int threshold) {
-        return threshold + " 条";
+        return threshold + tr(" 条", threshold == 1 ? " notification" : " notifications");
     }
 
     private static String formatMinLength(int minLength) {
-        return minLength <= 0 ? "不限制" : minLength + " 字";
+        return minLength <= 0 ? tr("不限制", "No limit") : UiText.characters(minLength);
     }
 }

@@ -1,5 +1,7 @@
 package io.github.internetbugs.localainotif;
 
+import static io.github.internetbugs.localainotif.UiText.tr;
+
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ArgbEvaluator;
@@ -76,7 +78,8 @@ final class HyperSettingsUi {
             }
         }
         CharSequence label = context.getApplicationInfo().nonLocalizedLabel;
-        return label != null && label.length() > 0 ? label.toString() : "端侧AI通知总结 For HyperOS";
+        return label != null && label.length() > 0 ? label.toString() : tr("端侧AI通知总结 For HyperOS",
+                "LocalAiNotif For HyperOS");
     }
 
     static Bundle callGetConfig(Context context) {
@@ -362,7 +365,7 @@ final class HyperSettingsUi {
 
         if (showBackButton) {
             BackArrowView backBtn = new BackArrowView(activity, palette);
-            backBtn.setContentDescription("返回");
+            backBtn.setContentDescription(tr("返回", "Back"));
             backBtn.setOnClickListener(v -> activity.finish());
             FrameLayout.LayoutParams backLp = new FrameLayout.LayoutParams(
                     dp(activity, 48), dp(activity, 48),
@@ -778,6 +781,9 @@ final class HyperSettingsUi {
         }
 
         TextView value = createLabel(context, null, 14f, 400, palette.textSecondary);
+        // Leave room for the title and description even with long model names or large fonts.
+        value.setMaxWidth(Math.min(dp(context, 180), context.getResources().getDisplayMetrics().widthPixels / 3));
+        value.setGravity(Gravity.END);
         if (valueText != null && !valueText.isEmpty()) {
             value.setText(valueText);
         } else {
@@ -1095,7 +1101,7 @@ final class HyperSettingsUi {
             String confirmText,
             boolean destructive,
             Runnable onConfirm) {
-        return showMessageSheet(activity, palette, titleText, messageText, true, "取消", confirmText,
+        return showMessageSheet(activity, palette, titleText, messageText, true, UiText.CANCEL.get(), confirmText,
                 destructive ? CapsuleStyle.DANGER_SOFT : CapsuleStyle.PRIMARY_BLUE, onConfirm);
     }
 
@@ -2533,7 +2539,8 @@ final class HyperSettingsUi {
      * Nebula-tinted summary lines, and a one-shot Wave Wash sweep when toggled ON.
      */
     static final class SummaryPreviewView extends WashPreviewView {
-        private static final String COUNT_LABEL = "3 条";
+        private final String mSummaryLabel = UiText.SUMMARY.get();
+        private final String mCountLabel = tr("3 条", "3 alerts");
 
         private final Paint mCountPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -2670,9 +2677,9 @@ final class HyperSettingsUi {
 
             if (s > 0.05f) {
                 mCountPaint.setColor(withAlpha(mPalette.textTertiary, s));
-                float cw = mCountPaint.measureText(COUNT_LABEL);
+                float cw = mCountPaint.measureText(mCountLabel);
                 float cBase = (headerY + headerLineH * 0.5f) - (mCountPaint.ascent() + mCountPaint.descent()) * 0.5f;
-                canvas.drawText(COUNT_LABEL, textRight - cw, cBase, mCountPaint);
+                canvas.drawText(mCountLabel, textRight - cw, cBase, mCountPaint);
             } else {
                 float timeW = dpF(getContext(), 16f);
                 float timeH = dpF(getContext(), 4f);
@@ -2686,7 +2693,7 @@ final class HyperSettingsUi {
             float sumLineH = dpF(getContext(), 4.8f);
             float sumLine1Y = lerp(headerY + headerLineH + dpF(getContext(), 5f), top + dpF(getContext(), 36f), s);
             float prefixAdvance = drawInlineBadgePrefix(
-                    canvas, textLeft, sumLine1Y + sumLineH * 0.5f, s, false, NebulaSummaryVisuals.LABEL);
+                    canvas, textLeft, sumLine1Y + sumLineH * 0.5f, s, false, mSummaryLabel);
 
             int nebulaLine1 = NebulaSummaryVisuals.tintSummaryBodyColor(
                     mPalette.previewSkeletonPrimary, mPalette.dark, mXiaoAiGlow);
@@ -2721,6 +2728,7 @@ final class HyperSettingsUi {
      * or glow style switch.
      */
     static final class RecapPreviewView extends WashPreviewView {
+        private final String mRecapLabel = UiText.RECAP.get();
         private static final float[] LONG_LINE_RATIOS = {0.96f, 0.92f, 0.88f, 0.94f, 0.62f};
 
         RecapPreviewView(Context context, Palette palette) {
@@ -2790,7 +2798,7 @@ final class HyperSettingsUi {
             float line1H = lerp(rawLineH, dpF(getContext(), 4.8f), s);
             float line1Y = lerp(headerY + headerLineH + dpF(getContext(), 9f), cardTop + dpF(getContext(), 36f), s);
             float prefixAdvance = drawInlineBadgePrefix(
-                    canvas, textLeft, line1Y + line1H * 0.5f, s, true, NebulaSummaryVisuals.RECAP_LABEL);
+                    canvas, textLeft, line1Y + line1H * 0.5f, s, true, mRecapLabel);
 
             int tintedLine1 = NebulaSummaryVisuals.tintSummaryBodyColor(
                     mPalette.previewSkeletonPrimary, mPalette.dark, mXiaoAiGlow);
@@ -2838,7 +2846,7 @@ final class HyperSettingsUi {
      * "[Apple Intelligence 7-lobe icon] 重要通知" Footer, and crisp perimeter-only dual-style glow.
      */
     static final class PriorityPreviewView extends OneShotPreviewView {
-        private static final String PRIORITY_LABEL = "重要通知";
+        private final String mPriorityLabel = UiText.PRIORITY.get();
         private static final float[] RIM_STOPS = {0f, 0.25f, 0.50f, 0.75f, 1f};
         private static final float[] COMET_STOPS = {0f, 0.68f, 0.80f, 0.88f, 0.95f, 1f};
         private static final float[] AURA_WIDTHS_DP = {9.6f, 6.2f, 3.4f, 1.6f};
@@ -3012,7 +3020,7 @@ final class HyperSettingsUi {
 
                 mTextPaint.setColor(withAlpha(inkColor, p));
                 float baseline = footerCenterY - (mTextPaint.ascent() + mTextPaint.descent()) * 0.5f;
-                canvas.drawText(PRIORITY_LABEL, lineL + logoSize + logoGap, baseline, mTextPaint);
+                canvas.drawText(mPriorityLabel, lineL + logoSize + logoGap, baseline, mTextPaint);
 
                 // 4. Crisp thin glass rim around the unified merged card
                 float curMergedBot = card2Y + rowH + footerH * p;
@@ -3129,8 +3137,8 @@ final class HyperSettingsUi {
      * notifications while keeping them visible in the notification list.
      */
     static final class ReducePreviewView extends PreviewView {
-        private static final String MODE_LABEL = "减少干扰";
-        private static final String ALLOW_LABEL = "放行提醒";
+        private final String mModeLabel = UiText.REDUCE.get();
+        private final String mAllowLabel = tr("放行提醒", "Allowed");
 
         private final ReduceInterruptions.AppleIntelIridescentPainter mAppleIconPainter;
         private final Paint mPillBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -3275,7 +3283,7 @@ final class HyperSettingsUi {
             // 1. Top "减少干扰" Super Island glow pill (pure-black island + flowing style border & glowing text)
             if (r > 0.02f) {
                 float iconSize = dpF(getContext(), 15.5f);
-                float labelW = mPillTextPaint.measureText(MODE_LABEL);
+                float labelW = mPillTextPaint.measureText(mModeLabel);
                 float pillPadStart = dpF(getContext(), 7.5f);
                 float pillPadEnd = dpF(getContext(), 9.5f);
                 float iconTextGap = dpF(getContext(), 4.0f);
@@ -3344,7 +3352,7 @@ final class HyperSettingsUi {
                 mPillTextPaint.setShadowLayer(
                         dpF(getContext(), 2.8f), 0f, 0f,
                         withAlpha(GlowStyle.islandTextShadowColor(mXiaoAiGlow), r));
-                canvas.drawText(MODE_LABEL, textX, baseline, mPillTextPaint);
+                canvas.drawText(mModeLabel, textX, baseline, mPillTextPaint);
                 mPillTextPaint.clearShadowLayer();
                 mPillTextPaint.setShader(null);
             }
@@ -3440,7 +3448,7 @@ final class HyperSettingsUi {
 
             float textLeft = iconLeft + iconSize + dpF(getContext(), 9f);
             float rightEdge = right - dpF(getContext(), 10f);
-            float badgeW = mBadgeTextPaint.measureText(ALLOW_LABEL) + dpF(getContext(), 12f);
+            float badgeW = mBadgeTextPaint.measureText(mAllowLabel) + dpF(getContext(), 12f);
             float textMaxW = Math.max(0f, rightEdge - textLeft - badgeW * r - dpF(getContext(), 6f));
 
             float l1H = dpF(getContext(), 5.2f);
@@ -3479,8 +3487,8 @@ final class HyperSettingsUi {
 
                 mBadgeTextPaint.setColor(withAlpha(badgeTextCol, r));
                 float base = (pillTop + pillH * 0.5f) - (mBadgeTextPaint.ascent() + mBadgeTextPaint.descent()) * 0.5f;
-                float tw = mBadgeTextPaint.measureText(ALLOW_LABEL);
-                canvas.drawText(ALLOW_LABEL, pillLeft + (badgeW - tw) * 0.5f, base, mBadgeTextPaint);
+                float tw = mBadgeTextPaint.measureText(mAllowLabel);
+                canvas.drawText(mAllowLabel, pillLeft + (badgeW - tw) * 0.5f, base, mBadgeTextPaint);
             } else {
                 float dotR = dpF(getContext(), 3f);
                 mFillPaint.setColor(withAlpha(mPalette.accent, 1f - r));
@@ -3553,7 +3561,8 @@ final class HyperSettingsUi {
      * Nebula sparkle badge, rounded chevron, and a one-shot Nebula sheen sweep when toggled ON.
      */
     static final class PromotionPreviewView extends OneShotPreviewView {
-        private static final String AD_TAG_LABEL = "推广";
+        private final String mPromotionTitle = tr("推广通知", "Promotions");
+        private final String mAdTagLabel = tr("推广", "Ad");
 
         private final Paint mTagPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint mTitlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -3744,7 +3753,7 @@ final class HyperSettingsUi {
 
             float textLeft = iconLeft + iconSize + dpF(getContext(), 9f);
             float rightEdge = right - dpF(getContext(), 10f);
-            float tagTextW = mTagPaint.measureText(AD_TAG_LABEL);
+            float tagTextW = mTagPaint.measureText(mAdTagLabel);
             float tagW = tagTextW + dpF(getContext(), 10f);
             float tagH = dpF(getContext(), 14.5f);
             float textMaxW = Math.max(0f, rightEdge - tagW - dpF(getContext(), 8f) - textLeft);
@@ -3772,7 +3781,7 @@ final class HyperSettingsUi {
 
             mTagPaint.setColor(withAlpha(mPalette.textTertiary, contentAlpha));
             float base = (tagTop + tagH * 0.5f) - (mTagPaint.ascent() + mTagPaint.descent()) * 0.5f;
-            canvas.drawText(AD_TAG_LABEL, tagLeft + (tagW - tagTextW) * 0.5f, base, mTagPaint);
+            canvas.drawText(mAdTagLabel, tagLeft + (tagW - tagTextW) * 0.5f, base, mTagPaint);
         }
 
         private void drawPromotionEntranceBar(
@@ -3819,7 +3828,7 @@ final class HyperSettingsUi {
             float labelX = iconLeft + iconSize + dpF(getContext(), 8.5f);
             mTitlePaint.setColor(withAlpha(mPalette.textPrimary, alpha * 0.92f));
             float baseline = cy - (mTitlePaint.ascent() + mTitlePaint.descent()) * 0.5f;
-            canvas.drawText(PromotionNotification.TITLE, labelX, baseline, mTitlePaint);
+            canvas.drawText(mPromotionTitle, labelX, baseline, mTitlePaint);
 
             float chevronRight = right - dpF(getContext(), 11f);
             float chevDx = dpF(getContext(), 2.5f);
