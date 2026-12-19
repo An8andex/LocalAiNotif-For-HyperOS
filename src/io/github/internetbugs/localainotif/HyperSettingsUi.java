@@ -2544,7 +2544,7 @@ final class HyperSettingsUi {
         private final Paint mCountPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         SummaryPreviewView(Context context, Palette palette) {
-            super(context, palette, 166f);
+            super(context, palette, 120f);
             mCountPaint.setTypeface(typeface(500));
             mCountPaint.setTextSize(dpF(context, 9.4f));
         }
@@ -2565,8 +2565,8 @@ final class HyperSettingsUi {
             float cardRadius = dpF(getContext(), 12f);
 
             // OFF state: 3 separate raw cards from same app
-            float rawCardH = dpF(getContext(), 38f);
-            float rawGap = dpF(getContext(), 8f);
+            float rawCardH = dpF(getContext(), 28f);
+            float rawGap = dpF(getContext(), 6f);
             float rawTotalH = rawCardH * 3f + rawGap * 2f;
             float rawStartY = (totalH - rawTotalH) * 0.5f;
 
@@ -2731,7 +2731,7 @@ final class HyperSettingsUi {
         private static final float[] LONG_LINE_RATIOS = {0.96f, 0.92f, 0.88f, 0.94f, 0.62f};
 
         RecapPreviewView(Context context, Palette palette) {
-            super(context, palette, 166f);
+            super(context, palette, 112f);
         }
 
         @Override
@@ -2750,7 +2750,7 @@ final class HyperSettingsUi {
             float cardRadius = dpF(getContext(), 12f);
 
             // OFF: tall dense 5-line single card; ON: sleek condensed 2-line single card
-            float cardH = lerp(dpF(getContext(), 124f), dpF(getContext(), 76f), s);
+            float cardH = lerp(dpF(getContext(), 92f), dpF(getContext(), 72f), s);
             float cardTop = (totalH - cardH) * 0.5f;
 
             mRect.set(left, cardTop, right, cardTop + cardH);
@@ -2859,7 +2859,7 @@ final class HyperSettingsUi {
         private SweepGradient cardRim, aura, comet;
 
         PriorityPreviewView(Context context, Palette palette) {
-            super(context, palette, 216f, 1250L);
+            super(context, palette, 156f, 1250L);
             rebuildShaders();
             mStrokePaint.setStrokeJoin(Paint.Join.ROUND);
             mAuraPaint.setStyle(Paint.Style.STROKE);
@@ -2915,10 +2915,10 @@ final class HyperSettingsUi {
             float outerPadH = dpF(getContext(), 16f);
             float cardLeft = stageLeft + outerPadH;
             float cardRight = stageRight - outerPadH;
-            float rowH = dpF(getContext(), 41f);
-            float normalGap = dpF(getContext(), 9f);
-            float footerH = dpF(getContext(), 28f);
-            float sectionGap = dpF(getContext(), 14f);
+            float rowH = dpF(getContext(), 32f);
+            float normalGap = dpF(getContext(), 7f);
+            float footerH = dpF(getContext(), 24f);
+            float sectionGap = dpF(getContext(), 10f);
             float cardRadius = dpF(getContext(), 13.5f);
 
             // OFF layout: 3 ordinary independent cards
@@ -3153,7 +3153,7 @@ final class HyperSettingsUi {
         private ValueAnimator mShimmerAnimator;
 
         ReducePreviewView(Context context, Palette palette) {
-            super(context, palette, 178f);
+            super(context, palette, 152f);
             mAppleIconPainter = new ReduceInterruptions.AppleIntelIridescentPainter(true);
             rebuildShaders();
             mPillBorderPaint.setStyle(Paint.Style.STROKE);
@@ -3266,8 +3266,8 @@ final class HyperSettingsUi {
             float left = stageLeft + padH;
             float right = stageRight - padH;
             float cardRadius = dpF(getContext(), 11f);
-            float cardH = dpF(getContext(), 38f);
-            float cardGap = dpF(getContext(), 8f);
+            float cardH = dpF(getContext(), 30f);
+            float cardGap = dpF(getContext(), 6f);
 
             // OFF vertical layout: 3 ordinary interrupting cards centered
             float offTotalH = cardH * 3f + cardGap * 2f;
@@ -3574,7 +3574,7 @@ final class HyperSettingsUi {
         private Shader wave;
 
         PromotionPreviewView(Context context, Palette palette) {
-            super(context, palette, 172f, 760L);
+            super(context, palette, 128f, 760L);
             divider = linear(null, 0, palette.dark ? 0x33FFFFFF : 0x1F000000, 0);
             rebuildShaders();
             mWavePaint.setStyle(Paint.Style.FILL);
@@ -3617,8 +3617,8 @@ final class HyperSettingsUi {
             float left = stageLeft + padH;
             float right = stageRight - padH;
             float cardRadius = dpF(getContext(), 11f);
-            float cardH = dpF(getContext(), 38f);
-            float cardGap = dpF(getContext(), 8f);
+            float cardH = dpF(getContext(), 30f);
+            float cardGap = dpF(getContext(), 6f);
 
             // OFF vertical layout: 3 notification cards (1 normal + 2 ad cards) centered
             float offTotalH = cardH * 3f + cardGap * 2f;
@@ -3626,7 +3626,7 @@ final class HyperSettingsUi {
 
             // ON vertical layout: 1 normal card + subtle divider + folded "推广通知" entrance bar + 2 tucked peeks
             float dividerGap = dpF(getContext(), 16f);
-            float entranceH = dpF(getContext(), 42f);
+            float entranceH = dpF(getContext(), 36f);
             float stackPeek1 = dpF(getContext(), 5.5f);
             float stackPeek2 = dpF(getContext(), 10.5f);
             float onTotalH = cardH + dividerGap + entranceH + stackPeek2;
