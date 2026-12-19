@@ -35,7 +35,8 @@ final class NotificationLanguage {
     static final String CODE_RULE = " Keep the exact code, its purpose and any related time or place.";
 
     static boolean hasLanguageInstructions(String system) {
-        return system.startsWith(SUMMARY_PREFIX) || system.startsWith(RECAP_PREFIX);
+        return system.startsWith(SUMMARY_PREFIX) || system.startsWith(RECAP_PREFIX)
+                || JapaneseKoreanPrompt.matches(system);
     }
 
     private static final Pattern URL = Pattern.compile("(?i)\\b(?:https?://|www\\.)\\S+");
@@ -44,6 +45,8 @@ final class NotificationLanguage {
     private static final Pattern HAN_RUN = Pattern.compile("\\p{sc=Han}+");
     private final EnumSet<UnicodeScript> scripts = EnumSet.noneOf(UnicodeScript.class);
     private final StringBuilder original = new StringBuilder();
+    private JapaneseKoreanFacts facts;
+    private boolean mixedProse;
 
     private final Locale target;
 
@@ -87,6 +90,21 @@ final class NotificationLanguage {
         return target == null && chinese();
     }
 
+    // A selected phone language takes precedence over every script in the input.
+    JapaneseKoreanPrompt nativePrompt() {
+        if (target != null) {
+            return switch (target.getLanguage()) {
+                case "ja" -> JapaneseKoreanPrompt.JAPANESE;
+                case "ko" -> JapaneseKoreanPrompt.KOREAN;
+                default -> null;
+            };
+        }
+        if (mixedProse || scripts.size() != 1) return null;
+        if (scripts.contains(UnicodeScript.HIRAGANA)) return JapaneseKoreanPrompt.JAPANESE;
+        if (scripts.contains(UnicodeScript.HANGUL)) return JapaneseKoreanPrompt.KOREAN;
+        return null;
+    }
+
     String recapRule() {
         return outputRule("recap");
     }
@@ -115,16 +133,39 @@ final class NotificationLanguage {
     }
 
     void add(String body, String title) {
+        facts = null;
         original.append('\n').append(title).append('\n').append(body);
         if (target != null) return;
         // A localized app name or a sender's name must not override the language of the message.
-        UnicodeScript script = null;
+        String prose = body;
         if (body != null && body.indexOf('：') >= 0) {
-            script = primaryScript(SENDER.matcher(body).replaceAll(" "));
+            String stripped = SENDER.matcher(body).replaceAll(" ");
+            if (primaryScript(stripped) != null) prose = stripped;
         }
-        if (script == null) script = primaryScript(body);
-        if (script == null) script = primaryScript(title);
+        UnicodeScript script = primaryScript(prose);
+        if (script == null) {
+            prose = title;
+            script = primaryScript(title);
+        }
+        // The general script check accepts even one kana. A quoted name in foreign prose
+        // is not enough evidence to switch the whole prompt to Japanese.
+        if (script == UnicodeScript.HIRAGANA) {
+            String text = URL.matcher(prose).replaceAll("");
+            long kana = text.codePoints().filter(cp -> scriptOf(cp) == UnicodeScript.HIRAGANA).count();
+            long han = text.codePoints().filter(cp -> scriptOf(cp) == UnicodeScript.HAN).count();
+            mixedProse |= kana * 8 < han || (kana + han) * 2 < text.codePoints().filter(Character::isLetter).count();
+        }
         if (script != null) scripts.add(script);
+    }
+
+    private JapaneseKoreanFacts facts() {
+        if (facts == null) facts = new JapaneseKoreanFacts(JapaneseKoreanFacts.prepare(original.toString()));
+        return facts;
+    }
+
+    String dateHint() {
+        JapaneseKoreanPrompt prompt = nativePrompt();
+        return target == null || prompt == null ? "" : facts().hint(prompt);
     }
 
     String groupCountSuffix(int total) {
@@ -146,6 +187,7 @@ final class NotificationLanguage {
     // If the model switches scripts, let the caller keep the original notification instead.
     boolean accepts(String output) {
         if (output == null || output.isEmpty()) return false;
+        if (nativePrompt() != null && !facts().accepts(output)) return false;
         if (chinese()) return target == null ? HAN_RUN.matcher(output).find()
                 : primaryScript(output) == UnicodeScript.HAN;
         if (scripts.isEmpty()) return false;
