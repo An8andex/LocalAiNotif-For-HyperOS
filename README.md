@@ -17,7 +17,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 下载与安装
 
-当前版本 **`2.8.0`**（`versionCode 57`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.5`。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
+当前版本 **`2.8.1`**（`versionCode 58`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.5`。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
 
 1. 目标环境为 **HyperOS 4 / Android 17 / ARM64**，使用支持 `libxposed` API 102 的 LSPosed。其他版本兼容性待验证。
 2. 在 LSPosed 中启用模块，勾选系统框架、系统界面、通知管理、设置与模块自身作用域；使用 MiMo 时再勾选小米 AI 服务（`com.xiaomi.aiservice`）。 [作用域列表](META-INF/xposed/scope.list)
@@ -45,6 +45,9 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 近期更新
 
+- 融合光效动效顺滑化：卡片描边的流光在顶边放慢、底边加快，循环首尾无缝；卡片重新出现时从静止姿态缓入，不再跳到最亮；停止后保留相位，恢复时接着转。
+- 重要通知流光被再次触发时沿当前角度续播，不再整圈瞬间弹回静止角。
+- 超级岛「减少干扰」文字流光的渐变改为连续推进，修复每次循环结束时整体颜色跳变。
 - 同步上游 `v2.3.5`：AI 摘要与概括按通知原文语言输出（外语不再被翻译）；日语、韩语使用专用提示词并校验日期、时间与金额；新增物流/快递事实一致性校验，校验失败自动重试一次后保留原文。
 - 全新国际化：界面支持简体中文 / 繁體中文 / English / 日本語 / 한국어，「更多设置 → 通用 → 模块语言」可单独切换，默认跟随系统；系统设置入口、控制中心开关与通知标签同步适配。
 - 设置页重构：首页只保留模块状态与功能入口，摘要、概括、重要通知、推广收纳、减少干扰、更多设置与推理设置各自独立成页。

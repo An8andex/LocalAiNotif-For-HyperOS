@@ -2192,9 +2192,13 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
             if (footerView != null) footerView.setShimmer(0f, 0f);
             return;
         }
-        cancelShimmer();
-        shimmerAnimator = ValueAnimator.ofFloat(0f, 1f);
-        shimmerAnimator.setDuration(SHIMMER_DURATION_MS);
+        // A shimmer that is still running keeps its angle: restarting from the rest angle would
+        // snap the whole perimeter back in one frame. Only the remaining sweep is replayed.
+        float from = shimmerAnimator != null && shimmerProgress > 0f && shimmerProgress < 0.985f
+                ? shimmerProgress : 0f;
+        stopShimmerAnimator();
+        shimmerAnimator = ValueAnimator.ofFloat(from, 1f);
+        shimmerAnimator.setDuration(Math.max(420L, Math.round(SHIMMER_DURATION_MS * (1f - from))));
         shimmerAnimator.setInterpolator(SHIMMER_EASE);
         shimmerAnimator.addUpdateListener(anim -> {
             shimmerProgress = (float) anim.getAnimatedValue();
@@ -2209,6 +2213,8 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
         shimmerAnimator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
+                // A superseded run must not reset the angle and boost of the run that replaced it.
+                if (shimmerAnimator != animation) return;
                 shimmerProgress = 0f;
                 shimmerBoost = 0f;
                 shimmerAnimator = null;
@@ -2219,11 +2225,15 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
         shimmerAnimator.start();
     }
 
+    /** Drops the running animator without touching the current angle or boost. */
+    private void stopShimmerAnimator() {
+        ValueAnimator running = shimmerAnimator;
+        shimmerAnimator = null;
+        if (running != null) running.cancel();
+    }
+
     private void cancelShimmer() {
-        if (shimmerAnimator != null) {
-            shimmerAnimator.cancel();
-            shimmerAnimator = null;
-        }
+        stopShimmerAnimator();
         shimmerProgress = 0f;
         shimmerBoost = 0f;
         if (footerView != null) {

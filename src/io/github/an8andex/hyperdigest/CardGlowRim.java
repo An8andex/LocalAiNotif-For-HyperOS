@@ -14,6 +14,7 @@ import android.graphics.SweepGradient;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
 
@@ -178,6 +179,10 @@ final class CardGlowRim {
     private final Matrix sweepMatrix = new Matrix();
     private float sweepPhase;
     private float breathPhase;
+    /** Phase each rhythm had when its animator last started, so a restart resumes from there. */
+    private float sweepOffset;
+    private float breathOffset;
+    private long animStartUptime;
     private float sweepCenterX;
     private float sweepCenterY;
     private ValueAnimator sweepAnimator;
@@ -194,6 +199,13 @@ final class CardGlowRim {
     private static final float BREATH_SHAPE = 0.7f;
     /** Static value used when the system asks for reduced motion. */
     private static final float BREATH_STATIC = 0.78f;
+    /**
+     * Angular-speed modulation of the travelling head. The head runs at 1 ± 2π·warp of its mean
+     * speed: slowest on the top edge, where the summary text sits, and fastest along the bottom.
+     */
+    private static final float SWEEP_WARP = 0.03f;
+    /** Time the rim takes to blend from its static pose into the live breath after a restart. */
+    private static final long BREATH_EASE_IN_MS = 700L;
 
     private CardGlowRim(View row, View card) {
         this.row = new WeakReference<>(row);
@@ -247,15 +259,20 @@ final class CardGlowRim {
         if (edge.isEmpty()) return;
         if (paint.getShader() != null) {
             sweepMatrix.reset();
-            if (animating && sweepPhase != 0f) {
-                sweepMatrix.setRotate(sweepPhase * 360f, sweepCenterX, sweepCenterY);
-            }
+            // The head keeps its last angle while the rim is idle, so a card that comes back into
+            // view resumes its sweep instead of snapping the light to one side.
+            sweepMatrix.setRotate(sweepAngle(sweepPhase), sweepCenterX, sweepCenterY);
             paint.getShader().setLocalMatrix(sweepMatrix);
         }
 
         // Breathing moves brightness and thickness together. Alpha alone reads as a dimmer switch;
-        // a swelling radius is what actually looks like the card inhaling.
-        float breath = animating ? breathValue() : BREATH_STATIC;
+        // a swelling radius is what actually looks like the card inhaling. A restarted rim blends
+        // in from its static pose, so becoming visible never pops the glow to full brightness.
+        float breath = BREATH_STATIC;
+        if (animating) {
+            breath = lerp(BREATH_STATIC, breathValue(),
+                    easeIn(SystemClock.uptimeMillis() - animStartUptime));
+        }
         float outerW = lerp(OUTER_MIN_DP * density, outerMax, breath);
         float midW = lerp(MID_MIN_DP * density, midMax, breath);
         float coreW = lerp(CORE_MIN_DP * density, coreMax, breath);
@@ -312,6 +329,27 @@ final class CardGlowRim {
         return (float) Math.pow(raw, BREATH_SHAPE);
     }
 
+    /**
+     * Maps the linear sweep phase to degrees. The sine term lets the head linger on the top edge
+     * and hurry along the bottom while staying monotonic, and it still closes the loop at exactly
+     * 360° so the wrap has no seam.
+     */
+    static float sweepAngle(float phase) {
+        return 360f * (phase + SWEEP_WARP * (float) Math.sin((phase - 0.25f) * Math.PI * 2f));
+    }
+
+    static float wrapPhase(float phase) {
+        float wrapped = phase - (float) Math.floor(phase);
+        return wrapped >= 1f ? 0f : wrapped;
+    }
+
+    static float easeIn(long elapsedMs) {
+        if (elapsedMs >= BREATH_EASE_IN_MS) return 1f;
+        if (elapsedMs <= 0L) return 0f;
+        float u = elapsedMs / (float) BREATH_EASE_IN_MS;
+        return u * u * (3f - 2f * u);
+    }
+
     /** Only lights up near the peak, so the extra bloom reads as a pulse, not a constant haze. */
     private static float peakFactor(float breath) {
         float t = (breath - 0.85f) / 0.15f;
@@ -328,17 +366,22 @@ final class CardGlowRim {
         if (on == animating) return;
         animating = on;
         if (on) {
+            // Resume both rhythms where they stopped: restarting at the seam would jump the head
+            // and the breath to their extremes in the first frame.
+            sweepOffset = sweepPhase;
+            breathOffset = breathPhase;
+            animStartUptime = SystemClock.uptimeMillis();
             if (sweepAnimator == null) {
                 sweepAnimator = rhythmAnimator(SWEEP_PERIOD_MS, value -> {
                     if (!stillOwned()) return;
-                    sweepPhase = value;
+                    sweepPhase = wrapPhase(sweepOffset + value);
                     invalidateCard();
                 });
             }
             if (breathAnimator == null) {
                 breathAnimator = rhythmAnimator(BREATH_PERIOD_MS, value -> {
                     if (!stillOwned()) return;
-                    breathPhase = value;
+                    breathPhase = wrapPhase(breathOffset + value);
                     invalidateCard();
                 });
             }
@@ -370,8 +413,7 @@ final class CardGlowRim {
         if (sweepAnimator != null) sweepAnimator.cancel();
         if (breathAnimator != null) breathAnimator.cancel();
         animating = false;
-        sweepPhase = 0f;
-        breathPhase = 0f;
+        // Keep both phases: the next start resumes from here instead of from the seam.
         invalidateCard();
     }
 

@@ -11,6 +11,7 @@ import android.graphics.drawable.Icon;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.Layout;
 import android.text.TextPaint;
 import android.view.View;
@@ -493,7 +494,7 @@ final class SystemUiReduceIsland {
                 float sheenPos = -0.32f + 1.64f * t;
                 agslShader.setFloatUniform("uOriginX", originX);
                 agslShader.setFloatUniform("uWidth", textWidth);
-                agslShader.setFloatUniform("uPhase", t * 0.45f);
+                agslShader.setFloatUniform("uPhase", gradientPhase());
                 agslShader.setFloatUniform("uSheenPos", sheenPos);
                 agslShader.setFloatUniform("uStyle", GlowStyle.paletteBlend());
                 agslShader.setFloatUniform("uDark", 1.0f);
@@ -511,6 +512,17 @@ final class SystemUiReduceIsland {
             fallbackMatrix.setTranslate(originX + textWidth * t, 0f);
             fallbackGradient.setLocalMatrix(fallbackMatrix);
             paint.setShader(fallbackGradient);
+        }
+
+        /**
+         * Drift of the flowing text colours. It has to advance a whole number of colour cycles per
+         * sweep, otherwise every hue snaps at the loop wrap; deriving it from the clock keeps the
+         * drift continuous while the white highlight still loops on {@code t}.
+         */
+        private float gradientPhase() {
+            long span = Math.max(1L, TEXT_SWEEP_PERIOD_MS);
+            float sweeps = (SystemClock.uptimeMillis() % (span * 100L)) / (float) span;
+            return sweeps * 0.45f;
         }
 
         private float measureSpanWidth(TextPaint paint, Layout layout) {

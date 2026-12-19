@@ -1,6 +1,6 @@
 # LocalAiNotif For HyperOS · Fork Edition
 
-This fork is based on upstream `v2.3.5`. The current build is `2.8.0` (`versionCode 57`), maintained on the fork's `main` branch.
+This fork is based on upstream `v2.3.5`. The current build is `2.8.1` (`versionCode 58`), maintained on the fork's `main` branch.
 
 ## Included changes
 
@@ -15,7 +15,7 @@ This fork is based on upstream `v2.3.5`. The current build is `2.8.0` (`versionC
 
 ## Build
 
-The [personal test builder](tools/personal-test/build-lite.sh) compiles the fork's Java sources and patches the official v2.3.5 binary manifest to versionCode 57 and versionName `2.8.0`. It preserves the official resources, native libraries and Xposed metadata, then checks 16 KiB ZIP alignment for the native libraries.
+The [personal test builder](tools/personal-test/build-lite.sh) compiles the fork's Java sources and patches the official v2.3.5 binary manifest to versionCode 58 and versionName `2.8.1`. It preserves the official resources, native libraries and Xposed metadata, then checks 16 KiB ZIP alignment for the native libraries.
 
 Set `OFFICIAL_APK` (upstream v2.3.5 release), `ANDROID_JAR` (API 36), and `D8_JAR` (verified with R8/D8 8.9.35). The script generates `Messages.java` from `i18n/*.json` and `ModuleVersion.java` from `AndroidManifest.xml` before compiling. The script also requires JDK 17+, Python 3, and `zipalign`. Run `UNSIGNED_ONLY=1 bash tools/personal-test/build-lite.sh` to produce an unsigned build. To sign, set `APKSIGNER_JAR` and `KS_PASS` and run the same script without `UNSIGNED_ONLY=1`. The default test keystore is `$HOME/.localai-personal-test/testkey.jks`. Use `KEYSTORE` and `KS_ALIAS` to select your own test signing identity, and `KS_KEY_PASS` if the key has a separate password.
 
