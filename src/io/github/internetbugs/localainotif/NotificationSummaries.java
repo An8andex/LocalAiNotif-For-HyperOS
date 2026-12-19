@@ -31,6 +31,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -94,7 +95,7 @@ final class NotificationSummaries {
     private final AtomicLong listRevision = new AtomicLong();
     private volatile boolean priorityEnabled = Config.DEFAULT_PRIORITY_ENABLED;
     private boolean configReady;
-    private boolean keepAliveBound;
+    private final AtomicBoolean keepAliveBound = new AtomicBoolean();
     private final Runnable retryKeepAlive = () -> {
         if (configReady) updateModelKeepAlive(shouldKeepModelAlive(settings()));
     };
@@ -111,14 +112,8 @@ final class NotificationSummaries {
 
         @Override
         public void onBindingDied(ComponentName name) {
-            handler.post(() -> {
-                if (keepAliveBound) {
-                    keepAliveBound = false;
-                    try {
-                        context.unbindService(this);
-                    } catch (Throwable ignored) {
-                    }
-                }
+            postResult(() -> {
+                releaseModelKeepAlive();
                 DiagnosticLog.w(TAG, "Model keep-alive binding died; scheduling rebind");
                 handler.removeCallbacks(retryKeepAlive);
                 if (configReady && shouldKeepModelAlive(settings())) {
@@ -129,15 +124,7 @@ final class NotificationSummaries {
 
         @Override
         public void onNullBinding(ComponentName name) {
-            handler.post(() -> {
-                if (keepAliveBound) {
-                    keepAliveBound = false;
-                    try {
-                        context.unbindService(this);
-                    } catch (Throwable ignored) {
-                    }
-                }
-            });
+            postResult(NotificationSummaries.this::releaseModelKeepAlive);
         }
     };
 
@@ -423,38 +410,46 @@ final class NotificationSummaries {
             }
         }
         receivers.clear();
-        if (keepAliveBound) {
-            keepAliveBound = false;
-            try {
-                context.unbindService(keepAliveConnection);
-            } catch (Throwable ignored) {
-            }
-        }
+        releaseModelKeepAlive();
         handler.removeCallbacksAndMessages(null);
         config.shutdown();
         executor.shutdownNow();
         workerThread.quitSafely();
     }
 
-    private void reportHookActiveAsync() {
+    private void submitWork(Runnable work) {
         if (disposed) return;
         try {
             executor.execute(() -> {
-                if (disposed) return;
-                try {
-                    Bundle info = new Bundle();
-                    info.putInt(Config.KEY_SYSTEM_HOOK_VERSION_CODE, Config.MODULE_VERSION_CODE);
-                    info.putString(Config.KEY_SYSTEM_HOOK_FRAMEWORK, frameworkSummary);
-                    context.getContentResolver().call(
-                            Uri.parse("content://" + Config.AUTHORITY),
-                            Config.METHOD_REPORT_HOOK_ACTIVE,
-                            "system",
-                            info);
-                } catch (Throwable ignored) {
-                }
+                if (!disposed) work.run();
             });
-        } catch (RuntimeException ignored) {
+        } catch (RejectedExecutionException error) {
+            // Shutdown may race a scan already running on the notification handler.
+            if (!disposed) throw error;
         }
+    }
+
+    private void postResult(Runnable result) {
+        if (disposed) return;
+        handler.post(() -> {
+            if (!disposed) result.run();
+        });
+    }
+
+    private void reportHookActiveAsync() {
+        submitWork(() -> {
+            try {
+                Bundle info = new Bundle();
+                info.putInt(Config.KEY_SYSTEM_HOOK_VERSION_CODE, Config.MODULE_VERSION_CODE);
+                info.putString(Config.KEY_SYSTEM_HOOK_FRAMEWORK, frameworkSummary);
+                context.getContentResolver().call(
+                        Uri.parse("content://" + Config.AUTHORITY),
+                        Config.METHOD_REPORT_HOOK_ACTIVE,
+                        "system",
+                        info);
+            } catch (Throwable ignored) {
+            }
+        });
     }
 
     private static String formatFrameworkSummary(ModuleMain module) {
@@ -497,6 +492,7 @@ final class NotificationSummaries {
     }
 
     private void onAsyncConfigUpdated() {
+        if (disposed) return;
         configReady = true;
         if (reduceController != null) {
             reduceController.onConfigUpdated(settings());
@@ -535,35 +531,36 @@ final class NotificationSummaries {
 
     private void updateModelKeepAlive(boolean enabled) {
         handler.removeCallbacks(retryKeepAlive);
-        if (enabled == keepAliveBound) return;
-        if (enabled) {
-            Intent intent = new Intent();
-            intent.setClassName("io.github.internetbugs.localainotif", "io.github.internetbugs.localainotif.ModelKeepAliveService");
-            try {
-                boolean ok = context.bindService(
-                        intent,
-                        keepAliveConnection,
-                        Context.BIND_AUTO_CREATE | Context.BIND_NOT_FOREGROUND);
-                keepAliveBound = ok;
-                DiagnosticLog.i(TAG, "Model keep-alive bind " + (ok ? "active" : "failed"));
-                if (!ok) {
-                    try {
-                        context.unbindService(keepAliveConnection);
-                    } catch (Throwable ignored) {
-                    }
-                }
-            } catch (Throwable t) {
-                keepAliveBound = false;
-                DiagnosticLog.w(TAG, "Failed to bind model keep-alive service", t);
-            }
-        } else {
-            keepAliveBound = false;
-            try {
+        if (!enabled) {
+            releaseModelKeepAlive();
+            return;
+        }
+        if (disposed || keepAliveBound.get()) return;
+        Intent intent = new Intent();
+        intent.setClassName("io.github.internetbugs.localainotif", "io.github.internetbugs.localainotif.ModelKeepAliveService");
+        try {
+            boolean ok = context.bindService(intent, keepAliveConnection,
+                    Context.BIND_AUTO_CREATE | Context.BIND_NOT_FOREGROUND);
+            DiagnosticLog.i(TAG, "Model keep-alive bind " + (ok ? "active" : "failed"));
+            if (!ok) {
                 context.unbindService(keepAliveConnection);
-                DiagnosticLog.i(TAG, "Model keep-alive unbound");
-            } catch (Throwable t) {
-                DiagnosticLog.w(TAG, "Failed to unbind model keep-alive service", t);
+                return;
             }
+            // Teardown may have run while bindService was waiting for system_server.
+            keepAliveBound.set(true);
+            if (disposed) releaseModelKeepAlive();
+        } catch (Throwable t) {
+            DiagnosticLog.w(TAG, "Failed to bind model keep-alive service", t);
+        }
+    }
+
+    private void releaseModelKeepAlive() {
+        if (!keepAliveBound.getAndSet(false)) return;
+        try {
+            context.unbindService(keepAliveConnection);
+            DiagnosticLog.i(TAG, "Model keep-alive unbound");
+        } catch (Throwable t) {
+            DiagnosticLog.w(TAG, "Failed to unbind model keep-alive service", t);
         }
     }
 
@@ -858,7 +855,7 @@ final class NotificationSummaries {
         String targetBody = body;
         int targetMinLength = recapMinLength;
         long targetGeneration = generation;
-        executor.execute(() -> {
+        submitWork(() -> {
             String recap = "";
             boolean transientFailure = false;
             try {
@@ -876,7 +873,7 @@ final class NotificationSummaries {
             } finally {
                 String finalRecap = recap;
                 boolean finalTransient = transientFailure;
-                handler.post(() -> finishRecap(target, targetBody, targetGeneration, finalRecap, finalTransient));
+                postResult(() -> finishRecap(target, targetBody, targetGeneration, finalRecap, finalTransient));
             }
         });
     }
@@ -1007,6 +1004,7 @@ final class NotificationSummaries {
     private void dispatch(List<Batch> batches) {
         try {
             for (Batch batch : batches) {
+                if (disposed) return;
                 if (unsent(batch) == 0) continue;
                 attempted.put(batch.id, batch.fingerprint);
                 inFlight.add(batch.id);
@@ -1016,7 +1014,7 @@ final class NotificationSummaries {
                     classificationInFlight.add(entry.classificationToken);
                 }
                 boolean needsSummary = batch.summary != null && !cachedGroups.containsKey(batch.id);
-                executor.execute(() -> request(batch, needsSummary));
+                submitWork(() -> request(batch, needsSummary));
             }
         } catch (Exception e) {
             DiagnosticLog.e(TAG, "Failed to dispatch summaries", e);
@@ -1054,7 +1052,7 @@ final class NotificationSummaries {
     }
 
     private void dispatchPendingClassifications() {
-        if (!configReady || reduceController == null || !reduceController.hasPendingNotifications()) return;
+        if (disposed || !configReady || reduceController == null || !reduceController.hasPendingNotifications()) return;
         ArrayList<Entry> pendingEntries = new ArrayList<>();
         ArrayList<Entry> snapshot = new ArrayList<>();
         synchronized (lock) {
@@ -1116,8 +1114,9 @@ final class NotificationSummaries {
     private void submitPending(List<Entry> pendingEntries) {
         if (pendingEntries.isEmpty()) return;
 
-        executor.execute(() -> {
+        submitWork(() -> {
             for (int start = 0; start < pendingEntries.size(); start += GroupSummaryData.MAX_ITEMS) {
+                if (disposed) return;
                 int end = Math.min(start + GroupSummaryData.MAX_ITEMS, pendingEntries.size());
                 List<Entry> requested = pendingEntries.subList(start, end);
                 Bundle classification = null;
@@ -1127,7 +1126,7 @@ final class NotificationSummaries {
                     DiagnosticLog.e(TAG, "Pending classification failed", t);
                 } finally {
                     Bundle finalClassification = classification;
-                    handler.post(() -> finishPendingClassification(requested, finalClassification));
+                    postResult(() -> finishPendingClassification(requested, finalClassification));
                 }
             }
         });
@@ -1229,7 +1228,7 @@ final class NotificationSummaries {
                 if (!batch.toClassify.isEmpty()) {
                     classifyTransientFailure = (classes == null);
                     Bundle finalClasses = classes;
-                    handler.post(() -> {
+                    postResult(() -> {
                         try {
                             if (finalClasses != null) applyPriorityClassification(batch.toClassify, finalClasses);
                         } finally {
@@ -1247,7 +1246,7 @@ final class NotificationSummaries {
                     && priorityEnabled && containsImportantVip(classes);
             // 对齐 iOS 语义:单条通知不摘要、原文完整显示;只有成组批次才请求组摘要。
             // 分类照常执行(单条噪音治理仍然生效),单条时 reply 为 null,finish() 只走静默路径。
-            if (needsSummary && !skipGroupSummaryForNewVip) {
+            if (!disposed && needsSummary && !skipGroupSummaryForNewVip) {
                 try {
                     Bundle input = new Bundle();
                     ArrayList<String> messages = new ArrayList<>();
@@ -1277,7 +1276,7 @@ final class NotificationSummaries {
             boolean skippedSummary = skipGroupSummaryForNewVip;
             boolean finalClassifyTransient = classifyTransientFailure;
             boolean finalSummaryTransient = summaryTransientFailure;
-            handler.post(() -> finish(batch, result, skippedSummary,
+            postResult(() -> finish(batch, result, skippedSummary,
                     finalClassifyTransient, finalSummaryTransient));
         }
     }

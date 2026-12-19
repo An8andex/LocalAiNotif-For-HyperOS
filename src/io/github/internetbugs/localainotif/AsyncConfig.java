@@ -59,7 +59,7 @@ final class AsyncConfig implements Supplier<Bundle> {
         });
     }
 
-    private boolean disposed;
+    private volatile boolean disposed;
 
     void refresh() {
         if (disposed) return;
