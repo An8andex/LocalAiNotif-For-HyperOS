@@ -306,6 +306,25 @@ public final class MiMoWorkerContractTest {
         active.vendorInFlight = false;
         require("settled requests retire immediately", MiMoWorker.canRetire(active, 100));
 
+        MiMoWorker.RequestState running = new MiMoWorker.RequestState(
+                "running", "lease", "prompt", null, 1_000L);
+        running.vendorInFlight = true;
+        running.answer.append("partial");
+        require("hot reload returns a running lease exactly once and rejects late output",
+                running.closeForReload() && !running.closeForReload()
+                        && running.answer.length() == 0
+                        && !MiMoWorker.shouldApplyOutput(running, running, 999L));
+        MiMoWorker.RequestState retry = new MiMoWorker.RequestState(
+                "retry", "lease", "prompt", null, 1_000L);
+        retry.finishRequested = true;
+        retry.finishValue = "unconfirmed";
+        require("a terminal result awaiting acknowledgement still needs release on reload",
+                retry.closeForReload() && retry.finishValue == null);
+        MiMoWorker.RequestState probe = new MiMoWorker.RequestState(
+                "model-check", null, "prompt", null, 1_000L);
+        require("hot reload closes probes and settled jobs without releasing them",
+                !probe.closeForReload() && probe.closed && !active.closeForReload() && active.closed);
+
         MiMoBroker.WorkerSession session = new MiMoBroker.WorkerSession();
         require("MNN rejects claims before the broker opens a queue transaction",
                 !session.report(session.revision, MiMoProtocol.READY, 100));

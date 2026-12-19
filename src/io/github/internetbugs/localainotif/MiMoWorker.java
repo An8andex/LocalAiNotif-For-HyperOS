@@ -172,6 +172,12 @@ final class MiMoWorker {
 
     private void shutdown() {
         disposed = true;
+        // Serialize with a claim or terminal commit already in progress. The reload
+        // callback must not block on a broker call from the AIService thread.
+        if (!handler.postAtFrontOfQueue(this::shutdownOnWorker)) shutdownOnWorker();
+    }
+
+    private void shutdownOnWorker() {
         handler.removeCallbacksAndMessages(null);
         Context ctx = context;
         ContentObserver observer = controlObserver;
@@ -184,6 +190,16 @@ final class MiMoWorker {
             }
         }
         f1Executor.shutdownNow();
+        RequestState state = current;
+        current = null;
+        if (state != null && state.closeForReload() && !release(state.id, state.token)) {
+            // A provider restart can overlap the update. Retry once with the same
+            // token so a delayed reply cannot release a newer worker's lease.
+            if (handler.postDelayed(() -> {
+                release(state.id, state.token);
+                workerThread.quitSafely();
+            }, FINISH_RETRY_MS)) return;
+        }
         workerThread.quitSafely();
     }
 
@@ -256,7 +272,7 @@ final class MiMoWorker {
 
     private void schedulePoll(long delayMs) {
         handler.removeCallbacks(pollTask);
-        if (enabled) handler.postDelayed(pollTask, delayMs);
+        if (!disposed && enabled) handler.postDelayed(pollTask, delayMs);
     }
 
     private void scheduleIdlePoll() {
@@ -270,7 +286,7 @@ final class MiMoWorker {
     }
 
     private void poll() {
-        if (!enabled || current != null) return;
+        if (disposed || !enabled || current != null) return;
         try {
             if (!MiMoProtocol.isReady(modelStatus) || f1CallInFlight) {
                 boolean probeDue = SystemClock.elapsedRealtime() >= nextProbeElapsedMs;
@@ -364,7 +380,9 @@ final class MiMoWorker {
     }
 
     private void start(RequestState state) throws Exception {
+        // If shutdown raced the claim, leave the lease for shutdownOnWorker.
         current = state;
+        if (disposed) return;
         state.f1 = useF1;
         if (deadlineExpired(state, System.currentTimeMillis())) {
             enterDrain(state, "请求截止时间已过");
@@ -385,6 +403,7 @@ final class MiMoWorker {
         f1CallInFlight = true;
         state.vendorInFlight = true;
         f1Executor.execute(() -> {
+            if (disposed) return;
             String answer = "";
             String failure = "";
             try {
@@ -399,6 +418,7 @@ final class MiMoWorker {
                 failure = error instanceof F1CreationClient.Failure
                         ? error.getMessage() : errorType(error);
             }
+            if (disposed) return;
             String result = answer;
             String reason = failure;
             handler.post(() -> {
@@ -533,7 +553,7 @@ final class MiMoWorker {
             if ("equals".equals(name)) {
                 return proxy == (args == null || args.length == 0 ? null : args[0]);
             }
-            if (!"onChange".equals(name) || args == null || args.length != 1 || args[0] == null) {
+            if (disposed || !"onChange".equals(name) || args == null || args.length != 1 || args[0] == null) {
                 return null;
             }
             try {
@@ -915,18 +935,22 @@ final class MiMoWorker {
     }
 
     private boolean owns(RequestState state) {
-        return state != null && current == state && !state.closed;
+        return !disposed && state != null && current == state && !state.closed;
     }
 
-    private void release(String id, String token) {
+    private boolean release(String id, String token) {
         try {
             Bundle extras = new Bundle();
             extras.putString(MiMoProtocol.KEY_ID, id);
             extras.putString(MiMoProtocol.KEY_TOKEN, token);
-            brokerCall(MiMoProtocol.METHOD_RELEASE, null, extras);
+            Bundle reply = brokerCall(MiMoProtocol.METHOD_RELEASE, null, extras);
+            // An acknowledged but missing lease has already ended or changed owners.
+            if (reply != null && reply.getBoolean(MiMoProtocol.KEY_OK)) return true;
+            logErrorRateLimited("Could not release broker lease", "NoSuccessReply");
         } catch (Throwable t) {
-            logErrorRateLimited("Could not release incomplete broker lease", t);
+            logErrorRateLimited("Could not release broker lease", t);
         }
+        return false;
     }
 
     private Bundle lease(RequestState state) {
@@ -1421,6 +1445,15 @@ final class MiMoWorker {
         boolean closed;
 
         boolean isProbe() { return token == null; }
+
+        /** Close on the worker thread and report whether the broker still owns a running job. */
+        boolean closeForReload() {
+            if (closed) return false;
+            closed = true;
+            answer.setLength(0);
+            finishValue = null;
+            return !isProbe() && !brokerTerminalSettled;
+        }
 
         RequestState(String id, String token, String prompt, GenerationOptions options,
                 long deadlineAt) {
