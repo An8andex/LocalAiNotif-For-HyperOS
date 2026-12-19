@@ -147,6 +147,7 @@ final class SystemUiPrioritySection {
 
     private void teardownOnMain() {
         disposed = true;
+        presentation.shutdown();
         for (PrioritySectionFrame frame : new ArrayList<>(activeFrames.values())) {
             try {
                 frame.detach();
