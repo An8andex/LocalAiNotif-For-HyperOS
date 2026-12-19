@@ -549,6 +549,28 @@ public final class MiMoWorkerContractTest {
                             && "デバイスの言語".equals(UiText.recapLanguage(true))
                             && "メッセージの言語".equals(UiText.recapLanguage(false))
                             && "AI 要約：Hello".equals(Messages.RECAP.describe("Hello")));
+            ModuleLanguage ko = ModuleLanguage.fromTag("ko");
+            ModuleLanguage.setHostLanguage(ko);
+            require("switching to Korean refreshes the UI while retaining Japanese message text",
+                    "한국어".equals(ko.label()) && "모듈 언어".equals(Messages.MODULE_LANGUAGE.get())
+                            && "기기 언어".equals(UiText.recapLanguage(true))
+                            && "메시지 원문 언어".equals(UiText.recapLanguage(false))
+                            && "AI 개별 요약: こんにちは".equals(Messages.RECAP.describe("こんにちは"))
+                            && Messages.PROMOTIONS.matches("プロモーション")
+                            && "Qwen 가져오기 완료".equals(notice.get()));
+            ModuleLanguage.setHostLanguage(ModuleLanguage.SYSTEM);
+            require("clearing the override restores the phone locale", ModuleLanguage.current() == en);
+            Locale.setDefault(Locale.KOREA);
+            require("Korean system locale selects Korean settings, tile and notification labels",
+                    ModuleLanguage.current() == ko && "AI 알림 요약".equals(Messages.SETTINGS_ENTRY.get())
+                            && "알림 줄이기".equals(Messages.REDUCE_INTERRUPTIONS.get())
+                            && "알림 3개".equals(Messages.KEYGUARD_COUNT_OTHER.format(3))
+                            && "Qwen 다운로드 중(42%)".equals(Messages.DOWNLOAD_PROGRESS.format("Qwen", 42)));
+            ModuleLanguage.setHostLanguage(ja);
+            require("Japanese UI keeps a Korean phone recap target and a distinct group summary label",
+                    "AI まとめ".equals(Messages.SUMMARY.get()) && Messages.PROMOTIONS.matches("프로모션")
+                            && NotificationLanguage.forRecap("Hello", "", Locale.getDefault().toLanguageTag())
+                                    .recapRule().contains("Korean"));
         } finally {
             ModuleLanguage.setHostLanguage(ModuleLanguage.SYSTEM);
             Locale.setDefault(previous);
