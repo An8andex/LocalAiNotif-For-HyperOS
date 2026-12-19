@@ -334,10 +334,26 @@ public final class MiMoWorkerContractTest {
             require("English status labels distinguish missing MiMo and verified F1",
                     "Unavailable".equals(MiMoProtocol.modelLabel(MiMoProtocol.UNAVAILABLE))
                             && "F1 ready".equals(MiMoProtocol.modelLabel(MiMoProtocol.F1_READY)));
+            UiText badge = ModelCatalog.RECOMMENDED.badgeText;
+            require("English settings, notification labels and recap choices use the current locale",
+                    "Recommended".equals(badge.get())
+                            && "AI recap: Hello".equals(UiText.RECAP.describe("Hello"))
+                            && "Phone language".equals(UiText.recapLanguage(true))
+                            && "Original language".equals(UiText.recapLanguage(false)));
             Locale.setDefault(Locale.SIMPLIFIED_CHINESE);
+            require("changing the UI language keeps the original text and refreshes cached labels",
+                    "推荐".equals(badge.get())
+                            && "AI 概括：Hello".equals(UiText.RECAP.describe("Hello"))
+                            && "跟随手机语言".equals(UiText.recapLanguage(true))
+                            && "跟随消息原文语言".equals(UiText.recapLanguage(false)));
             require("status labels follow a system language change without restarting",
                     "未下发".equals(MiMoProtocol.modelLabel(MiMoProtocol.UNAVAILABLE))
                             && "F1 可用".equals(MiMoProtocol.modelLabel(MiMoProtocol.F1_READY)));
+            Locale.setDefault(Locale.JAPAN);
+            require("English fallback for the UI is independent of the phone language used for recaps",
+                    "AI summary".equals(UiText.SUMMARY.get())
+                            && NotificationLanguage.forRecap("Hello", "", Locale.getDefault().toLanguageTag())
+                                    .recapRule().contains("Japanese"));
         } finally {
             Locale.setDefault(original);
         }

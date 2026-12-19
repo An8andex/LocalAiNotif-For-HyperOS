@@ -34,6 +34,10 @@ record UiText(String zh, String en) {
         return String.format(Locale.ROOT, tr(zh, en), args);
     }
 
+    static String recapLanguage(boolean usePhoneLanguage) {
+        return usePhoneLanguage ? tr("跟随手机语言", "Phone language") : tr("跟随消息原文语言", "Original language");
+    }
+
     static String characters(int count) {
         return count + tr(" 字", " characters");
     }
