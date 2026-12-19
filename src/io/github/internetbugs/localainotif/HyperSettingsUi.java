@@ -646,26 +646,12 @@ final class HyperSettingsUi {
         return row;
     }
 
-    private static TextView[] addRowTextColumn(
-            Context context, Palette palette, LinearLayout row,
-            String titleText, String summaryText, boolean hideEmptySummary, int marginEndDp) {
-        LinearLayout textCol = new LinearLayout(context);
-        textCol.setOrientation(LinearLayout.VERTICAL);
-
-        TextView title = createLabel(context, titleText, 16.5f, 500, palette.textPrimary);
-        textCol.addView(title);
-
-        TextView summary = createText(context, null, 13.5f, 400, palette.textSecondary);
+    private static TextView addRowSummary(Context context, Palette palette,
+            LinearLayout parent, String text) {
+        TextView summary = createText(context, text, 13.5f, 400, palette.textSecondary);
         summary.setLineSpacing(dp(context, 3), 1.0f);
-        if (!hideEmptySummary || (summaryText != null && !summaryText.isEmpty())) {
-            summary.setText(summaryText);
-        } else {
-            summary.setVisibility(View.GONE);
-        }
-        textCol.addView(summary, fullWidthParams(dp(context, 5)));
-
-        row.addView(textCol, weightedParams(dp(context, marginEndDp)));
-        return new TextView[]{title, summary};
+        parent.addView(summary, fullWidthParams(dp(context, 5)));
+        return summary;
     }
 
     static SwitchRowParts createSwitchRow(
@@ -677,7 +663,11 @@ final class HyperSettingsUi {
             boolean roundTop,
             boolean roundBottom) {
         LinearLayout row = createInteractiveRow(context, palette, roundTop, roundBottom, 72);
-        TextView[] texts = addRowTextColumn(context, palette, row, titleText, summaryText, false, 16);
+        LinearLayout textCol = new LinearLayout(context);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        textCol.addView(createLabel(context, titleText, 16.5f, 500, palette.textPrimary));
+        TextView summary = addRowSummary(context, palette, textCol, summaryText);
+        row.addView(textCol, weightedParams(dp(context, 16)));
 
         HyperSwitchView toggle = new HyperSwitchView(context, palette);
         toggle.setChecked(initialChecked, false);
@@ -697,7 +687,7 @@ final class HyperSettingsUi {
             }
         });
 
-        return new SwitchRowParts(row, texts[1], toggle);
+        return new SwitchRowParts(row, summary, toggle);
     }
 
     static final class NavRowParts {
@@ -766,7 +756,13 @@ final class HyperSettingsUi {
             boolean dropdown) {
         int minH = summaryText != null && !summaryText.isEmpty() ? 72 : 58;
         LinearLayout row = createInteractiveRow(context, palette, roundTop, roundBottom, minH);
-        TextView[] texts = addRowTextColumn(context, palette, row, titleText, summaryText, true, 12);
+        row.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout titleLine = createCenteredRow(context);
+        TextView title = createLabel(context, titleText, 16.5f, 500, palette.textPrimary);
+        titleLine.addView(title, weightedParams(dp(context, 12)));
+        row.addView(titleLine, fullWidthParams(0));
+        TextView summary = addRowSummary(context, palette, row, summaryText);
+        if (TextUtils.isEmpty(summaryText)) summary.setVisibility(View.GONE);
 
         StatusDotView dot = null;
         if (withStatusDot) {
@@ -774,11 +770,11 @@ final class HyperSettingsUi {
             LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(
                     dp(context, 7), dp(context, 7));
             dotLp.setMarginEnd(dp(context, 6));
-            row.addView(dot, dotLp);
+            titleLine.addView(dot, dotLp);
         }
 
         TextView value = createLabel(context, null, 14f, 400, palette.textSecondary);
-        // Leave room for the title and description even with long model names or large fonts.
+        // Leave room for the title even with long model names or large fonts.
         value.setMaxWidth(Math.min(dp(context, 180), context.getResources().getDisplayMetrics().widthPixels / 3));
         value.setGravity(Gravity.END);
         if (valueText != null && !valueText.isEmpty()) {
@@ -789,13 +785,14 @@ final class HyperSettingsUi {
         LinearLayout.LayoutParams valueLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         valueLp.setMarginEnd(dp(context, 6));
-        row.addView(value, valueLp);
+        titleLine.addView(value, valueLp);
 
         View indicator = dropdown ? new DropdownChevronView(context, palette.textTertiary)
                 : new ChevronView(context, palette.textTertiary);
-        row.addView(indicator, new LinearLayout.LayoutParams(dp(context, 16), dp(context, dropdown ? 18 : 16)));
+        titleLine.addView(indicator, new LinearLayout.LayoutParams(
+                dp(context, 16), dp(context, dropdown ? 18 : 16)));
 
-        return new NavRowParts(row, texts[0], texts[1], dot, value, indicator);
+        return new NavRowParts(row, title, summary, dot, value, indicator);
     }
 
     record ChoiceItem(String label, String subtitle) {
