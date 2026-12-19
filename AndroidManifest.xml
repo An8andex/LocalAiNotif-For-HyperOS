@@ -76,6 +76,18 @@
             android:name=".RecapSettingsActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".PrioritySettingsActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".PromotionSettingsActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".ReduceSettingsActivity"
+            android:exported="false" />
+
         <service
             android:name=".ModelDownloadService"
             android:exported="false"
