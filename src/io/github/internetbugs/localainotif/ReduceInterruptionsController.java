@@ -4,6 +4,7 @@ import android.app.AppOpsManager;
 import android.app.KeyguardManager;
 import android.app.Notification;
 import android.content.BroadcastReceiver;
+import android.content.BroadcastReceiver.PendingResult;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -33,8 +34,10 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.IntPredicate;
 import io.github.libxposed.api.XposedInterface.Invoker;
@@ -113,7 +116,7 @@ final class ReduceInterruptionsController {
     /** RTC epoch millis when timed Reduce Interruptions expires; 0 = untimed. */
     private volatile long reduceDeadline;
     private boolean volumeShortcutVisible = Config.DEFAULT_REDUCE_VOLUME_SHORTCUT;
-    private boolean volumeShortcutPending;
+    private final AtomicReference<PendingResult> pendingVolumeShortcut = new AtomicReference<>();
     private final Deque<int[]> pendingModeRequests = new ArrayDeque<>();
 
     // Native Zen normally expires first. This also handles an unavailable native condition.
@@ -450,7 +453,7 @@ final class ReduceInterruptionsController {
                 } catch (Exception e) {
                     return;
                 }
-                if (volumeShortcutPending) {
+                if (pendingVolumeShortcut.get() != null) {
                     setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
                     return;
                 }
@@ -462,40 +465,16 @@ final class ReduceInterruptionsController {
                     return;
                 }
                 PendingResult pending = goAsync();
-                volumeShortcutPending = true;
-                syncExecutor.execute(() -> {
+                pendingVolumeShortcut.set(pending);
+                boolean queued = submitSync(() -> {
                     Bundle input = new Bundle();
                     input.putBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT, visible);
                     Bundle reply = ModuleMain.callProvider(context, Config.METHOD_SET_REDUCE_VOLUME_SHORTCUT, input);
-                    boolean posted = handler.post(() -> {
-                        try {
-                            if (reply == null || !"0".equals(reply.getString("status"))) {
-                                pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
-                                return;
-                            }
-                            if (!visible && reduceActive && reduceDeadline > 0) {
-                                if (!clearReduceCountdown()) {
-                                    DiagnosticLog.w(TAG, "Failed to cancel Reduce Interruptions countdown before hiding volume shortcut");
-                                    revertVolumeShortcutAsync(volumeShortcutVisible);
-                                    pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
-                                    return;
-                                }
-                                scheduleReduceDeadline(0L);
-                            }
-                            volumeShortcutVisible = visible;
-                            broadcastState(safeGetZenMode());
-                            pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_OK);
-                        } finally {
-                            volumeShortcutPending = false;
-                            pending.finish();
-                            drainPendingModeRequests();
-                        }
-                    });
-                    if (!posted) {
-                        pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
-                        pending.finish();
+                    if (disposed || !handler.post(() -> finishVolumeShortcut(pending, visible, reply))) {
+                        cancelVolumeShortcut();
                     }
                 });
+                if (!queued) cancelVolumeShortcut();
             }
         };
         receivers.add(volumeReceiver);
@@ -615,6 +594,9 @@ final class ReduceInterruptionsController {
 
     void shutdown() {
         disposed = true;
+        // The handler and executor queues are both cleared during reload. Finish
+        // the ordered broadcast even if neither queued callback gets to run.
+        cancelVolumeShortcut();
         handler.removeCallbacks(deadlineExpiryRunnable);
         for (BroadcastReceiver receiver : receivers) {
             try {
@@ -659,8 +641,51 @@ final class ReduceInterruptionsController {
         }
     }
 
+    private boolean submitSync(Runnable action) {
+        if (disposed) return false;
+        try {
+            syncExecutor.execute(action);
+            return true;
+        } catch (RejectedExecutionException error) {
+            if (!disposed) throw error;
+            return false;
+        }
+    }
+
+    private void cancelVolumeShortcut() {
+        PendingResult pending = pendingVolumeShortcut.getAndSet(null);
+        if (pending == null) return;
+        pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
+        pending.finish();
+    }
+
+    private void finishVolumeShortcut(PendingResult pending, boolean visible, Bundle reply) {
+        if (!pendingVolumeShortcut.compareAndSet(pending, null)) return;
+        try {
+            if (disposed || reply == null || !"0".equals(reply.getString("status"))) {
+                pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
+                return;
+            }
+            if (!visible && reduceActive && reduceDeadline > 0) {
+                if (!clearReduceCountdown()) {
+                    DiagnosticLog.w(TAG, "Failed to cancel Reduce Interruptions countdown before hiding volume shortcut");
+                    revertVolumeShortcutAsync(volumeShortcutVisible);
+                    pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_ERROR);
+                    return;
+                }
+                scheduleReduceDeadline(0L);
+            }
+            volumeShortcutVisible = visible;
+            broadcastState(safeGetZenMode());
+            pending.setResultCode(ReduceInterruptions.VOLUME_RESULT_OK);
+        } finally {
+            pending.finish();
+            if (!disposed) drainPendingModeRequests();
+        }
+    }
+
     private void applyRequestedMode(int mode, int duration) {
-        if (volumeShortcutPending) {
+        if (pendingVolumeShortcut.get() != null) {
             pendingModeRequests.addLast(new int[]{mode, duration});
             return;
         }
@@ -668,7 +693,7 @@ final class ReduceInterruptionsController {
     }
 
     private void drainPendingModeRequests() {
-        while (!volumeShortcutPending && !pendingModeRequests.isEmpty()) {
+        while (pendingVolumeShortcut.get() == null && !pendingModeRequests.isEmpty()) {
             int[] request = pendingModeRequests.removeFirst();
             int mode = request[0];
             int duration = request[1];
@@ -687,7 +712,7 @@ final class ReduceInterruptionsController {
     }
 
     private void revertVolumeShortcutAsync(boolean previousVisible) {
-        syncExecutor.execute(() -> {
+        submitSync(() -> {
             Bundle input = new Bundle();
             input.putBoolean(Config.KEY_REDUCE_VOLUME_SHORTCUT, previousVisible);
             Bundle reply = ModuleMain.callProvider(context, Config.METHOD_SET_REDUCE_VOLUME_SHORTCUT, input);
@@ -699,9 +724,9 @@ final class ReduceInterruptionsController {
 
     /** Called on the worker handler whenever AsyncConfig loads or refreshes. */
     void onConfigUpdated(Bundle settings) {
-        if (settings == null) return;
+        if (disposed || settings == null) return;
         boolean volumeChanged = false;
-        if (!volumeShortcutPending) {
+        if (pendingVolumeShortcut.get() == null) {
             boolean nextVolumeShortcut = settings.getBoolean(
                     Config.KEY_REDUCE_VOLUME_SHORTCUT, Config.DEFAULT_REDUCE_VOLUME_SHORTCUT);
             volumeChanged = volumeShortcutVisible != nextVolumeShortcut;
@@ -755,6 +780,7 @@ final class ReduceInterruptionsController {
     }
 
     private void handleExternalZenChanged(int zenMode) {
+        if (disposed) return;
         if (reduceActive && zenMode != ZEN_MODE_IMPORTANT_INTERRUPTIONS) {
             DiagnosticLog.i(TAG, "System ZenMode changed externally to " + zenMode + "; exiting Reduce Interruptions");
             deactivateStateOnly();
@@ -768,6 +794,7 @@ final class ReduceInterruptionsController {
     }
 
     private void applyMode(int mode, boolean syncProvider, int durationMinutes) {
+        if (disposed) return;
         switch (mode) {
             case ReduceInterruptions.MODE_REDUCE: {
                 if (durationMinutes == 0 && !reduceActive) return;
@@ -1227,8 +1254,9 @@ final class ReduceInterruptionsController {
     }
 
     private void syncProviderStateAsync(boolean active) {
+        if (disposed) return;
         Runnable releaseMirror = onLocalStateMirrored != null ? onLocalStateMirrored.apply(active) : null;
-        syncExecutor.execute(() -> {
+        boolean queued = submitSync(() -> {
             try {
                 Bundle input = new Bundle();
                 input.putBoolean(Config.KEY_REDUCE_ENABLED, active);
@@ -1240,5 +1268,6 @@ final class ReduceInterruptionsController {
                 if (releaseMirror != null) releaseMirror.run();
             }
         });
+        if (!queued && releaseMirror != null) releaseMirror.run();
     }
 }
