@@ -147,6 +147,7 @@ final class SystemUiPrioritySection {
 
     private void teardownOnMain() {
         disposed = true;
+        if (shadeRevealAnimator != null) shadeRevealAnimator.shutdown();
         presentation.shutdown();
         for (PrioritySectionFrame frame : new ArrayList<>(activeFrames.values())) {
             try {
@@ -471,6 +472,7 @@ final class SystemUiPrioritySection {
             MotionEvent event = (MotionEvent) chain.getArg(0);
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN && touchedStacks.add(view)) {
+                if (shadeRevealAnimator != null) shadeRevealAnimator.onStackTouchDown(view);
                 view.addOnAttachStateChangeListener(touchLifetime);
             }
             boolean handled = false;
