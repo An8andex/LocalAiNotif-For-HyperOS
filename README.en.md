@@ -86,7 +86,7 @@
   - **Show in system settings** (default: off): Injects a native-styled shortcut below **Xiaomi HyperIsland** in **Settings › Notifications & status bar** without rebooting.
   - **Hide home screen icon**: Includes a confirmation prompt so you don't lose access, keeping the system settings and LSPosed Manager entry points available.
   - **In-app update check**: Queries the latest stable GitHub release and changelog, and downloads the release APK via the system download manager.
-  - **Diagnostics and log export**: Checks LSPosed activation and `system_server` hook version (distinguishing **Active** from **Restart needed**), shows the device, model, and active hardware backend, and supports one-tap **Copy diagnostics** or redacted **Export logs** (notification titles are hidden; collects module process and Xiaomi AI Service logs with **Share**, **Save to Downloads** at `Downloads/LocalAiNotif`, and **Save as…**).
+  - Open **Diagnostics and logs** to preview the LSPosed activation status, `system_server` hook version, device, model, and active hardware backend. Choose **Copy diagnostics** to copy the preview or **Export logs** to include logs from module processes and Xiaomi AI Service. The module hides notification titles in the exported file. You can share it, save it to `Downloads/LocalAiNotif`, or choose another location with **Save as…**.
 
 <p align="center">
   <img src="docs/images/demo-settings-hyperos.png" alt="Native HyperOS settings and local model management preview" width="100%">
