@@ -1,14 +1,20 @@
 package io.github.an8andex.hyperdigest;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.Bundle;
+import android.text.InputType;
+import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
+import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -16,8 +22,8 @@ import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
-/** HyperOS settings page for inference engine, MNN hardware, and model loading. */
-public final class InferenceSettingsActivity extends Activity {
+/** HyperOS settings page for inference engine, MNN hardware, model loading and the model prompt. */
+public final class InferenceSettingsActivity extends Activity implements SummaryProbeUi.Host {
     private static final UiText AUTO_HARDWARE_SUMMARY = Messages.BACKEND_AUTO_HINT;
     private static final UiText KEEP_LOADED_SUMMARY = Messages.KEEP_LOADED_HINT;
     private static final UiText LOAD_ON_DEMAND_SUMMARY = Messages.ON_DEMAND_HINT;
@@ -31,6 +37,11 @@ public final class InferenceSettingsActivity extends Activity {
     private View mMnnBackendDivider;
     private HyperSettingsUi.NavRowParts mBackendRow;
     private HyperSettingsUi.SwitchRowParts mAlwaysLoadRow;
+    /** On-device settings only: hidden as a whole while the third-party API engine is selected. */
+    private LinearLayout mLocalCard;
+    private HyperSettingsUi.NavRowParts mPromptRow;
+    private HyperSettingsUi.NavRowParts mTestRow;
+    private String mCustomPrompt = "";
 
     private boolean mMnnBackendBusy;
     private String mMnnBackend = Config.DEFAULT_INFERENCE_BACKEND;
@@ -63,6 +74,31 @@ public final class InferenceSettingsActivity extends Activity {
                 state.getString(Config.KEY_INFERENCE_BACKEND, Config.DEFAULT_INFERENCE_BACKEND));
 
         setContentView(buildContentView(state));
+        SummaryProbeUi.attach(this);
+    }
+
+    @Override
+    protected void onDestroy() {
+        SummaryProbeUi.detach(this);
+        super.onDestroy();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        SummaryProbeUi.onPermissionResult(this, requestCode, grantResults);
+    }
+
+    @Override
+    public Activity activity() {
+        return this;
+    }
+
+    @Override
+    public void setProbeBusy(boolean running) {
+        if (mTestRow == null) return;
+        mTestRow.row.setClickable(!running);
+        mTestRow.value.setText(running ? Messages.TEST_RUNNING.get() : Messages.TEST_START.get());
     }
 
     @Override
@@ -124,8 +160,9 @@ public final class InferenceSettingsActivity extends Activity {
                 false);
         mBackendRow.row.setOnClickListener(v -> showInferenceEngineDialog());
         card.addView(mBackendRow.row);
-        card.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+        content.addView(card);
 
+        mLocalCard = HyperSettingsUi.createGroupCard(this, mPalette, 12);
         mMnnBackendRow = HyperSettingsUi.createDropdownRow(
                 this,
                 mPalette,
@@ -133,12 +170,12 @@ public final class InferenceSettingsActivity extends Activity {
                 AUTO_HARDWARE_SUMMARY.get(),
                 Config.backendShortLabel(mMnnBackend),
                 false,
-                false);
+                true);
         mMnnBackendRow.row.setOnClickListener(v -> showMnnBackendMenu());
-        card.addView(mMnnBackendRow.row);
+        mLocalCard.addView(mMnnBackendRow.row);
 
         mMnnBackendDivider = HyperSettingsUi.createInsetDivider(this, mPalette);
-        card.addView(mMnnBackendDivider);
+        mLocalCard.addView(mMnnBackendDivider);
 
         boolean initialAlwaysLoad = state.getBoolean(
                 STATE_ALWAYS_LOAD_MODEL, Config.DEFAULT_ALWAYS_LOAD_MODEL);
@@ -149,10 +186,36 @@ public final class InferenceSettingsActivity extends Activity {
                 initialAlwaysLoad ? KEEP_LOADED_SUMMARY.get() : LOAD_ON_DEMAND_SUMMARY.get(),
                 initialAlwaysLoad,
                 false,
-                true);
+                false);
         bindAlwaysLoadRow();
-        card.addView(mAlwaysLoadRow.row);
-        content.addView(card);
+        mLocalCard.addView(mAlwaysLoadRow.row);
+        mLocalCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+
+        mPromptRow = HyperSettingsUi.createNavRow(
+                this,
+                mPalette,
+                Messages.MODEL_PROMPT.get(),
+                Messages.MODEL_PROMPT_HINT.get(),
+                Messages.PROMPT_BUILTIN.get(),
+                false,
+                false,
+                false);
+        mPromptRow.row.setOnClickListener(v -> showPromptEditor());
+        mLocalCard.addView(mPromptRow.row);
+        mLocalCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+
+        mTestRow = HyperSettingsUi.createNavRow(
+                this,
+                mPalette,
+                Messages.SEND_TEST_NOTIFICATION.get(),
+                Messages.SEND_TEST_HINT.get(),
+                Messages.TEST_START.get(),
+                false,
+                false,
+                true);
+        mTestRow.row.setOnClickListener(v -> SummaryProbeUi.run(this));
+        mLocalCard.addView(mTestRow.row);
+        content.addView(mLocalCard);
 
         setMnnBackendVisual(mMnnBackend);
         setInferenceEngineVisual(mInferenceEngine);
@@ -226,8 +289,95 @@ public final class InferenceSettingsActivity extends Activity {
         return Config.INFERENCE_BACKEND_REMOTE;
     }
 
+    private void showPromptEditor() {
+        if (mBackendBusy) return;
+        final Dialog sheet = HyperSettingsUi.createBottomSheetDialog(this);
+        LinearLayout card = HyperSettingsUi.createDialogCard(this, mPalette);
+        card.setPadding(HyperSettingsUi.dp(this, 16), HyperSettingsUi.dp(this, 16),
+                HyperSettingsUi.dp(this, 16), HyperSettingsUi.dp(this, 12));
+
+        TextView heading = new TextView(this);
+        heading.setText(Messages.MODEL_PROMPT.get());
+        heading.setGravity(Gravity.CENTER);
+        heading.setTextColor(mPalette.textPrimary);
+        heading.setTextSize(17f);
+        card.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+
+        final EditText input = new EditText(this);
+        input.setTextColor(mPalette.textPrimary);
+        input.setHintTextColor(mPalette.textTertiary);
+        input.setHint(Messages.PROMPT_BUILTIN.get());
+        input.setSingleLine(false);
+        input.setMinLines(4);
+        input.setMaxLines(8);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setText(mCustomPrompt);
+        input.setSelection(input.getText().length());
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(-1, -2);
+        inputLp.topMargin = HyperSettingsUi.dp(this, 12);
+        card.addView(input, inputLp);
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        TextView cancel = HyperSettingsUi.createSheetButton(this, mPalette, Messages.CANCEL.get(),
+                HyperSettingsUi.CapsuleStyle.SECONDARY_GRAY);
+        TextView save = HyperSettingsUi.createSheetButton(this, mPalette, Messages.SAVE.get(),
+                HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE);
+        buttons.addView(cancel, new LinearLayout.LayoutParams(0, HyperSettingsUi.dp(this, 46), 1f));
+        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(0, HyperSettingsUi.dp(this, 46), 1f);
+        saveLp.leftMargin = HyperSettingsUi.dp(this, 10);
+        buttons.addView(save, saveLp);
+        card.addView(buttons, new LinearLayout.LayoutParams(-1, -2));
+
+        cancel.setOnClickListener(v -> sheet.dismiss());
+        save.setOnClickListener(v -> {
+            String value = input.getText() == null ? "" : input.getText().toString().trim();
+            sheet.dismiss();
+            savePrompt(value);
+        });
+        HyperSettingsUi.attachBottomSheetContent(this, sheet, card);
+        sheet.show();
+    }
+
+    private void savePrompt(String value) {
+        mPromptRow.row.setClickable(false);
+        Bundle delta = new Bundle();
+        delta.putString(Config.KEY_API_PROMPT, value);
+        OPTION_IO.execute(() -> {
+            Bundle reply;
+            try {
+                reply = getContentResolver().call(HyperSettingsUi.PROVIDER,
+                        Config.METHOD_SET_API_CONFIG, null, delta);
+            } catch (RuntimeException unavailable) {
+                reply = null;
+            }
+            final Bundle result = reply;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                mPromptRow.row.setClickable(true);
+                if (result != null && "0".equals(result.getString("status"))) {
+                    mCustomPrompt = result.getString(Config.KEY_API_PROMPT, "");
+                    renderPromptRow();
+                } else {
+                    Toast.makeText(this, Messages.PROMPT_SAVE_FAILED.get(), Toast.LENGTH_SHORT).show();
+                }
+            });
+        });
+    }
+
+    private void renderPromptRow() {
+        if (mPromptRow == null) return;
+        mPromptRow.value.setText(mCustomPrompt.trim().isEmpty()
+                ? Messages.PROMPT_BUILTIN.get() : Messages.PROMPT_CUSTOM.get());
+        mPromptRow.value.setVisibility(View.VISIBLE);
+    }
+
     private void setInferenceEngineVisual(String backend) {
         mInferenceEngine = Config.sanitizeInferenceEngine(backend);
+        // The third-party API keeps its own page, so none of the on-device rows are shown for it.
+        if (mLocalCard != null) {
+            mLocalCard.setVisibility(Config.isRemoteBackend(mInferenceEngine) ? View.GONE : View.VISIBLE);
+        }
         if (mMnnBackendRow != null) {
             int visibility = Config.runsLocalModel(mInferenceEngine) ? View.VISIBLE : View.GONE;
             mMnnBackendRow.row.setVisibility(visibility);
@@ -389,8 +539,21 @@ public final class InferenceSettingsActivity extends Activity {
     private void refreshConfigFromProvider(boolean animate) {
         OPTION_IO.execute(() -> {
             Bundle result = HyperSettingsUi.callGetConfig(this);
+            Bundle api;
+            try {
+                api = getContentResolver().call(HyperSettingsUi.PROVIDER,
+                        Config.METHOD_GET_API_CONFIG, null, null);
+            } catch (RuntimeException unavailable) {
+                api = null;
+            }
+            final Bundle apiConfig = api;
             runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed() || result == null) return;
+                if (isFinishing() || isDestroyed()) return;
+                if (apiConfig != null && "0".equals(apiConfig.getString("status"))) {
+                    mCustomPrompt = apiConfig.getString(Config.KEY_API_PROMPT, "");
+                    renderPromptRow();
+                }
+                if (result == null) return;
                 applyConfigBundle(result, animate);
             });
         });

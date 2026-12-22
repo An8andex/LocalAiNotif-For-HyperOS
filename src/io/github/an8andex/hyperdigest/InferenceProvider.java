@@ -1345,23 +1345,20 @@ public final class InferenceProvider extends ContentProvider {
     }
 
     /** User override replaces the bundled system prompt; blank means "keep the built-in one". */
-    private String promptFor(String fallback) {
-        String custom = getContext().getSharedPreferences(Config.PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(Config.KEY_API_PROMPT, "");
-        return custom == null || custom.trim().isEmpty() ? fallback : custom.trim();
-    }
-
-    private String summaryPrompt(String backend, String fallback) {
-        // The remote generator resolves the prompt from the same snapshot as the endpoint and key.
-        return Config.isRemoteBackend(backend) ? fallback : promptFor(fallback);
-    }
-
-    /** The saved custom prompt for on-device backends, or null when the built-in prompt applies. */
-    private String customSystemPrompt(String backend) {
+    /**
+     * The saved custom prompt for on-device backends, or null when the built-in prompt applies.
+     * The remote generator resolves its own prompt from the API settings snapshot, so remote
+     * requests keep returning null here. One log line per request makes the override visible in
+     * exported diagnostics.
+     */
+    private String customPromptFor(String backend, String kind) {
         if (Config.isRemoteBackend(backend)) return null;
         String custom = getContext().getSharedPreferences(Config.PREFS_NAME, Context.MODE_PRIVATE)
                 .getString(Config.KEY_API_PROMPT, "");
-        return custom == null || custom.trim().isEmpty() ? null : custom.trim();
+        if (custom == null || custom.trim().isEmpty()) return null;
+        custom = custom.trim();
+        DiagnosticLog.i(TAG, "Custom prompt applied to " + kind + " (" + custom.length() + " chars)");
+        return custom;
     }
 
     /** The on-device marker only means something to MNN; HTTP endpoints should not receive it. */
@@ -1482,6 +1479,8 @@ public final class InferenceProvider extends ContentProvider {
         String systemPrompt = recapSystemPrompt(language, title, body);
 
         String backend = readInferenceEngine();
+        String customPrompt = customPromptFor(backend, "recaps");
+        String recapSystem = customPrompt != null ? customPrompt : systemPrompt;
         String base = requestBase(input);
         GenerationBudget budget = new GenerationBudget();
         beginInference();
@@ -1493,7 +1492,7 @@ public final class InferenceProvider extends ContentProvider {
             restarting = restartingIfWedged("recap_load");
             if (restarting != null) return restarting;
             if (firstGenerator == null) return error("model unavailable");
-            String recap = finalizeRecap(firstGenerator.generate(summaryPrompt(backend, systemPrompt),
+            String recap = finalizeRecap(firstGenerator.generate(recapSystem,
                     source + "\n" + recapInstruction(language, false, false) + NO_THINK, 128), title, body, language);
             restarting = restartingIfWedged("recap_gen");
             if (restarting != null) return restarting;
@@ -1505,7 +1504,7 @@ public final class InferenceProvider extends ContentProvider {
                 boolean useMiMo = Config.INFERENCE_BACKEND_MIMO.equals(backend);
                 String retryInstruction = recapInstruction(language, true, useMiMo);
                 String shorter = retryGenerator == null ? "" : finalizeRecap(
-                        retryGenerator.generate(summaryPrompt(backend, systemPrompt),
+                        retryGenerator.generate(recapSystem,
                                 source + "\n" + retryInstruction + NO_THINK, useMiMo ? 80 : 96),
                         title, body, language);
                 restarting = restartingIfWedged("recap_retry");
@@ -1597,6 +1596,7 @@ public final class InferenceProvider extends ContentProvider {
         if (titles == null || titles.size() != messages.size()) return error("titles mismatch");
 
         String backend = readInferenceEngine();
+        String customPrompt = customPromptFor(backend, "summaries");
         String base = requestBase(input);
         GenerationBudget budget = new GenerationBudget();
         beginInference();
@@ -1616,7 +1616,7 @@ public final class InferenceProvider extends ContentProvider {
                             base + "-summary-" + i, MIMO_SUMMARY_TEMPERATURE, budget);
                     if (generator != null) {
                         try {
-                            generated = generateSingle(generator, customSystemPrompt(backend),
+                            generated = generateSingle(generator, customPrompt,
                                     app, titles.get(i), messages.get(i));
                         } catch (Throwable t) {
                             DiagnosticLog.e(TAG, "Single summary generation failed");
@@ -1638,7 +1638,7 @@ public final class InferenceProvider extends ContentProvider {
                         backend, base + "-group", MIMO_SUMMARY_TEMPERATURE, budget);
                 if (generator != null) {
                     try {
-                        generatedGroup = generateGroup(generator, backend, app, total, distinctTitles, messages, titles,
+                        generatedGroup = generateGroup(generator, customPrompt, app, total, distinctTitles, messages, titles,
                                 () -> budget.remainingMs() < MiMoProtocol.MIN_WAIT_MS
                                         || (isMnnBackend() && LlmEngine.isNativeWedged())
                                         ? null : generatorFor(backend, base + "-group-retry", MIMO_SUMMARY_TEMPERATURE, budget));
@@ -1675,6 +1675,7 @@ public final class InferenceProvider extends ContentProvider {
         if (packages == null || packages.size() != messages.size()) return error("packages mismatch");
 
         int n = messages.size();
+        String customPrompt = customPromptFor(backend, "classification");
         String base = requestBase(input);
         GenerationBudget budget = new GenerationBudget();
         String[][] predictions;
@@ -1686,7 +1687,7 @@ public final class InferenceProvider extends ContentProvider {
                     backend, base + "-classify", MIMO_CLASSIFY_TEMPERATURE, budget);
             predictions = generator == null ? null
                     : Classifier.llm(generator, titles, messages, packages, channels,
-                            Config.usesQualcommMimoClassifier(backend));
+                            Config.usesQualcommMimoClassifier(backend), customPrompt);
             restarting = restartingIfWedged("classify_gen");
             if (restarting != null) return restarting;
         } finally {
@@ -2355,9 +2356,9 @@ public final class InferenceProvider extends ContentProvider {
      * Fork: a saved custom prompt replaces the built-in group system prompt on device backends.
      * The remote generator resolves its own prompt from the API settings snapshot.
      */
-    private String generateGroup(TextGenerator generator, String backend, String app, int total, int distinctTitles,
-            List<String> messages, List<String> titles, java.util.function.Supplier<TextGenerator> retry) {
-        String override = customSystemPrompt(backend);
+    private static String generateGroup(TextGenerator generator, String override, String app, int total,
+            int distinctTitles, List<String> messages, List<String> titles,
+            java.util.function.Supplier<TextGenerator> retry) {
         if (override == null) {
             return generateGroup(generator, app, total, distinctTitles, messages, titles, retry);
         }

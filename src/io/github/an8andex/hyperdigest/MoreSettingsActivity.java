@@ -21,6 +21,9 @@ public final class MoreSettingsActivity extends Activity {
     private HyperSettingsUi.Palette mPalette;
     private HyperSettingsUi.NavRowParts mModelRow;
     private HyperSettingsUi.NavRowParts mInferenceRow;
+    private HyperSettingsUi.NavRowParts mApiRow;
+    private View mModelDivider;
+    private View mApiDivider;
     private HyperSettingsUi.NavRowParts mGlowStyleRow;
     private ModuleLanguageRow mLanguageRow;
 
@@ -82,7 +85,8 @@ public final class MoreSettingsActivity extends Activity {
         mModelRow.row.setOnClickListener(v ->
                 startActivity(new Intent(this, ModelDownloadActivity.class)));
         modelCard.addView(mModelRow.row);
-        modelCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+        mModelDivider = HyperSettingsUi.createInsetDivider(this, mPalette);
+        modelCard.addView(mModelDivider);
 
         mInferenceRow = HyperSettingsUi.createNavRow(
                 this,
@@ -96,21 +100,21 @@ public final class MoreSettingsActivity extends Activity {
         mInferenceRow.row.setOnClickListener(v ->
                 startActivity(new Intent(this, InferenceSettingsActivity.class)));
         modelCard.addView(mInferenceRow.row);
-        modelCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+        mApiDivider = HyperSettingsUi.createInsetDivider(this, mPalette);
+        modelCard.addView(mApiDivider);
 
-        HyperSettingsUi.NavRowParts apiRow = HyperSettingsUi.createNavRow(
+        mApiRow = HyperSettingsUi.createNavRow(
                 this,
                 mPalette,
                 Messages.THIRD_PARTY_API.get(),
                 Messages.THIRD_PARTY_API_HINT.get(),
-                Config.isRemoteBackend(mInferenceEngine)
-                        ? Messages.API_IN_USE.get() : Messages.API_CONFIGURE.get(),
+                Messages.API_NOT_CONFIGURED.get(),
                 false,
                 false,
                 true);
-        apiRow.row.setOnClickListener(v ->
+        mApiRow.row.setOnClickListener(v ->
                 startActivity(new Intent(this, ApiSettingsActivity.class)));
-        modelCard.addView(apiRow.row);
+        modelCard.addView(mApiRow.row);
         content.addView(modelCard);
 
         content.addView(HyperSettingsUi.createSmallTitle(
@@ -198,6 +202,21 @@ public final class MoreSettingsActivity extends Activity {
             mInferenceRow.value.setText(inferenceEngineLabel(mInferenceEngine));
             mInferenceRow.value.setVisibility(View.VISIBLE);
         }
+        // Each mode only lists the settings it can actually use: local models and their management
+        // row for on-device engines, the endpoint page for the third-party API.
+        boolean remote = Config.isRemoteBackend(mInferenceEngine);
+        if (mModelRow != null) mModelRow.row.setVisibility(remote ? View.GONE : View.VISIBLE);
+        if (mModelDivider != null) mModelDivider.setVisibility(remote ? View.GONE : View.VISIBLE);
+        if (mApiRow != null) {
+            mApiRow.row.setVisibility(remote ? View.VISIBLE : View.GONE);
+            mApiRow.value.setVisibility(View.VISIBLE);
+            boolean ready = mLastConfig != null
+                    && Config.isRemoteBackend(mLastConfig.getString(Config.KEY_INFERENCE_ENGINE))
+                    && mLastConfig.getBoolean(Config.KEY_SUMMARY_READY);
+            mApiRow.value.setText(ready
+                    ? Messages.API_CONFIGURED.get() : Messages.API_NOT_CONFIGURED.get());
+        }
+        if (mApiDivider != null) mApiDivider.setVisibility(remote ? View.VISIBLE : View.GONE);
     }
 
     private static String inferenceEngineLabel(String backend) {
@@ -207,25 +226,9 @@ public final class MoreSettingsActivity extends Activity {
     }
 
     private void renderModelEntry() {
-        if (mModelRow == null) return;
+        if (mModelRow == null || Config.isRemoteBackend(mInferenceEngine)) return;
         mModelRow.statusDot.setVisibility(View.VISIBLE);
         mModelRow.value.setVisibility(View.VISIBLE);
-
-        if (Config.isRemoteBackend(mInferenceEngine)) {
-            boolean ready = mLastConfig != null
-                    && Config.isRemoteBackend(mLastConfig.getString(Config.KEY_INFERENCE_ENGINE))
-                    && mLastConfig.getBoolean(Config.KEY_SUMMARY_READY);
-            mModelRow.row.setOnClickListener(v ->
-                    startActivity(new Intent(this, ApiSettingsActivity.class)));
-            mModelRow.title.setText(Messages.API_STATUS.get());
-            mModelRow.statusDot.setColor(ready ? mPalette.statusReady : mPalette.statusWarn);
-            mModelRow.value.setTextColor(ready ? mPalette.textSecondary : mPalette.accent);
-            mModelRow.value.setText(ready
-                    ? Messages.API_CONFIGURED.get() : Messages.API_NOT_CONFIGURED.get());
-            mModelRow.summary.setVisibility(View.VISIBLE);
-            mModelRow.summary.setText(Messages.API_MANAGE_HINT.get());
-            return;
-        }
 
         mModelRow.row.setOnClickListener(v ->
                 startActivity(new Intent(this, ModelDownloadActivity.class)));

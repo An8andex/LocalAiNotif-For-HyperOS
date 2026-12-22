@@ -1,6 +1,7 @@
 package io.github.an8andex.hyperdigest;
 
 import android.Manifest;
+import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -26,8 +27,15 @@ final class SummaryProbeUi {
         return thread;
     });
 
+    /** Implemented by every settings page that offers the self-test row. */
+    interface Host {
+        Activity activity();
+
+        void setProbeBusy(boolean running);
+    }
+
     // Main-thread state. The run and its cleanup survive settings-page recreation.
-    private static ApiSettingsActivity page;
+    private static Host page;
     private static boolean permissionPending;
     private static Probe active;
 
@@ -35,43 +43,44 @@ final class SummaryProbeUi {
 
     private SummaryProbeUi() {}
 
-    static void attach(ApiSettingsActivity activity) {
-        page = activity;
+    static void attach(Host host) {
+        page = host;
         updateButton();
     }
 
-    static void detach(ApiSettingsActivity activity) {
-        if (page != activity) return;
+    static void detach(Host host) {
+        if (page != host) return;
         page = null;
-        if (!activity.isChangingConfigurations()) permissionPending = false;
+        if (!host.activity().isChangingConfigurations()) permissionPending = false;
     }
 
-    static void run(ApiSettingsActivity activity) {
-        if (!live(activity) || active != null || permissionPending) return;
+    static void run(Host host) {
+        if (!live(host) || active != null || permissionPending) return;
+        Activity activity = host.activity();
         if (activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             permissionPending = true;
             updateButton();
             activity.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFICATIONS);
             return;
         }
-        start(activity);
+        start(host);
     }
 
-    static void onPermissionResult(ApiSettingsActivity activity, int requestCode, int[] grantResults) {
+    static void onPermissionResult(Host host, int requestCode, int[] grantResults) {
         if (requestCode != REQUEST_NOTIFICATIONS) return;
         permissionPending = false;
         updateButton();
-        if (!live(activity)) return;
+        if (!live(host)) return;
         if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            start(activity);
+            start(host);
         } else {
-            toast(activity, "通知权限未开启，测试未发送");
+            toast(host, "通知权限未开启，测试未发送");
         }
     }
 
-    private static void start(ApiSettingsActivity activity) {
+    private static void start(Host host) {
         if (active != null) return;
-        Context app = activity.getApplicationContext();
+        Context app = host.activity().getApplicationContext();
         Probe starting = new Probe(app, null, 0, null);
         active = starting;
         updateButton();
@@ -208,11 +217,12 @@ final class SummaryProbeUi {
         if (live(page)) page.setProbeBusy(active != null || permissionPending);
     }
 
-    private static boolean live(ApiSettingsActivity activity) {
+    private static boolean live(Host host) {
+        Activity activity = host == null ? null : host.activity();
         return activity != null && !activity.isFinishing() && !activity.isDestroyed();
     }
 
-    private static void toast(ApiSettingsActivity activity, String message) {
-        Toast.makeText(activity, message, Toast.LENGTH_LONG).show();
+    private static void toast(Host host, String message) {
+        Toast.makeText(host.activity(), message, Toast.LENGTH_LONG).show();
     }
 }

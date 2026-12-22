@@ -588,5 +588,15 @@
   "api_manage_hint": "管理服务地址、模型和密钥。",
   "engine_remote": "第三方 API",
   "engine_remote_hint": "OpenAI 兼容接口，本地模型停止运行。",
-  "remote_no_local_model": "第三方 API 模式不加载本地模型。"
+  "remote_no_local_model": "第三方 API 模式不加载本地模型。",
+  "model_prompt": "模型提示词",
+  "model_prompt_hint": "留空使用内置提示词；作用于摘要、概括与重要通知分类。",
+  "prompt_builtin": "内置",
+  "prompt_custom": "已自定义",
+  "prompt_save_failed": "无法保存模型提示词",
+  "send_test_notification": "发送测试通知",
+  "send_test_hint": "发一条真实通知并验证摘要链路，区分成功、失败与超时未生效。",
+  "test_start": "开始",
+  "test_running": "进行中",
+  "save": "保存"
 }

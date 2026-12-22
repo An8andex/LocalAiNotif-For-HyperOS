@@ -588,5 +588,15 @@
   "api_manage_hint": "エンドポイント、モデル、キーを管理します。",
   "engine_remote": "サードパーティ API",
   "engine_remote_hint": "OpenAI 互換エンドポイント。ローカルモデルは停止します。",
-  "remote_no_local_model": "サードパーティ API モードではローカルモデルを読み込みません。"
+  "remote_no_local_model": "サードパーティ API モードではローカルモデルを読み込みません。",
+  "model_prompt": "モデルプロンプト",
+  "model_prompt_hint": "空欄で内蔵プロンプトを使用します。要約・概要・重要通知の分類に適用されます。",
+  "prompt_builtin": "内蔵",
+  "prompt_custom": "カスタム",
+  "prompt_save_failed": "モデルプロンプトを保存できません",
+  "send_test_notification": "テスト通知を送信",
+  "send_test_hint": "実際の通知を1件投稿し、要約の経路を検証します。成功・失敗・タイムアウトを区別します。",
+  "test_start": "開始",
+  "test_running": "進行中",
+  "save": "保存"
 }

@@ -23,7 +23,7 @@ import java.util.Locale;
  * so switching to the API stops all local inference by definition. Every value is round-tripped
  * through the :inference provider; the API key is write-only and never read back.
  */
-public final class ApiSettingsActivity extends Activity {
+public final class ApiSettingsActivity extends Activity implements SummaryProbeUi.Host {
     private static final String K_ENGINE = Config.KEY_INFERENCE_ENGINE;
     private static final String K_URL = Config.KEY_API_URL;
     private static final String K_KEY = Config.KEY_API_KEY;
@@ -63,7 +63,14 @@ public final class ApiSettingsActivity extends Activity {
         super.onDestroy();
     }
 
-    void setProbeBusy(boolean running) {
+    @Override
+    public Activity activity() {
+        return this;
+    }
+
+    @Override
+    public void setProbeBusy(boolean running) {
+        if (testRow == null) return;
         testRow.row.setClickable(!running);
         testRow.value.setText(running ? "进行中" : "开始");
     }
@@ -85,7 +92,7 @@ public final class ApiSettingsActivity extends Activity {
         LinearLayout api = HyperSettingsUi.createGroupCard(this, palette, 0);
         urlRow = nav(api, "HTTPS 地址", "仅接受 HTTPS；填写服务根地址或完整的 /v1/chat/completions。", "输入");
         modelRow = nav(api, "模型名称", "必填，例如 deepseek-chat，由所选服务商决定。", "未填写");
-        promptRow = nav(api, "模型提示词", "留空恢复内置提示词；对本地模型与第三方 API 都生效。", "内置");
+        promptRow = nav(api, "模型提示词", "留空使用内置提示词；作用于摘要、概括与重要通知分类。", "内置");
         maxRow = nav(api, "最大输出 tokens", "64–2048，默认 256。", "256");
         tempRow = nav(api, "温度", "0–2，默认 0.3；越低越稳定。", "0.3");
         keyRow = nav(api, "API 密钥", "密钥加密保存，输入 clear 可清除。更换服务主机或端口后需重新填写。", "未设置");
@@ -203,6 +210,8 @@ public final class ApiSettingsActivity extends Activity {
             input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         } else if (key.equals(K_PROMPT)) {
             input.setHint("留空使用内置提示词");
+            input.setText(config.getString(key, ""));
+            input.setSelection(input.getText().length());
         } else {
             input.setText(config.getString(key, ""));
             input.setSelection(input.getText().length());
@@ -364,6 +373,12 @@ public final class ApiSettingsActivity extends Activity {
 
     private void render() {
         String engine = config.getString(K_ENGINE, Config.DEFAULT_INFERENCE_ENGINE);
+        // This page only configures the third-party endpoint. Local modes keep their own settings,
+        // so a page reached with a stale entry, or after switching back to a local engine, closes.
+        if (!Config.isRemoteBackend(engine)) {
+            finish();
+            return;
+        }
         if (engineRow != null) engineRow.value.setText(Config.inferenceEngineLabel(engine));
 
         if (urlRow != null) {

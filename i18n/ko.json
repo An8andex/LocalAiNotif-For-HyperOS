@@ -588,5 +588,15 @@
   "api_manage_hint": "엔드포인트, 모델, 키를 관리합니다.",
   "engine_remote": "타사 API",
   "engine_remote_hint": "OpenAI 호환 엔드포인트. 로컬 모델은 중지됩니다.",
-  "remote_no_local_model": "타사 API 모드에서는 로컬 모델을 불러오지 않습니다."
+  "remote_no_local_model": "타사 API 모드에서는 로컬 모델을 불러오지 않습니다.",
+  "model_prompt": "모델 프롬프트",
+  "model_prompt_hint": "비워 두면 기본 프롬프트를 사용합니다. 요약, 개요, 중요 알림 분류에 적용됩니다.",
+  "prompt_builtin": "기본",
+  "prompt_custom": "사용자 지정",
+  "prompt_save_failed": "모델 프롬프트를 저장할 수 없습니다",
+  "send_test_notification": "테스트 알림 보내기",
+  "send_test_hint": "실제 알림을 하나 게시해 요약 경로를 검증하고 성공, 실패, 시간 초과를 구분합니다.",
+  "test_start": "시작",
+  "test_running": "진행 중",
+  "save": "저장"
 }

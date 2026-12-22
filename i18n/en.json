@@ -588,5 +588,15 @@
   "api_manage_hint": "Manage the endpoint, model and key.",
   "engine_remote": "Third-party API",
   "engine_remote_hint": "OpenAI-compatible endpoint; the local model stops running.",
-  "remote_no_local_model": "Third-party API mode does not load a local model."
+  "remote_no_local_model": "Third-party API mode does not load a local model.",
+  "model_prompt": "Model prompt",
+  "model_prompt_hint": "Leave empty to use the built-in prompt. Applies to summaries, recaps and priority classification.",
+  "prompt_builtin": "Built-in",
+  "prompt_custom": "Custom",
+  "prompt_save_failed": "Couldn’t save the model prompt",
+  "send_test_notification": "Send a test notification",
+  "send_test_hint": "Post a real notification and verify the summary path, telling success, failure and timeout apart.",
+  "test_start": "Start",
+  "test_running": "Running",
+  "save": "Save"
 }

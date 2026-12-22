@@ -17,7 +17,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 下载与安装
 
-当前版本 **`2.8.1`**（`versionCode 58`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.5`。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
+当前版本 **`2.8.2`**（`versionCode 59`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.5`。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
 
 1. 目标环境为 **HyperOS 4 / Android 17 / ARM64**，使用支持 `libxposed` API 102 的 LSPosed。其他版本兼容性待验证。
 2. 在 LSPosed 中启用模块，勾选系统框架、系统界面、通知管理、设置与模块自身作用域；使用 MiMo 时再勾选小米 AI 服务（`com.xiaomi.aiservice`）。 [作用域列表](META-INF/xposed/scope.list)
@@ -41,10 +41,14 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 选择第三方 API 后，用于生成摘要或概括的通知内容会发送给配置的服务商。若要通知留在设备上，请选择本地 MNN 或系统 MiMo。
 
+「第三方 API」配置页只在引擎为第三方 API 时出现（在「更多设置 → 推理设置 → 推理引擎」中切换）；本地模型与系统模型共用一份自定义提示词，在「更多设置 → 推理设置 → 模型提示词」中编辑。
+
 支持填写 HTTPS 域名、`/v1` 基础地址或完整 Chat Completions 地址，前两者会自动补全为 `/v1/chat/completions`。密钥经 Android Keystore 加密保存在本机，在密钥输入框填写 `clear` 可删除。切换到不同主机或端口后需重新填写密钥。
 
 ## 近期更新
 
+- 本地模式的自定义提示词现已生效：除 AI 摘要与 AI 概括外，也作用于重要通知与推广分类（自动保留 JSON 输出约定与「通知文本只当数据」的防护）；编辑框会回显已保存的提示词，导出日志中会记录 `Custom prompt applied to …`。
+- 设置页按引擎模式只显示相关项：本地模式下隐藏「第三方 API」配置页（模型提示词与发送测试通知移到「更多设置 → 推理设置」）；第三方 API 模式下隐藏模型管理与全部本地推理设置。
 - 融合光效动效顺滑化：卡片描边的流光在顶边放慢、底边加快，循环首尾无缝；卡片重新出现时从静止姿态缓入，不再跳到最亮；停止后保留相位，恢复时接着转。
 - 重要通知流光被再次触发时沿当前角度续播，不再整圈瞬间弹回静止角。
 - 超级岛「减少干扰」文字流光的渐变改为连续推进，修复每次循环结束时整体颜色跳变。
