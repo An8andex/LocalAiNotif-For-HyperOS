@@ -17,7 +17,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 下载与安装
 
-当前版本 **`2.8.3`**（`versionCode 60`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.5`。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
+当前版本 **`2.8.4`**（`versionCode 61`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.5`。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
 
 1. 目标环境为 **HyperOS 4 / Android 17 / ARM64**，使用支持 `libxposed` API 102 的 LSPosed。其他版本兼容性待验证。
 2. 在 LSPosed 中启用模块，勾选系统框架、系统界面、通知管理、设置与模块自身作用域；使用 MiMo 时再勾选小米 AI 服务（`com.xiaomi.aiservice`）。 [作用域列表](META-INF/xposed/scope.list)
@@ -47,6 +47,9 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 近期更新
 
+- 融合光效升级：重要通知卡片改为六段连续暖冷色环（蜜桃、玫粉、月白、极光青、靛蓝、梅紫），用月白光桥衔接暖冷色，避免互补色混合发灰；外晕增加第三层宽幅柔光，静止时保留左上角玻璃高光，描边更清透。
+- 摘要 / 概括卡片描边改为双光头扫光（暖白主光 + 冷白副光），色带更鲜明；亮度层次重新分配：外层柔光略收、核心更亮、峰值光晕更突出。
+- 摘要徽标渐变新增月白光桥；超级岛「减少干扰」边框与文字改用同一套融合色阶。
 - 修复应用内更新：正确识别本仓库 `60-2.8.3` 形式的 Release 标签，不再把更新误判为“版本不可识别”。
 - 热重载修复：恢复摘要配置与分类就绪状态，热重载后的首次配置刷新不再清空已恢复的摘要缓存。
 - 设置页：切换第三方 API 引擎后若尚未配置，自动打开「第三方 API」配置页；引擎切换统一收口到「推理设置」；动态隐藏行后重新应用卡片首末行圆角。

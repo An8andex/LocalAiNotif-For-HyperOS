@@ -30,9 +30,9 @@ import java.util.WeakHashMap;
  * <ul>
  *   <li>开启态（{@code "减少干扰已开启"}）：通过小米原生 {@code extras["miui.bigIsland.effect.src"]}
  *       直接点亮 HyperOS 4 超级小爱原生 SDF 内外流光边框（{@code LightBgView / LightBgShader}），
- *       同时精准 Hook 插件侧 {@code LightBgShader}（在「星云极光」风格下将 {@code uLightColors}
- *       无缝切为冷蓝紫星云色阶，绝不影响原生超级小爱卡片）及 {@code IslandRightTextViewHolder /
- *       IslandTextViewHolder} 给「减少干扰已开启」文字施加 AGSL 渐彩流光 + 柔白扫光动效。</li>
+ *       同时精准 Hook 插件侧 {@code LightBgShader}（将本模块卡片的 {@code uLightColors}
+ *       切为融合暖冷色阶，绝不影响原生超级小爱卡片）及 {@code IslandRightTextViewHolder /
+ *       IslandTextViewHolder} 给「减少干扰已开启」文字施加 AGSL 融合渐彩流光 + 柔白扫光动效。</li>
  *   <li>关闭态（{@code "减少干扰已关闭"}）：不附加发光边框与文字光效，维持素雅银灰。</li>
  * </ul>
  */
@@ -67,13 +67,12 @@ final class SystemUiReduceIsland {
     // Deduplicate miui.systemui.plugin hooks per ClassLoader
     private static final Set<ClassLoader> hookedPluginLoaders =
             Collections.newSetFromMap(new WeakHashMap<>());
-    private static final Map<Object, Boolean> shaderNebulaApplied =
+    private static final Map<Object, Boolean> shaderFusionApplied =
             Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<TextView, IslandTextGlowController> activeTextControllers =
             new WeakHashMap<>();
 
     private static volatile boolean ourBigIslandGlowActive;
-    private static volatile boolean ourBigIslandGlowXiaoAi = true;
 
     static void install(ModuleMain m, ClassLoader loader) {
         try {
@@ -134,9 +133,8 @@ final class SystemUiReduceIsland {
 
     /**
      * Tracks when our card activates Xiaomi's native Big Island glow ({@code LightBgShader})
-     * and adapts {@code uLightColors} on the fly when the user chooses Nebula Aurora style,
-     * while leaving Xiaomi's native Super XiaoAi colors untouched for Super XiaoAi style and
-     * for all third-party/system islands.
+     * and adapts {@code uLightColors} to the fused warm/cool palette, while leaving Xiaomi's
+     * native Super XiaoAi colors untouched for all third-party/system islands.
      */
     private static void hookBigIslandGlowPalette(ModuleMain m, ClassLoader pluginLoader) {
         try {
@@ -155,11 +153,7 @@ final class SystemUiReduceIsland {
                     if (enabled && getKeyMethod != null) {
                         Object data = chain.getArg(0);
                         String key = data != null ? (String) getKeyMethod.invoke(data) : null;
-                        boolean isOurs = CARD_KEY.equals(key);
-                        ourBigIslandGlowActive = isOurs;
-                        if (isOurs) {
-                            ourBigIslandGlowXiaoAi = GlowStyle.isXiaoAi();
-                        }
+                        ourBigIslandGlowActive = CARD_KEY.equals(key);
                     }
                     return res;
                 });
@@ -177,17 +171,17 @@ final class SystemUiReduceIsland {
                 m.hook(updateShader).intercept(chain -> {
                     try {
                         Object shaderObj = chain.getThisObject();
-                        boolean wantNebula = ourBigIslandGlowActive && !ourBigIslandGlowXiaoAi;
-                        Boolean lastApplied = shaderNebulaApplied.get(shaderObj);
-                        if (lastApplied == null || lastApplied.booleanValue() != wantNebula) {
+                        boolean wantFusion = ourBigIslandGlowActive;
+                        Boolean lastApplied = shaderFusionApplied.get(shaderObj);
+                        if (lastApplied == null || lastApplied.booleanValue() != wantFusion) {
                             Object texObj = getTexShader.invoke(shaderObj);
                             if (texObj instanceof RuntimeShader texShader) {
-                                float[] colors = wantNebula
-                                        ? GlowStyle.NEBULA_ISLAND_LIGHT_COLORS_33
+                                float[] colors = wantFusion
+                                        ? GlowStyle.FUSION_ISLAND_LIGHT_COLORS_33
                                         : (float[]) origColorsField.get(null);
                                 if (colors != null && colors.length == 33) {
                                     texShader.setFloatUniform("uLightColors", colors);
-                                    shaderNebulaApplied.put(shaderObj, wantNebula);
+                                    shaderFusionApplied.put(shaderObj, wantFusion);
                                 }
                             }
                         }
@@ -291,7 +285,7 @@ final class SystemUiReduceIsland {
             activeTextControllers.clear();
         });
         hookedPluginLoaders.clear();
-        shaderNebulaApplied.clear();
+        shaderFusionApplied.clear();
         ourBigIslandGlowActive = false;
         systemUiContext = null;
         islandContent = null;
@@ -351,7 +345,6 @@ final class SystemUiReduceIsland {
                 extras.putString(EXTRA_BIG_ISLAND_EFFECT, "localai_reduce_glow");
                 extras.putBoolean(EXTRA_LOCAL_ACTIVE, true);
                 ourBigIslandGlowActive = true;
-                ourBigIslandGlowXiaoAi = xiaoAi;
             } else {
                 ourBigIslandGlowActive = false;
             }

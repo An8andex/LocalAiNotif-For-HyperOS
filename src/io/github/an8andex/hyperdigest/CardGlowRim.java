@@ -29,21 +29,21 @@ final class CardGlowRim {
     private static final String TAG = "LocalAi.CardGlowRim";
     private static final String ROW_PACKAGE = "com.android.systemui.statusbar.notification.row.";
     // A ring whose colours all share a similar luminance looks motionless when rotated: the eye
-    // only tracks a moving bright feature. So one stop is a near-white head and the hue cycle
-    // behind it sits dimmer, which turns the sweep into a travelling light. The cycle is kept at
-    // ~72% (was 55%) so the rim reads as actually glowing; the head stays at 235, leaving enough
-    // contrast for the light to be seen running around it.
+    // only tracks a moving bright feature. The fused palette now carries two heads: a warm
+    // near-white at 0/1 and a cool moon-white at 0.5, with alternating peach/rose and
+    // cyan/indigo bands between them. The colour stops are slightly brighter (78%) than before
+    // while both heads stay brighter still, so the twin lights read as travelling around the rim.
     private static final int[] DARK_COLORS = {
-            0xEBFFFFFF, 0xEBD8F4FF, 0xB872DFFF, 0xB89A8CFF,
-            0xB8B983FF, 0xB8FFBC8F, 0xEBFFFFFF
+            0xEBFFFFFF, 0xC8FF8FB8, 0xC8FFB38F, 0xC89A8CFF, 0xC872DFFF,
+            0xE8EAF8FF, 0xC85C9CFF, 0xC8FF83AD, 0xC8FF9E57, 0xC8FFD2B0, 0xEBFFFFFF
     };
     private static final int[] LIGHT_COLORS = {
-            0xEBF2FBFF, 0xEBE4F4FF, 0xB8159DD7, 0xB86A5BE0,
-            0xB88B52D6, 0xB8F3A46C, 0xEBF2FBFF
+            0xEBF2FBFF, 0xC8D94F8A, 0xC8F2A35C, 0xC86A5BE0, 0xC8159DD7,
+            0xE4E4F2FF, 0xC82B75F0, 0xC8E85C7B, 0xC8F3A46C, 0xC8FFD2B0, 0xEBFFFFFF
     };
-    /** Head sits at 0 and 1 so the gradient closes without a seam. */
+    /** Warm head at 0/1, cool head at 0.5, so the gradient closes without a seam. */
     private static final float[] COLOR_POSITIONS = {
-            0f, 0.05f, 0.18f, 0.42f, 0.66f, 0.88f, 1f
+            0f, 0.05f, 0.16f, 0.28f, 0.40f, 0.50f, 0.60f, 0.70f, 0.80f, 0.90f, 1f
     };
 
     // Three stacked strokes read as light; a single hairline reads as a drawn border.
@@ -55,15 +55,15 @@ final class CardGlowRim {
     private static final float CORE_MIN_DP = 1.2f;
     private static final float CORE_DP = 1.9f;
     private static final float PEAK_DP = 11f;
-    private static final int DARK_OUTER_ALPHA = 56;
-    private static final int DARK_MID_ALPHA = 120;
+    private static final int DARK_OUTER_ALPHA = 48;
+    private static final int DARK_MID_ALPHA = 112;
     private static final int DARK_CORE_ALPHA = 255;
-    private static final int LIGHT_OUTER_ALPHA = 42;
-    private static final int LIGHT_MID_ALPHA = 94;
-    private static final int LIGHT_CORE_ALPHA = 236;
-    private static final int PEAK_ALPHA = 26;
+    private static final int LIGHT_OUTER_ALPHA = 36;
+    private static final int LIGHT_MID_ALPHA = 88;
+    private static final int LIGHT_CORE_ALPHA = 242;
+    private static final int PEAK_ALPHA = 32;
     /** Dark ring drawn under the bright edge on light surfaces, so it separates from a busy wallpaper. */
-    private static final int SEPARATION_ALPHA = 26;
+    private static final int SEPARATION_ALPHA = 30;
     /** Below these the outline would vanish entirely, so the dip stops here. */
     private static final float OUTER_FLOOR = 0.10f;
     private static final float MID_FLOOR = 0.18f;

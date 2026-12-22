@@ -71,6 +71,25 @@ final class GlowStyle {
     };
 
     /**
+     * 11-light RGB triplets for the native Super Island border when our Reduce card is active.
+     * Arranged as a continuous warm-peach → rose → moon → cyan → indigo → plum loop so the
+     * native SDF border carries the same fused spectrum as the summary cards.
+     */
+    static final float[] FUSION_ISLAND_LIGHT_COLORS_33 = {
+            1.000f, 0.640f, 0.360f, // 0: peach
+            1.000f, 0.420f, 0.720f, // 1: rose
+            1.000f, 0.900f, 0.960f, // 2: moon white
+            0.450f, 0.870f, 1.000f, // 3: aurora cyan
+            0.560f, 0.490f, 1.000f, // 4: indigo
+            0.860f, 0.480f, 0.920f, // 5: plum
+            1.000f, 0.640f, 0.360f, // 6: peach
+            1.000f, 0.420f, 0.720f, // 7: rose
+            0.450f, 0.870f, 1.000f, // 8: aurora cyan
+            0.560f, 0.490f, 1.000f, // 9: indigo
+            0.860f, 0.480f, 0.920f  // 10: plum
+    };
+
+    /**
      * Unified AGSL perimeter-glow shader for the merged Priority Notifications card,
      * supporting both {@code 超级小爱流光} ({@code uStyle = 1}) and {@code 星云极光}
      * ({@code uStyle = 0}):
@@ -132,6 +151,29 @@ final class GlowStyle {
             + "    return (cCyan * wCyan + cAzure * wAzure + cViolet * wViolet + cMoon * wMoon) / sum;\n"
             + "}\n"
             + "\n"
+            + "float3 sampleFusionSpectrum(float2 d, float dark) {\n"
+            + "    // Warm peach/rose on the right, moon highlight on top, aurora cyan/indigo on the left\n"
+            + "    // and a plum bridge at the bottom. Every neighbour blends into the next hue, so the\n"
+            + "    // loop stays vivid instead of averaging complementary colours into grey.\n"
+            + "    float3 cPeach = mix(float3(0.95, 0.43, 0.14), float3(1.00, 0.64, 0.36), dark);\n"
+            + "    float3 cRose  = mix(float3(0.90, 0.20, 0.50), float3(1.00, 0.42, 0.72), dark);\n"
+            + "    float3 cMoon  = mix(float3(0.78, 0.62, 0.78), float3(1.00, 0.90, 0.96), dark);\n"
+            + "    float3 cCyan  = mix(float3(0.07, 0.62, 0.84), float3(0.45, 0.87, 1.00), dark);\n"
+            + "    float3 cIndigo= mix(float3(0.36, 0.32, 0.85), float3(0.56, 0.49, 1.00), dark);\n"
+            + "    float3 cPlum  = mix(float3(0.58, 0.24, 0.68), float3(0.86, 0.48, 0.92), dark);\n"
+            + "    float wPeach = pow(max(1e-4, dot(d, float2( 0.78,  0.62)) * 0.52 + 0.48), 2.55);\n"
+            + "    float wRose  = pow(max(1e-4, dot(d, float2( 0.72, -0.69)) * 0.52 + 0.48), 2.55);\n"
+            + "    float wMoon  = pow(max(1e-4, dot(d, float2( 0.00, -1.00)) * 0.52 + 0.48), 2.35);\n"
+            + "    float wCyan  = pow(max(1e-4, dot(d, float2(-0.74, -0.67)) * 0.52 + 0.48), 2.55);\n"
+            + "    float wIndigo= pow(max(1e-4, dot(d, float2(-0.74,  0.67)) * 0.52 + 0.48), 2.55);\n"
+            + "    float wPlum  = pow(max(1e-4, dot(d, float2( 0.00,  1.00)) * 0.52 + 0.48), 2.35);\n"
+            + "    float sum = wPeach + wRose + wMoon + wCyan + wIndigo + wPlum + 1e-4;\n"
+            + "    float3 col = (cPeach * wPeach + cRose * wRose + cMoon * wMoon\n"
+            + "            + cCyan * wCyan + cIndigo * wIndigo + cPlum * wPlum) / sum;\n"
+            + "    float lum = dot(col, float3(0.299, 0.587, 0.114));\n"
+            + "    return min(max(mix(float3(lum), col, 1.08), float3(0.0)), float3(1.0));\n"
+            + "}\n"
+            + "\n"
             + "half4 main(float2 fragCoord) {\n"
             + "    if (uAlpha <= 0.004) return half4(0.0);\n"
             + "    float2 center = 0.5 * (uBounds.xy + uBounds.zw);\n"
@@ -145,21 +187,24 @@ final class GlowStyle {
             + "    float cs = cos(uAngle);\n"
             + "    float sn = sin(uAngle);\n"
             + "    float2 rotDir = float2(dir.x * cs - dir.y * sn, dir.x * sn + dir.y * cs);\n"
-            + "    float3 col = mix(sampleNebulaSpectrum(rotDir, uDark), sampleXiaoAiSpectrum(rotDir, uDark), uStyle);\n"
+            + "    float3 fusion = sampleFusionSpectrum(rotDir, uDark);\n"
+            + "    float warmBias = clamp((uStyle - 0.58) * 1.2, 0.0, 0.42);\n"
+            + "    float3 col = mix(fusion, sampleXiaoAiSpectrum(rotDir, uDark), warmBias);\n"
             + "\n"
             + "    if (uMode < 0.5) {\n"
             + "        // Mode 0: Silky Gaussian-feathered multi-color outer halo purely outside card\n"
             + "        if (d <= -1.0 * dp) return half4(0.0);\n"
             + "        float outerDp = max(d, 0.0) / dp;\n"
-            + "        float maxReach = mix(7.2, 10.8, uDark);\n"
+            + "        float maxReach = mix(8.4, 12.6, uDark);\n"
             + "        if (outerDp >= maxReach) return half4(0.0);\n"
-            + "        float gTight = exp(-outerDp * outerDp / mix(4.5, 7.0, uDark));\n"
-            + "        float gSoft  = exp(-outerDp * outerDp / mix(16.0, 29.0, uDark));\n"
-            + "        float edgeFade = 1.0 - smoothstep(maxReach * 0.56, maxReach, outerDp);\n"
-            + "        float baseStr = mix(0.24, 0.45, uDark) * (1.0 + 0.38 * uShimmer);\n"
+            + "        float gTight = exp(-outerDp * outerDp / mix(4.2, 6.5, uDark));\n"
+            + "        float gSoft  = exp(-outerDp * outerDp / mix(16.0, 28.0, uDark));\n"
+            + "        float gWide  = exp(-outerDp * outerDp / mix(52.0, 86.0, uDark));\n"
+            + "        float edgeFade = 1.0 - smoothstep(maxReach * 0.55, maxReach, outerDp);\n"
+            + "        float baseStr = mix(0.22, 0.42, uDark) * (1.0 + 0.38 * uShimmer);\n"
             + "        float3 haloTint = mix(col, mix(float3(0.94, 0.98, 1.0), float3(1.0, 0.94, 0.96), uStyle),\n"
-            + "                              gTight * mix(0.10, 0.22, uDark));\n"
-            + "        float a = clamp((gTight * 0.64 + gSoft * 0.42) * baseStr * edgeFade, 0.0, 1.0) * uAlpha;\n"
+            + "                              gTight * mix(0.06, 0.15, uDark));\n"
+            + "        float a = clamp((gTight * 0.58 + gSoft * 0.34 + gWide * 0.16) * baseStr * edgeFade, 0.0, 1.0) * uAlpha;\n"
             + "        return half4(haloTint * a, a);\n"
             + "    }\n"
             + "\n"
@@ -188,8 +233,12 @@ final class GlowStyle {
             + "        flare = arc * (1.0 - smoothstep(0.18, 1.65, rimDist)) * uShimmer;\n"
             + "    }\n"
             + "\n"
+            + "    // A quiet fixed catchlight on the upper-left corner keeps the resting rim alive\n"
+            + "    // without starting a continuous animation.\n"
+            + "    float idleGlint = pow(max(1e-4, dot(dir, float2(-0.52, -0.85))), 9.0)\n"
+            + "            * mix(0.05, 0.11, uDark);\n"
             + "    float3 hotWhite = mix(float3(0.96, 0.99, 1.0), float3(1.0, 0.96, 0.95), uStyle);\n"
-            + "    float coreMix = clamp(rimCore * mix(0.28, 0.48, uDark) + flare * 0.74, 0.0, 0.90);\n"
+            + "    float coreMix = clamp(rimCore * mix(0.28, 0.48, uDark) + flare * 0.74 + idleGlint, 0.0, 0.90);\n"
             + "    float3 rimRgb = mix(col, hotWhite, coreMix);\n"
             + "\n"
             + "    float rimAlpha = rimOuter * mix(0.84, 0.94, uDark);\n"
@@ -237,11 +286,29 @@ final class GlowStyle {
             + "    return mix(c3, c0, smoothstep(0.0, 1.0, p - 3.0));\n"
             + "}\n"
             + "\n"
+            + "float3 fusionGrad(float t, float dark) {\n"
+            + "    // Five-stop fused text gradient: warm peach -> rose -> moon white -> cyan -> indigo.\n"
+            + "    // The moon stop bridges warm and cool without mixing them into grey.\n"
+            + "    float3 c0 = mix(float3(0.92, 0.42, 0.14), float3(1.00, 0.72, 0.46), dark);\n"
+            + "    float3 c1 = mix(float3(0.88, 0.20, 0.50), float3(1.00, 0.52, 0.76), dark);\n"
+            + "    float3 c2 = mix(float3(0.78, 0.62, 0.78), float3(1.00, 0.92, 0.97), dark);\n"
+            + "    float3 c3 = mix(float3(0.07, 0.62, 0.84), float3(0.45, 0.87, 1.00), dark);\n"
+            + "    float3 c4 = mix(float3(0.36, 0.32, 0.85), float3(0.56, 0.49, 1.00), dark);\n"
+            + "    float p = fract(t) * 5.0;\n"
+            + "    if (p < 1.0) return mix(c0, c1, smoothstep(0.0, 1.0, p));\n"
+            + "    if (p < 2.0) return mix(c1, c2, smoothstep(0.0, 1.0, p - 1.0));\n"
+            + "    if (p < 3.0) return mix(c2, c3, smoothstep(0.0, 1.0, p - 2.0));\n"
+            + "    if (p < 4.0) return mix(c3, c4, smoothstep(0.0, 1.0, p - 3.0));\n"
+            + "    return mix(c4, c0, smoothstep(0.0, 1.0, p - 4.0));\n"
+            + "}\n"
+            + "\n"
             + "half4 main(float2 fragCoord) {\n"
             + "    float w = max(uWidth, 1.0);\n"
             + "    float x = (fragCoord.x - uOriginX) / w;\n"
             + "    float gradT = x * 0.72 - uPhase;\n"
-            + "    float3 base = mix(nebulaGrad(gradT, uDark), xiaoAiGrad(gradT, uDark), uStyle);\n"
+            + "    float3 base = fusionGrad(gradT, uDark);\n"
+            + "    float warmBias = clamp((uStyle - 0.58) * 1.2, 0.0, 0.42);\n"
+            + "    base = mix(base, xiaoAiGrad(gradT, uDark), warmBias);\n"
             + "\n"
             + "    // Slight forward slant for optical light-sweep motion across characters\n"
             + "    float tiltedX = x - fragCoord.y * 0.0022;\n"

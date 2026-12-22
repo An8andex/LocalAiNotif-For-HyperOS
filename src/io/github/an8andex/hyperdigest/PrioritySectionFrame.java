@@ -68,18 +68,20 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
     private static final PathInterpolator SHIMMER_EASE =
             new PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f);
 
-    // Canvas-fallback dual-style perimeter palettes (used only when AGSL RuntimeShader unavailable)
+    // Canvas-fallback perimeter palettes (used only when AGSL RuntimeShader unavailable).
+    // The fused sequence now starts at a warm white, passes rose/peach into cyan/indigo, and
+    // closes back at the warm white so the fallback matches the twin-head fused rim.
     private static final int[] XIAOAI_DARK_RIM = {
-            0xF0FFBC8F, 0xECFF83AD, 0xECAB87FF, 0xEC72DFFF, 0xF0FFBC8F
+            0xF0FFF4FA, 0xECFF8FB8, 0xEC72DFFF, 0xEC9A8CFF, 0xF0FFD2B0
     };
     private static final int[] XIAOAI_LIGHT_RIM = {
-            0xE2F2A35C, 0xDCE85C7B, 0xE0847AE8, 0xDC2C9BE0, 0xE2F2A35C
+            0xE2FFF7F2, 0xDCE85C7B, 0xDC159DD7, 0xDC6A5BE0, 0xE2FFD2B0
     };
     private static final int[] XIAOAI_DARK_AURA = {
-            0xFFFFBC8F, 0xFFFF83AD, 0xFFAB87FF, 0xFF72DFFF, 0xFFFFBC8F
+            0xFFFFD2B0, 0xFFFF8FB8, 0xFF72DFFF, 0xFF9A8CFF, 0xFFFFD2B0
     };
     private static final int[] XIAOAI_LIGHT_AURA = {
-            0xFFF2A35C, 0xFFE85C7B, 0xFF847AE8, 0xFF2C9BE0, 0xFFF2A35C
+            0xFFFFD2B0, 0xFFE85C7B, 0xFF159DD7, 0xFF6A5BE0, 0xFFFFD2B0
     };
     private static final int[] XIAOAI_COMET = {
             0x00FF9E57, 0x00FF9E57, 0xC8FF8E52, 0xFFFFF6F2, 0xD4FF58A2, 0x00C280FF, 0x00FF9E57

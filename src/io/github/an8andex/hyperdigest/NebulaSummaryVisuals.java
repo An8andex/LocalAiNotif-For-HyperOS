@@ -57,14 +57,15 @@ final class NebulaSummaryVisuals {
     static final int XIAOAI_DARK_BODY_TINT_TARGET = 0xFFEAE4FF;
     static final int XIAOAI_LIGHT_BODY_TINT_TARGET = 0xFF2C2658;
 
-    // Unified fusion sequence: warm peach/rose energy flows into cyan/indigo glass.
+    // Unified fusion sequence: warm peach/rose energy flows through a moon-white bridge into
+    // cyan/indigo glass. The bridge keeps the warm-to-cool hand-off luminous instead of grey.
     private static final int[] XIAOAI_DARK_BADGE_COLORS = {
-            0xFFFFA552, 0xFFFF5C9E, 0xFF72DFFF, 0xFF8F7CFF
+            0xFFFFA552, 0xFFFF5C9E, 0xFFFFE6F3, 0xFF72DFFF, 0xFF8F7CFF
     };
     private static final int[] XIAOAI_LIGHT_BADGE_COLORS = {
-            0xFFEA641C, 0xFFD92B77, 0xFF159DD7, 0xFF5D51D8
+            0xFFEA641C, 0xFFD92B77, 0xFF5E6FE0, 0xFF159DD7, 0xFF5D51D8
     };
-    private static final float[] XIAOAI_BADGE_STOPS = {0f, 0.34f, 0.68f, 1f};
+    private static final float[] XIAOAI_BADGE_STOPS = {0f, 0.28f, 0.50f, 0.72f, 1f};
 
     private static final int[] XIAOAI_DARK_WAVE_COLORS = {
             0x00FF9238, 0x4EFF8E44, 0x64FF4B94, 0x78FFDBF2, 0x72FF87F5, 0x5E7E72FF, 0x004C9CFF
