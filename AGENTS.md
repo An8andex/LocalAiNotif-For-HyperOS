@@ -1,24 +1,25 @@
-# LocalAiNotif For HyperOS Agent 开发指引
+# HyperDigest Agent 开发指引
 
-本仓库为面向小米 15（HyperOS 4.0.3.0 / Android 17）的 LSPosed 本地端侧通知智能模块。详细架构设计见 `docs/design.md`。
+本仓库是面向 **HyperOS 4 / Android 17** 的 LSPosed 本地端侧通知智能模块 Fork（包名 `io.github.an8andex.hyperdigest`，当前同步上游 `v2.3.5`）。详细架构设计见 `docs/design.md`，Fork 构建说明见 `FORK_README.md`。
 
 ## 关键工程约束
 
 - **技术栈**：纯 Java 17（`javac --release 17`）+ Android Framework 原生 View API + C++17 JNI（MNN-LLM）。**无 Gradle、无 Kotlin、无 AndroidX、无 Compose、无 Material3 / Miuix**。
-- **禁止引用 `R.*`**：`build.sh` 中 `javac` 仅编译 `src/` 下源码，未将 `build/gen` 纳入编译路径。所有 UI 布局、Drawable、图标与样式必须采用纯 Java View / Canvas / Drawable 实现。
-- **跨进程配置契约**：`MainActivity` 不得直接读写 `SharedPreferences`；所有配置读写必须通过 `ContentResolver.call(content://io.github.internetbugs.localainotif.provider, ...)` 与独立 `:inference` 进程的 `InferenceProvider` 通信，并在后台线程调用、回主线程前检查 `isFinishing() || isDestroyed()`。
+- **禁止引用 `R.*`**：个人测试构建只编译 `src/` 下源码与 `tools/i18n.py`、`tools/generate_version.py` 生成的文件，不将 `build/gen` 纳入编译路径。所有 UI 布局、Drawable、图标与样式必须采用纯 Java View / Canvas / Drawable 实现。
+- **跨进程配置契约**：各设置页 Activity 不得直接读写 `SharedPreferences`；所有配置读写必须通过 `ContentResolver.call(content://io.github.an8andex.hyperdigest.provider, ...)` 与独立 `:inference` 进程的 `InferenceProvider` 通信（第三方 API 参数走 `get_api_config` / `set_api_config`），并在后台线程调用、回主线程前检查 `isFinishing() || isDestroyed()`。
 - **修改边界**：改动设置页时不要波及 Xposed Hook（`ModuleMain` / `NotificationSummaries` / `SystemUi*` / `PrioritySectionFrame`）、`InferenceProvider` 或 `AndroidManifest.xml`。
 - **签名与构建契约（严禁回退或泄漏密钥）**：
-  - `build.sh` 兼容 Windows Git Bash 与 Linux（Ubuntu CI），仅清理 `build/`、保留 `dist/` 既有 APK，支持通过 `DIST_DIR` 指定临时输出目录；修改 `build.sh` 时必须保持 Linux 兼容性。
-  - **本地签名**：`build.sh` 通过 `SIGNING_CONFIG`（或 `SIGNING_DIR/signing-backup.json`）读取本机外部目录中的签名配置，使用正式密钥 `localai-notif-release.p12`（`CN=LocalAiNotif, O=InternetBugs`，证书 SHA-256 `89:03:4F:48:BD:F1:31:45:5E:DE:17:C3:60:87:29:36:72:95:D3:53:3A:73:FA:23:18:15:85:14:30:81:CE:CC`）+ APK v3 轮换链 `localai-notif-v3.lineage`（链接旧 debug 密钥 `29:BB:0E:...`，保障旧版无缝覆盖升级）。缺失配置时直接报错退出，**严禁**回退到 `~/.android/debug.keystore` 或静默新建密钥，**严禁**将任何密钥、口令或 `signing-backup.json` 提交入库或打印到日志/文档。
-  - **手动发版（GitHub Actions）**：由 `.github/workflows/release.yml`（仅 `workflow_dispatch` 手动触发，禁止改为自动发版）负责云端构建与发布；签名 Secrets（`RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD` 及 v3 轮换项 `SIGNING_LINEAGE_BASE64`、`LEGACY_KEYSTORE_BASE64`、`LEGACY_KEY_ALIAS`、`LEGACY_KEY_PASSWORD`）已配置在仓库 GitHub Actions Secrets 中。
+  - 个人测试构建使用 `tools/personal-test/build-lite.sh`：复用经 SHA-256 校验的上游 `v2.3.5` 官方 APK 的资源、原生库与 Xposed 元数据，`tools/personal-test/patch-axml.py` 在 AXML 层写入版本号、`HyperDigest` 标签、`allowBackup=false` 与 `.ApiSettingsActivity`。编译前由 `tools/i18n.py` 与 `tools/generate_version.py` 生成 `Messages.java`、`ModuleVersion.java`。
+  - 版本号四处同步：`AndroidManifest.xml`、`tools/personal-test/patch-axml.py` 的 `NEW_VERSION_CODE` / `NEW_VERSION_NAME`、`tools/personal-test/build-lite.sh` 的 `APK_NAME` 与注释；`Config.MODULE_VERSION_*` 已改为读取生成的 `ModuleVersion`，不再手改。
+  - **本地签名**：`build-lite.sh` 读取外部 `KEYSTORE`、`KS_ALIAS`、`KS_PASS`（`KS_KEY_PASS` 可选），Fork 使用 `localainotif-fork.p12`（证书 SHA-256 `db9a07706b1162a621bf2495b3373da645c05f19754b6daf8ae8d07649ed35e2`）。缺失配置时直接报错退出，**严禁**回退到 debug 密钥或静默新建密钥，**严禁**将任何密钥、口令提交入库或打印到日志/文档。
+  - **发布流程**：本地 `build-lite.sh` 构建签名后提交并打标签 `<versionCode>-<versionName>`，推送 GitHub `main` 与标签；GitHub Release 与 LSPosed 镜像仓库由维护者手动上传（上游自动发版工作流与 Xposed 同步脚本已从本仓库移除）。
 - **安装后调试**：安装新版本后进行调试时，直接通过 `adb` 重启 SystemUI（`com.android.systemui`）即可，无需重启整机。
 
 ---
 
 ## 设置页面小米 UI（HyperOS）设计规范（必须沿用）
 
-设置页已完成小米澎湃 OS（HyperOS）风格重构并经小米 15 实机验收。后续扩展 M4（减少干扰）、M6（完整配置页）或任何新增子页/弹窗/开关时，**必须直接复用并严格沿用** `src/io/github/internetbugs/localainotif/HyperSettingsUi.java` 与 `src/io/github/internetbugs/localainotif/MainActivity.java` 确立的视觉语言，禁止回退到原生 `android.widget.Switch`、Material 圆形 `RippleDrawable`、投影卡片或居中堆叠布局。
+设置页已完成小米澎湃 OS（HyperOS）风格重构并经小米 15 实机验收。后续扩展 M4（减少干扰）、M6（完整配置页）或任何新增子页/弹窗/开关时，**必须直接复用并严格沿用** `src/io/github/an8andex/hyperdigest/HyperSettingsUi.java` 与 `src/io/github/an8andex/hyperdigest/MainActivity.java` 确立的视觉语言，禁止回退到原生 `android.widget.Switch`、Material 圆形 `RippleDrawable`、投影卡片或居中堆叠布局。
 
 ### 1. 深浅色语义色板（`HyperSettingsUi.Palette`）
 

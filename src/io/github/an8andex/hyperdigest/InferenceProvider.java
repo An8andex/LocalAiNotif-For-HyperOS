@@ -493,8 +493,11 @@ public final class InferenceProvider extends ContentProvider {
                 || !SummaryProbeState.PACKAGE.equals(input.getString(IN_PACKAGE))) return false;
         List<String> messages = input.getStringArrayList(IN_MESSAGES);
         List<String> titles = input.getStringArrayList(IN_TITLES);
-        return List.of(SummaryProbeState.body(token)).equals(messages)
-                && List.of(SummaryProbeState.TITLE).equals(titles)
+        if (messages == null || titles == null || messages.size() != 1 || titles.size() != 1) return false;
+        String body = messages.get(0);
+        // Notification titles and bodies follow the module language; accept any single notification
+        // whose body carries this probe's nonce instead of comparing against fixed literals.
+        return body != null && body.contains(token.substring(0, 8))
                 // The IPC helper can retry after an ambiguous reply. This gate precedes all inference.
                 && mSummaryProbe.beginGeneration(token);
     }

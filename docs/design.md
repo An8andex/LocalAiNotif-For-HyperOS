@@ -159,7 +159,7 @@ Authority：`content://io.github.an8andex.hyperdigest.provider`（独立 `:infer
 
 ### 4.1 MNN-LLM 本地引擎（默认，`LlmEngine` + `jni/`）
 
-- **原生构建规格**：锁定 MNN 提交见 `.github/workflows/release.yml`（`MNN_COMMIT`），`arm64-v8a`、`android-24`、`c++_shared`、16KB 页对齐；开启 `MNN_HEXAGON=ON`、`MNN_HEXAGON_APP_POWER_HOLD=ON`（算子空闲约 `100ms` 后自动释放 DSP 高性能投票）、`MNN_VULKAN=ON`、`MNN_VULKAN_IMAGE=OFF`、`MNN_OPENCL=OFF`、`MNN_BUILD_LLM=ON`、`MNN_SUPPORT_TRANSFORMER_FUSE=ON`、`MNN_LOW_MEMORY=ON`。
+- **原生构建规格**：锁定 MNN 提交 `b0239771b07b317a258fbc384683bbd540741406`（Fork 构建复用上游 `v2.3.5` 官方 APK 中的原生库），`arm64-v8a`、`android-24`、`c++_shared`、16KB 页对齐；开启 `MNN_HEXAGON=ON`、`MNN_HEXAGON_APP_POWER_HOLD=ON`（算子空闲约 `100ms` 后自动释放 DSP 高性能投票）、`MNN_VULKAN=ON`、`MNN_VULKAN_IMAGE=OFF`、`MNN_OPENCL=OFF`、`MNN_BUILD_LLM=ON`、`MNN_SUPPORT_TRANSFORMER_FUSE=ON`、`MNN_LOW_MEMORY=ON`。
 - **随包 DSP 算子库（`libs/hexagon/`）**：`libMNN_htpops.so`（内嵌 `tools/hexagon/device.c` FastRPC 探测接口）+ `v73 / v75 / v79 / v81 / v83 / v85` 六代 DSP 算子库。`v75` 构建自动应用 `worker-pool-v75.patch`（限制 DSP worker 池为 4 线程，预留 FastRPC/HMX 余量）与 `HvxV75Compat.h`（用 qfloat 指令替代小米 14 上返回零的 HVX IEEE 指令）。
 - **后端选择与模型图路由**：
   - `自动` 模式在有对应算子库的 `v75` 和 `v79+` 设备上使用 **Hexagon NPU → CPU**。手动选择 Hexagon 也直接回退 CPU，避免通知推理与系统界面争抢 GPU。当前版本已成功使用过 NPU、暂时读不到架构号时也优先回退 CPU。
@@ -209,4 +209,4 @@ Authority：`content://io.github.an8andex.hyperdigest.provider`（独立 `:infer
 - **构建、测试与发版**：
   - 本地构建见 `build.sh`（兼容 Windows Git Bash 与 Linux，强制外部 JSON 签名配置 + APK v3 轮换）。
   - 宿主机合约测试：`bash tests/run_mimo_contract_test.sh`（覆盖 `MiMoBroker`、`MiMoWorker`、玄戒与小米 18 系列机型判定、`F1CreationClient`）。
-  - 手动云端发版：`.github/workflows/release.yml`（仅 `workflow_dispatch`），构建并校验双签 Release/Debug APK 与 16KB 页对齐，稳定版经 `tools/xposed-repo/prepare_sync.py` 自动渲染 `README.md` 并同步 Release APK 至 `Xposed-Modules-Repo/io.github.an8andex.hyperdigest`。
+  - Fork 本地发版：`tools/personal-test/build-lite.sh` 复用上游 `v2.3.5` 官方 APK 资源并签名，本地校验后推送 GitHub 标签；LSPosed 镜像仓库由维护者手动上传（上游自动发版工作流与 Xposed 同步脚本已移除）。

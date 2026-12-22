@@ -22,6 +22,8 @@ public final class MoreSettingsActivity extends Activity {
     private HyperSettingsUi.NavRowParts mModelRow;
     private HyperSettingsUi.NavRowParts mInferenceRow;
     private HyperSettingsUi.NavRowParts mApiRow;
+    private LinearLayout mModelCard;
+    private LinearLayout mGeneralCard;
     private View mModelDivider;
     private View mApiDivider;
     private HyperSettingsUi.NavRowParts mGlowStyleRow;
@@ -72,6 +74,7 @@ public final class MoreSettingsActivity extends Activity {
         content.addView(HyperSettingsUi.createSmallTitle(
                 this, mPalette, Messages.MODELS.get(), 2));
         LinearLayout modelCard = HyperSettingsUi.createGroupCard(this, mPalette, 0);
+        mModelCard = modelCard;
 
         mModelRow = HyperSettingsUi.createNavRow(
                 this,
@@ -120,6 +123,7 @@ public final class MoreSettingsActivity extends Activity {
         content.addView(HyperSettingsUi.createSmallTitle(
                 this, mPalette, Messages.GENERAL.get(), 20));
         LinearLayout generalCard = HyperSettingsUi.createGroupCard(this, mPalette, 28);
+        mGeneralCard = generalCard;
 
         // Fork: the fused XiaoAi + Nebula glow is the only style, so this row only states it.
         mGlowStyleRow = HyperSettingsUi.createNavRow(
@@ -217,6 +221,8 @@ public final class MoreSettingsActivity extends Activity {
                     ? Messages.API_CONFIGURED.get() : Messages.API_NOT_CONFIGURED.get());
         }
         if (mApiDivider != null) mApiDivider.setVisibility(remote ? View.VISIBLE : View.GONE);
+        HyperSettingsUi.refreshCardCorners(mModelCard, mPalette);
+        HyperSettingsUi.refreshCardCorners(mGeneralCard, mPalette);
     }
 
     private static String inferenceEngineLabel(String backend) {

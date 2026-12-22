@@ -1067,6 +1067,7 @@ final class SystemUiReduceInterruptions {
             }
             class UnlockReceiver extends BroadcastReceiver {
                 private boolean handled;
+                private boolean registered;
 
                 @Override public void onReceive(Context context, Intent intent) {
                     onUnlocked();
@@ -1075,18 +1076,31 @@ final class SystemUiReduceInterruptions {
                 void onUnlocked() {
                     if (handled) return;
                     handled = true;
-                    try {
-                        app.unregisterReceiver(this);
-                    } catch (RuntimeException error) {
-                        DiagnosticLog.w(TAG, "Could not remove the unlock listener", error);
+                    // Unregister at most once and drop the receiver from the teardown list in the
+                    // same step, so a second unlock report or hot reload never unregisters twice.
+                    if (registered) {
+                        registered = false;
+                        registeredReceivers.remove(this);
+                        try {
+                            app.unregisterReceiver(this);
+                        } catch (RuntimeException ignored) {
+                            // Already gone (for example after a host-side cleanup); nothing to remove.
+                        }
                     }
                     loadStartupConfig(app, 0);
                 }
             }
             UnlockReceiver unlocked = new UnlockReceiver();
+            unlocked.registered = true;
             registeredReceivers.add(unlocked);
-            app.registerReceiver(unlocked, new IntentFilter(Intent.ACTION_USER_UNLOCKED),
-                    null, mainHandler, Context.RECEIVER_NOT_EXPORTED);
+            try {
+                app.registerReceiver(unlocked, new IntentFilter(Intent.ACTION_USER_UNLOCKED),
+                        null, mainHandler, Context.RECEIVER_NOT_EXPORTED);
+            } catch (RuntimeException error) {
+                unlocked.registered = false;
+                registeredReceivers.remove(unlocked);
+                throw error;
+            }
             // Cover an unlock between the check and registration.
             if (users.isUserUnlocked()) unlocked.onUnlocked();
         } catch (RuntimeException error) {

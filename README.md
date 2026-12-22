@@ -17,7 +17,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 下载与安装
 
-当前版本 **`2.8.2`**（`versionCode 59`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.5`。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
+当前版本 **`2.8.3`**（`versionCode 60`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.5`。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
 
 1. 目标环境为 **HyperOS 4 / Android 17 / ARM64**，使用支持 `libxposed` API 102 的 LSPosed。其他版本兼容性待验证。
 2. 在 LSPosed 中启用模块，勾选系统框架、系统界面、通知管理、设置与模块自身作用域；使用 MiMo 时再勾选小米 AI 服务（`com.xiaomi.aiservice`）。 [作用域列表](META-INF/xposed/scope.list)
@@ -47,6 +47,12 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 近期更新
 
+- 修复应用内更新：正确识别本仓库 `60-2.8.3` 形式的 Release 标签，不再把更新误判为“版本不可识别”。
+- 热重载修复：恢复摘要配置与分类就绪状态，热重载后的首次配置刷新不再清空已恢复的摘要缓存。
+- 设置页：切换第三方 API 引擎后若尚未配置，自动打开「第三方 API」配置页；引擎切换统一收口到「推理设置」；动态隐藏行后重新应用卡片首末行圆角。
+- 国际化：第三方 API 页面、自检提示、自检通知与引擎名称全部迁入五语言文案；自检通知标题/正文按模块语言生成。
+- 启动重试：SystemUI 读取模块语言/外观配置失败时按 10 秒间隔重试（最多 3 次）。
+- 维护：移除上游自动发版工作流与 Xposed 同步脚本，更新开发指引与文档；修复解锁监听重复注销告警。
 - 本地模式的自定义提示词现已生效：除 AI 摘要与 AI 概括外，也作用于重要通知与推广分类（自动保留 JSON 输出约定与「通知文本只当数据」的防护）；编辑框会回显已保存的提示词，导出日志中会记录 `Custom prompt applied to …`。
 - 设置页按引擎模式只显示相关项：本地模式下隐藏「第三方 API」配置页（模型提示词与发送测试通知移到「更多设置 → 推理设置」）；第三方 API 模式下隐藏模型管理与全部本地推理设置。
 - 融合光效动效顺滑化：卡片描边的流光在顶边放慢、底边加快，循环首尾无缝；卡片重新出现时从静止姿态缓入，不再跳到最亮；停止后保留相位，恢复时接着转。
@@ -69,7 +75,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 项目使用 Java 17、Android Framework 原生 View 与 C++ JNI。个人测试构建复用经校验的上游 `v2.3.5` APK 资源、原生库与 Xposed 元数据，并在编译前由 `tools/i18n.py` 与 `tools/generate_version.py` 生成文案与版本常量，需要 JDK 17+、Android API 36、R8/D8（已验证 `8.9.35`）、apksigner、zipalign、Python 3 与外部签名材料。 [构建说明](FORK_README.md) · [构建脚本](tools/personal-test/build-lite.sh) · [架构与开发指引](docs/design.md)
 
-源码修改通过 Java 全量编译、D8、四套离线回归测试与 `tests/test_i18n.py` 文案校验。反馈请附机型、HyperOS 与 Android 版本、所选引擎和复现步骤；提交前请遮住通知正文、密钥与账号。 [提交 Issue](https://github.com/An8andex/LocalAiNotif-For-HyperOS/issues)
+源码修改通过 Java 全量编译、D8、七套离线回归测试与 `tests/test_i18n.py` 文案校验。反馈请附机型、HyperOS 与 Android 版本、所选引擎和复现步骤；提交前请遮住通知正文、密钥与账号。 [提交 Issue](https://github.com/An8andex/LocalAiNotif-For-HyperOS/issues)
 
 ## 致谢
 
@@ -310,7 +316,7 @@ A：`com.miui.notification` 用于运行时虚拟维持系统 AI 通知状态并
 - Android SDK：`platforms/android-36`、`build-tools/35.0.0`
 - Android NDK：`28.2.13676358`（`clang++`，支持 `aarch64-linux-android24` 与 16KB 页对齐）
 - CMake + Ninja（Windows Git Bash 从源码编 `libMNN.so` 时默认使用 Android SDK `cmake/3.22.1`）、GNU `patch` 与 Python 3
-- MNN 源码（固定提交见 [.github/workflows/release.yml](.github/workflows/release.yml) 中的 `MNN_COMMIT`，默认路径 `$HOME/tmp/MNN`）
+- MNN 源码（固定提交 `b0239771b07b317a258fbc384683bbd540741406`，默认路径 `$HOME/tmp/MNN`）
 
 ### 准备本地签名配置
 
@@ -365,11 +371,10 @@ bash tests/run_mimo_contract_test.sh
 | `libs/` | `libxposed-api-102.jar` 及 `libs/hexagon/` 下随 APK 打包的 FastRPC 接口库与 `v73 / v75 / v79 / v81 / v83 / v85` 六代 Hexagon DSP 算子库 |
 | `res/` | 应用图标（含深色自适应图标）、中英文应用名与备份规则资源 |
 | `tools/hexagon/` | Hexagon DSP 算子库构建脚本（`build-ops.sh`、`build-v79.sh`）、FastRPC 探测（`device.c`）、`v75` 补丁（`worker-pool-v75.patch`、`WorkerPoolV75.cmake`、`HvxV75Compat.h`）与包体校验（`verify.py`） |
-| `tools/xposed-repo/` | Xposed Modules Repo 元数据与 Release 说明同步脚本（`prepare_sync.py`） |
+| `tools/personal-test/` | Fork 本地构建脚本（`build-lite.sh`、`patch-axml.py`） |
 | `tools/` | 调试与脚本辅助工具（`adbw.sh`、`retry.sh`） |
 | `tests/` | 宿主机合约测试（`MiMoWorkerContractTest.java`、`run_mimo_contract_test.sh`） |
 | `META-INF/xposed/` | `libxposed` API 102 模块元信息、入口类列表与 6 项静态作用域 |
-| `.github/workflows/release.yml` | 仅手动触发（`workflow_dispatch`）的云端正式发版流水线，自动构建并校验 Hexagon + Vulkan 原生库、16KB 页对齐、双签 APK、`SHA256SUMS.txt` 及自动同步正式版至 Xposed Modules Repo |
 | `docs/design.md` · `AGENTS.md` | 现行架构设计、Hook 符号清单与 HyperOS UI 开发指引 |
 
 ---

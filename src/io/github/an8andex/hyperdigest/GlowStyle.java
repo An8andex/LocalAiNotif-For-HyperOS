@@ -260,6 +260,9 @@ final class GlowStyle {
     private static volatile Context sReceiverCtx;
     private static volatile BroadcastReceiver sReceiver;
     private static volatile boolean sDisposed;
+    /** Startup may run before the provider process exists; retry like the Reduce controller. */
+    private static final int APPEARANCE_RETRY_ATTEMPTS = 3;
+    private static final long APPEARANCE_RETRY_DELAY_MS = 10_000L;
 
     private GlowStyle() {}
 
@@ -378,26 +381,46 @@ final class GlowStyle {
     }
 
     private static void loadAppearance(Context receiverCtx, boolean initial) {
+        loadAppearance(receiverCtx, initial, 0);
+    }
+
+    private static void loadAppearance(Context receiverCtx, boolean initial, int attempt) {
         try {
             sIoExecutor.execute(() -> {
                 if (sDisposed) return;
+                Bundle cfg = null;
                 try {
-                    Bundle cfg = ModuleMain.callProvider(receiverCtx, "get_config", null);
-                    if (sDisposed || cfg == null) return;
-                    sMainHandler.post(() -> {
-                        if (sDisposed) return;
-                        boolean changed = cfg.containsKey(Config.KEY_MODULE_LANGUAGE)
-                                && ModuleLanguage.setHostLanguage(ModuleLanguage.fromTag(cfg.getString(Config.KEY_MODULE_LANGUAGE)));
-                        if (initial && cfg.containsKey(Config.KEY_GLOW_STYLE)) {
-                            boolean style = Config.isXiaoAiGlow(cfg.getString(Config.KEY_GLOW_STYLE));
-                            changed |= style != sXiaoAi;
-                            sXiaoAi = style;
-                        }
-                        if (changed) notifyListenersOnMain();
-                    });
+                    cfg = ModuleMain.callProvider(receiverCtx, "get_config", null);
                 } catch (Throwable t) {
                     DiagnosticLog.w(TAG, "Failed to load module appearance", t);
                 }
+                if (sDisposed) return;
+                if (cfg == null) {
+                    // SystemUI starts before :inference; without a retry the host language and
+                    // glow style would stay stale until the next broadcast or hot reload.
+                    if (attempt + 1 < APPEARANCE_RETRY_ATTEMPTS) {
+                        final int next = attempt + 1;
+                        sMainHandler.postDelayed(() -> {
+                            if (!sDisposed) loadAppearance(receiverCtx, initial, next);
+                        }, APPEARANCE_RETRY_DELAY_MS);
+                    } else {
+                        DiagnosticLog.w(TAG, "Module appearance unavailable after retries");
+                    }
+                    return;
+                }
+                final Bundle resolved = cfg;
+                sMainHandler.post(() -> {
+                    if (sDisposed) return;
+                    boolean changed = resolved.containsKey(Config.KEY_MODULE_LANGUAGE)
+                            && ModuleLanguage.setHostLanguage(ModuleLanguage.fromTag(
+                                    resolved.getString(Config.KEY_MODULE_LANGUAGE)));
+                    if (initial && resolved.containsKey(Config.KEY_GLOW_STYLE)) {
+                        boolean style = Config.isXiaoAiGlow(resolved.getString(Config.KEY_GLOW_STYLE));
+                        changed |= style != sXiaoAi;
+                        sXiaoAi = style;
+                    }
+                    if (changed) notifyListenersOnMain();
+                });
             });
         } catch (RuntimeException ignored) {
         }

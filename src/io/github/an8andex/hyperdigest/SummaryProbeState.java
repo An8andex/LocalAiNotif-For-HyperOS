@@ -16,7 +16,11 @@ final class SummaryProbeState {
     static final String DEADLINE = "deadline_elapsed";
     static final String PHASE = "phase";
     static final String OUTCOME = "outcome";
-    static final String TITLE = "LocalAiNotif 测试通知";
+    /** Resolved at post time so the test notification follows the module language. */
+    static String title() {
+        return Messages.PROBE_NOTIFICATION_TITLE.get();
+    }
+
     static final long TIMEOUT_MS = 90_000L;
     static final long DISPLAY_MS = 30_000L;
 
@@ -121,7 +125,6 @@ final class SummaryProbeState {
     }
 
     static String body(String token) {
-        return "社区图书馆明天临时闭馆，预约的图书可改到周五领取，预约编号 "
-                + token.substring(0, 8) + "。";
+        return Messages.PROBE_NOTIFICATION_BODY.format(token.substring(0, 8));
     }
 }

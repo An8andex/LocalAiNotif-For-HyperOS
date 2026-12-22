@@ -27,8 +27,9 @@ final class ReleaseUpdate {
     private static final String REPOSITORY = "An8andex/LocalAiNotif-For-HyperOS";
     static final String REPO_URL = "https://github.com/" + REPOSITORY;
     private static final String LATEST_URL = "https://api.github.com/repos/" + REPOSITORY + "/releases?per_page=30";
-    private static final Pattern VERSION =
-            Pattern.compile("v?(\\d+)\\.(\\d+)\\.(\\d+)");
+    /** Accepts this repository's "58-2.8.3" tags as well as upstream "v2.3.5" tags. */
+    private static final Pattern VERSION = Pattern.compile(
+            "(?:v|\\d+-)?(\\d+)\\.(\\d+)\\.(\\d+)(?:-[0-9A-Za-z.-]+)?");
     private static final Pattern INSTALLED_VERSION =
             Pattern.compile("v?(\\d+)\\.(\\d+)\\.(\\d+)(-[0-9A-Za-z.-]+)?");
     private static final Pattern HTML_COMMENT = Pattern.compile("<!--.*?-->", Pattern.DOTALL);
@@ -98,24 +99,35 @@ final class ReleaseUpdate {
         }
     }
 
+    /**
+     * Package-private for offline regression tests: whether the numeric version in {@code tag}
+     * is newer than {@code installedVersion}. Malformed or unknown formats are not newer.
+     */
+    static boolean isNewerTag(String tag, String installedVersion) {
+        if (tag == null || installedVersion == null) return false;
+        Matcher latest = VERSION.matcher(tag);
+        Matcher installed = INSTALLED_VERSION.matcher(installedVersion);
+        if (!latest.matches() || !installed.matches()) return false;
+        int difference = 0;
+        for (int part = 1; part <= 3 && difference == 0; part++) {
+            difference = Integer.compare(
+                    Integer.parseInt(latest.group(part)), Integer.parseInt(installed.group(part)));
+        }
+        return difference > 0 || (difference == 0 && installed.group(4) != null);
+    }
+
     static ReleaseUpdate fromRelease(JSONObject release, String installedVersion) throws JSONException {
         String tag = release.getString("tag_name");
         if (release.getBoolean("draft")) {
             throw new JSONException("Expected a published release");
         }
-        Matcher latest = VERSION.matcher(tag);
         if (installedVersion == null) {
             throw new JSONException("Unrecognized release version");
         }
-        Matcher installed = INSTALLED_VERSION.matcher(installedVersion);
-        if (!latest.matches() || !installed.matches()) {
+        if (!VERSION.matcher(tag).matches() || !INSTALLED_VERSION.matcher(installedVersion).matches()) {
             throw new JSONException("Unrecognized release version");
         }
-        int difference = 0;
-        for (int part = 1; part <= 3 && difference == 0; part++) {
-            difference = Integer.compare(Integer.parseInt(latest.group(part)), Integer.parseInt(installed.group(part)));
-        }
-        if (difference < 0 || (difference == 0 && installed.group(4) == null)) return null;
+        if (!isNewerTag(tag, installedVersion)) return null;
 
         String rawBody = release.isNull("body") ? "" : release.optString("body", "");
         String notes = cleanNotes(rawBody);

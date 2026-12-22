@@ -37,6 +37,7 @@ public final class InferenceSettingsActivity extends Activity implements Summary
     private View mMnnBackendDivider;
     private HyperSettingsUi.NavRowParts mBackendRow;
     private HyperSettingsUi.SwitchRowParts mAlwaysLoadRow;
+    private LinearLayout mEngineCard;
     /** On-device settings only: hidden as a whole while the third-party API engine is selected. */
     private LinearLayout mLocalCard;
     private HyperSettingsUi.NavRowParts mPromptRow;
@@ -145,6 +146,7 @@ public final class InferenceSettingsActivity extends Activity implements Summary
                 this, mPalette, pageTitle, true);
         LinearLayout content = shell.content;
         LinearLayout card = HyperSettingsUi.createGroupCard(this, mPalette, 28);
+        mEngineCard = card;
 
         boolean mimoSupported = Config.supportsMimoBackend();
         mBackendRow = HyperSettingsUi.createNavRow(
@@ -383,11 +385,20 @@ public final class InferenceSettingsActivity extends Activity implements Summary
             mMnnBackendRow.row.setVisibility(visibility);
             mMnnBackendDivider.setVisibility(visibility);
         }
+        HyperSettingsUi.refreshCardCorners(mEngineCard, mPalette);
+        HyperSettingsUi.refreshCardCorners(mLocalCard, mPalette);
         if (mBackendRow != null) {
             mBackendRow.value.setText(inferenceEngineLabel(mInferenceEngine));
             mBackendRow.value.setVisibility(View.VISIBLE);
         }
         renderAlwaysLoadSubtitle(mAlwaysLoadRow != null && mAlwaysLoadRow.toggle.isChecked());
+    }
+
+    private static boolean isApiConfigured(Bundle config) {
+        return config != null
+                && config.getBoolean(Config.KEY_API_URL_SET, false)
+                && config.getBoolean(Config.KEY_API_MODEL_SET, false)
+                && config.getBoolean(Config.KEY_API_KEY_SET, false);
     }
 
     private static String inferenceEngineLabel(String backend) {
@@ -407,6 +418,11 @@ public final class InferenceSettingsActivity extends Activity implements Summary
                     mBackendBusy = false;
                     if (mBackendRow != null) mBackendRow.row.setClickable(true);
                     applyConfigBundle(result, true);
+                    if (Config.isRemoteBackend(target) && !isApiConfigured(result)) {
+                        // Switching to an unconfigured endpoint would leave every request inert;
+                        // open the endpoint page immediately so the values can be filled in.
+                        startActivity(new Intent(this, ApiSettingsActivity.class));
+                    }
                 },
                 () -> {
                     mBackendBusy = false;

@@ -2,7 +2,6 @@ package io.github.an8andex.hyperdigest;
 
 import android.app.Activity;
 import android.app.Dialog;
-import android.content.Context;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
@@ -12,16 +11,14 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 
 /**
- * Third-party OpenAI-compatible endpoint settings for v2.3.0.
+ * Third-party OpenAI-compatible endpoint settings.
  *
- * <p>Engine choice lives in the shared inference-engine preference (local / system MiMo / API),
- * so switching to the API stops all local inference by definition. Every value is round-tripped
- * through the :inference provider; the API key is write-only and never read back.
+ * <p>Engine choice lives in Inference settings and this page is only reachable while the
+ * third-party API engine is active. Every value is round-tripped through the :inference provider;
+ * the API key is write-only and never read back.
  */
 public final class ApiSettingsActivity extends Activity implements SummaryProbeUi.Host {
     private static final String K_ENGINE = Config.KEY_INFERENCE_ENGINE;
@@ -36,7 +33,7 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
 
     private HyperSettingsUi.Palette palette;
     private HyperSettingsUi.SwitchRowParts noThinkRow;
-    private HyperSettingsUi.NavRowParts engineRow, urlRow, modelRow, promptRow, maxRow, tempRow, keyRow, testRow;
+    private HyperSettingsUi.NavRowParts urlRow, modelRow, promptRow, maxRow, tempRow, keyRow, testRow;
     private Bundle config = new Bundle();
     private boolean busy;
 
@@ -72,112 +69,71 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
     public void setProbeBusy(boolean running) {
         if (testRow == null) return;
         testRow.row.setClickable(!running);
-        testRow.value.setText(running ? "进行中" : "开始");
+        testRow.value.setText(running ? Messages.TEST_RUNNING.get() : Messages.TEST_START.get());
     }
 
     private View buildView() {
-        HyperSettingsUi.PageShell shell = HyperSettingsUi.buildPageShell(this, palette, "第三方 API", true);
+        HyperSettingsUi.PageShell shell = HyperSettingsUi.buildPageShell(
+                this, palette, Messages.THIRD_PARTY_API.get(), true);
         LinearLayout content = shell.content;
 
-        content.addView(HyperSettingsUi.createSmallTitle(this, palette, "推理引擎", 4));
-        LinearLayout engineCard = HyperSettingsUi.createGroupCard(this, palette, 0);
-        engineRow = HyperSettingsUi.createNavRow(this, palette, "摘要引擎",
-                "第三方 API 同时承担摘要、概括与重要通知分类。通知内容会发送给所配置的服务商。",
-                "本地模型", false, true, true);
-        engineRow.row.setOnClickListener(v -> showEngineDialog());
-        engineCard.addView(engineRow.row);
-        content.addView(engineCard);
-
-        content.addView(HyperSettingsUi.createSmallTitle(this, palette, "服务参数", 18));
+        content.addView(HyperSettingsUi.createSmallTitle(
+                this, palette, Messages.API_SERVICE_PARAMS.get(), 4));
         LinearLayout api = HyperSettingsUi.createGroupCard(this, palette, 0);
-        urlRow = nav(api, "HTTPS 地址", "仅接受 HTTPS；填写服务根地址或完整的 /v1/chat/completions。", "输入");
-        modelRow = nav(api, "模型名称", "必填，例如 deepseek-chat，由所选服务商决定。", "未填写");
-        promptRow = nav(api, "模型提示词", "留空使用内置提示词；作用于摘要、概括与重要通知分类。", "内置");
-        maxRow = nav(api, "最大输出 tokens", "64–2048，默认 256。", "256");
-        tempRow = nav(api, "温度", "0–2，默认 0.3；越低越稳定。", "0.3");
-        keyRow = nav(api, "API 密钥", "密钥加密保存，输入 clear 可清除。更换服务主机或端口后需重新填写。", "未设置");
+        urlRow = nav(api, K_URL, Messages.API_URL_TITLE.get(),
+                Messages.API_URL_HINT.get(), Messages.API_INPUT_PLACEHOLDER.get());
+        modelRow = nav(api, K_MODEL, Messages.API_MODEL_TITLE.get(),
+                Messages.API_MODEL_HINT.get(), Messages.API_VALUE_NOT_SET.get());
+        promptRow = nav(api, K_PROMPT, Messages.MODEL_PROMPT.get(),
+                Messages.MODEL_PROMPT_HINT.get(), Messages.PROMPT_BUILTIN.get());
+        maxRow = nav(api, K_MAX, Messages.API_MAX_TITLE.get(),
+                Messages.API_MAX_HINT.get(), String.valueOf(Config.DEFAULT_API_MAX_TOKENS));
+        tempRow = nav(api, K_TEMP, Messages.API_TEMP_TITLE.get(),
+                Messages.API_TEMP_HINT.get(),
+                String.format(Locale.ROOT, "%.1f", Config.DEFAULT_API_TEMPERATURE));
+        keyRow = nav(api, K_KEY, Messages.API_KEY_TITLE.get(),
+                Messages.API_KEY_HINT.get(), Messages.API_KEY_VALUE_NOT_SET.get());
         content.addView(api);
 
-        content.addView(HyperSettingsUi.createSmallTitle(this, palette, "输出行为", 18));
+        content.addView(HyperSettingsUi.createSmallTitle(
+                this, palette, Messages.API_OUTPUT_SECTION.get(), 18));
         LinearLayout behavior = HyperSettingsUi.createGroupCard(this, palette, 0);
-        noThinkRow = HyperSettingsUi.createSwitchRow(this, palette, "关闭思考",
-                "向支持的服务发送非思考参数，摘要更快、更省 Token。", true, true, true);
+        noThinkRow = HyperSettingsUi.createSwitchRow(this, palette,
+                Messages.API_NO_THINK_TITLE.get(), Messages.API_NO_THINK_HINT.get(),
+                true, true, true);
         noThinkRow.row.setOnClickListener(v -> toggleNoThink());
         behavior.addView(noThinkRow.row);
         content.addView(behavior);
 
-        content.addView(HyperSettingsUi.createSmallTitle(this, palette, "自检", 18));
+        content.addView(HyperSettingsUi.createSmallTitle(
+                this, palette, Messages.API_SELF_TEST_SECTION.get(), 18));
         LinearLayout test = HyperSettingsUi.createGroupCard(this, palette, 0);
-        testRow = HyperSettingsUi.createNavRow(this, palette, "发送测试通知",
-                "发一条真实通知并验证摘要链路，区分成功、失败与超时未生效。", "开始", false, true, true);
+        testRow = HyperSettingsUi.createNavRow(this, palette,
+                Messages.SEND_TEST_NOTIFICATION.get(), Messages.SEND_TEST_HINT.get(),
+                Messages.TEST_START.get(), false, true, true);
         testRow.row.setOnClickListener(v -> SummaryProbeUi.run(this));
         test.addView(testRow.row);
         content.addView(test);
 
-        content.addView(HyperSettingsUi.createFooter(this, palette,
-                "开启第三方 API 后，通知正文会发送给你配置的服务商，可能产生费用；密钥仅保存在本机。"));
+        content.addView(HyperSettingsUi.createFooter(this, palette, Messages.API_FOOTER.get()));
         return shell.root;
     }
 
-    private HyperSettingsUi.NavRowParts nav(LinearLayout card, String title, String summary, String value) {
+    private HyperSettingsUi.NavRowParts nav(LinearLayout card, String key, String title,
+            String summary, String value) {
         boolean first = card.getChildCount() == 0;
         if (!first) card.addView(HyperSettingsUi.createInsetDivider(this, palette));
         HyperSettingsUi.NavRowParts row = HyperSettingsUi.createNavRow(
                 this, palette, title, summary, value, false, first, false);
-        row.row.setOnClickListener(v -> edit(title));
+        row.row.setOnClickListener(v -> edit(key, title));
         card.addView(row.row);
         return row;
     }
 
-    // ---- engine -------------------------------------------------------------
-
-    private void showEngineDialog() {
-        if (busy) return;
-        List<HyperSettingsUi.ChoiceItem> items = new ArrayList<>();
-        items.add(new HyperSettingsUi.ChoiceItem("本地模型", "端侧 MNN 离线推理，不联网"));
-        if (Config.supportsMimoBackend()) {
-            items.add(new HyperSettingsUi.ChoiceItem("系统 MiMo", "调用小爱 AI 服务，不占用本机内存"));
-        }
-        items.add(new HyperSettingsUi.ChoiceItem("第三方 API", "OpenAI 兼容接口，本地模型停止运行"));
-
-        String current = config.getString(K_ENGINE, Config.DEFAULT_INFERENCE_ENGINE);
-        int selected = 0;
-        int index = 0;
-        for (int i = 0; i < items.size(); i++) {
-            String value = engineValueAt(i);
-            if (value.equals(current)) selected = i;
-        }
-        HyperSettingsUi.showChoiceMenu(this, palette, engineRow.row, items, selected, picked -> {
-            String engine = engineValueAt(picked);
-            if (engine.equals(current)) return;
-            if (Config.isRemoteBackend(engine) && !isApiConfigured()) {
-                toast("请先填写 HTTPS 地址、模型名称与 API 密钥");
-                return;
-            }
-            busy = true;
-            Bundle delta = new Bundle();
-            delta.putString(K_ENGINE, engine);
-            saveEngine(delta);
-        });
-    }
-
-    private String engineValueAt(int index) {
-        if (index == 0) return Config.INFERENCE_BACKEND_MNN;
-        if (Config.supportsMimoBackend()) {
-            return index == 1 ? Config.INFERENCE_BACKEND_MIMO : Config.INFERENCE_BACKEND_REMOTE;
-        }
-        return Config.INFERENCE_BACKEND_REMOTE;
-    }
-
     // ---- fields --------------------------------------------------------------
 
-    private void edit(String title) {
+    private void edit(String key, String title) {
         if (busy) return;
-        String key = title.equals("HTTPS 地址") ? K_URL
-                : title.equals("模型名称") ? K_MODEL
-                : title.equals("模型提示词") ? K_PROMPT
-                : title.equals("最大输出 tokens") ? K_MAX
-                : title.equals("温度") ? K_TEMP : K_KEY;
         final Dialog sheet = HyperSettingsUi.createBottomSheetDialog(this);
         LinearLayout card = HyperSettingsUi.createDialogCard(this, palette);
         card.setPadding(dp(16), dp(16), dp(16), dp(12));
@@ -203,13 +159,19 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
         }
         if (key.equals(K_KEY)) {
             input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-            input.setHint(config.getBoolean(K_KEY_SET, false) ? "已设置，输入以替换；clear 清除" : "粘贴 API 密钥");
+            input.setHint(config.getBoolean(K_KEY_SET, false)
+                    ? Messages.API_KEY_HINT_SET.get() : Messages.API_KEY_HINT_NEW.get());
         } else if (key.equals(K_MAX)) {
             input.setInputType(InputType.TYPE_CLASS_NUMBER);
+            input.setText(String.valueOf(config.getInt(K_MAX, Config.DEFAULT_API_MAX_TOKENS)));
+            input.setSelection(input.getText().length());
         } else if (key.equals(K_TEMP)) {
             input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+            input.setText(String.format(Locale.ROOT, "%.1f",
+                    config.getFloat(K_TEMP, Config.DEFAULT_API_TEMPERATURE)));
+            input.setSelection(input.getText().length());
         } else if (key.equals(K_PROMPT)) {
-            input.setHint("留空使用内置提示词");
+            input.setHint(Messages.API_PROMPT_LEAVE_EMPTY.get());
             input.setText(config.getString(key, ""));
             input.setSelection(input.getText().length());
         } else {
@@ -222,9 +184,9 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
 
         LinearLayout buttons = new LinearLayout(this);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
-        TextView cancel = HyperSettingsUi.createSheetButton(this, palette, "取消",
+        TextView cancel = HyperSettingsUi.createSheetButton(this, palette, Messages.CANCEL.get(),
                 HyperSettingsUi.CapsuleStyle.SECONDARY_GRAY);
-        TextView save = HyperSettingsUi.createSheetButton(this, palette, "保存",
+        TextView save = HyperSettingsUi.createSheetButton(this, palette, Messages.SAVE.get(),
                 HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE);
         buttons.addView(cancel, new LinearLayout.LayoutParams(0, dp(46), 1f));
         LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
@@ -252,11 +214,11 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
             try {
                 parsed = Integer.parseInt(value);
             } catch (RuntimeException bad) {
-                toast("请输入 64–2048 之间的数值");
+                toast(Messages.API_INVALID_TOKENS.get());
                 return;
             }
             if (parsed < 64 || parsed > Config.API_MAX_TOKENS_LIMIT) {
-                toast("请输入 64–2048 之间的数值");
+                toast(Messages.API_INVALID_TOKENS.get());
                 return;
             }
             delta.putInt(key, parsed);
@@ -265,11 +227,11 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
             try {
                 parsed = Float.parseFloat(value);
             } catch (RuntimeException bad) {
-                toast("请输入 0–2 之间的温度");
+                toast(Messages.API_INVALID_TEMPERATURE.get());
                 return;
             }
             if (!(parsed >= 0f && parsed <= 2f)) {
-                toast("请输入 0–2 之间的温度");
+                toast(Messages.API_INVALID_TEMPERATURE.get());
                 return;
             }
             delta.putFloat(key, parsed);
@@ -278,10 +240,10 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
             else if (value.isEmpty()) return;
             else delta.putString(key, value);
         } else if (key.equals(K_MODEL) && value.isEmpty()) {
-            toast("请填写模型名称");
+            toast(Messages.API_MODEL_REQUIRED.get());
             return;
         } else if (key.equals(K_URL) && !value.isEmpty() && !value.startsWith("https://")) {
-            toast("地址必须使用 HTTPS");
+            toast(Messages.API_INVALID_HTTPS.get());
             return;
         } else {
             delta.putString(key, value);
@@ -307,7 +269,8 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
         new Thread(() -> {
             Bundle cfg = null;
             try {
-                cfg = getContentResolver().call(HyperSettingsUi.PROVIDER, Config.METHOD_GET_API_CONFIG, null, null);
+                cfg = getContentResolver().call(
+                        HyperSettingsUi.PROVIDER, Config.METHOD_GET_API_CONFIG, null, null);
             } catch (RuntimeException ignored) {
             }
             final Bundle result = cfg;
@@ -326,7 +289,8 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
         new Thread(() -> {
             Bundle reply = null;
             try {
-                reply = getContentResolver().call(HyperSettingsUi.PROVIDER, Config.METHOD_SET_API_CONFIG, null, delta);
+                reply = getContentResolver().call(
+                        HyperSettingsUi.PROVIDER, Config.METHOD_SET_API_CONFIG, null, delta);
             } catch (RuntimeException ignored) {
             }
             final Bundle result = reply;
@@ -337,33 +301,14 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
                 if (result != null && "0".equals(result.getString("status"))) {
                     apply(result);
                 } else {
-                    noThinkRow.toggle.setChecked(config.getBoolean(K_NO_THINK, Config.DEFAULT_API_NO_THINK), true);
+                    noThinkRow.toggle.setChecked(
+                            config.getBoolean(K_NO_THINK, Config.DEFAULT_API_NO_THINK), true);
                     String reason = result == null ? null : result.getString("reason");
-                    toast(reason == null ? "保存失败，请检查输入" : "保存失败：" + reason);
+                    toast(reason == null ? Messages.API_SAVE_FAILED.get()
+                            : Messages.API_SAVE_FAILED_DETAIL.format(reason));
                 }
             });
         }, "LocalAiNotif-api-save").start();
-    }
-
-    private void saveEngine(Bundle delta) {
-        new Thread(() -> {
-            Bundle reply = null;
-            try {
-                reply = getContentResolver().call(HyperSettingsUi.PROVIDER, "set_config", null, delta);
-            } catch (RuntimeException ignored) {
-            }
-            final Bundle result = reply;
-            runOnUiThread(() -> {
-                busy = false;
-                if (isFinishing() || isDestroyed()) return;
-                if (result != null && "0".equals(result.getString("status"))) {
-                    config.putString(K_ENGINE, delta.getString(K_ENGINE));
-                    render();
-                } else {
-                    toast("切换引擎失败");
-                }
-            });
-        }, "LocalAiNotif-engine-save").start();
     }
 
     private void apply(Bundle b) {
@@ -379,19 +324,20 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
             finish();
             return;
         }
-        if (engineRow != null) engineRow.value.setText(Config.inferenceEngineLabel(engine));
 
         if (urlRow != null) {
             String url = config.getString(K_URL, "");
-            urlRow.value.setText(url.isEmpty() ? "未填写" : "已填写");
+            urlRow.value.setText(url.isEmpty()
+                    ? Messages.API_VALUE_NOT_SET.get() : Messages.API_VALUE_SET.get());
         }
         if (modelRow != null) {
             String model = config.getString(K_MODEL, "");
-            modelRow.value.setText(model.isEmpty() ? "未填写" : model);
+            modelRow.value.setText(model.isEmpty() ? Messages.API_VALUE_NOT_SET.get() : model);
         }
         if (promptRow != null) {
             String prompt = config.getString(K_PROMPT, "");
-            promptRow.value.setText(prompt.trim().isEmpty() ? "内置" : "已自定义");
+            promptRow.value.setText(prompt.trim().isEmpty()
+                    ? Messages.PROMPT_BUILTIN.get() : Messages.PROMPT_CUSTOM.get());
         }
         if (maxRow != null) {
             maxRow.value.setText(String.valueOf(config.getInt(K_MAX, Config.DEFAULT_API_MAX_TOKENS)));
@@ -401,17 +347,13 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
                     config.getFloat(K_TEMP, Config.DEFAULT_API_TEMPERATURE)));
         }
         if (keyRow != null) {
-            keyRow.value.setText(config.getBoolean(K_KEY_SET, false) ? "已设置" : "未设置");
+            keyRow.value.setText(config.getBoolean(K_KEY_SET, false)
+                    ? Messages.API_KEY_VALUE_SET.get() : Messages.API_KEY_VALUE_NOT_SET.get());
         }
         if (noThinkRow != null && !busy) {
-            noThinkRow.toggle.setChecked(config.getBoolean(K_NO_THINK, Config.DEFAULT_API_NO_THINK), false);
+            noThinkRow.toggle.setChecked(
+                    config.getBoolean(K_NO_THINK, Config.DEFAULT_API_NO_THINK), false);
         }
-    }
-
-    private boolean isApiConfigured() {
-        return !config.getString(K_URL, "").isEmpty()
-                && !config.getString(K_MODEL, "").isEmpty()
-                && config.getBoolean(K_KEY_SET, false);
     }
 
     private int dp(int value) {

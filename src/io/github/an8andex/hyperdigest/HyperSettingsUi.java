@@ -540,6 +540,33 @@ final class HyperSettingsUi {
         return card;
     }
 
+    /**
+     * Re-applies first/last visible row corners after rows are shown or hidden. Rows paint their
+     * own background, so hiding a leading or trailing row otherwise leaves a square corner on the
+     * new edge of the card. Dividers and preview blocks are left untouched.
+     */
+    static void refreshCardCorners(LinearLayout card, Palette palette) {
+        if (card == null || palette == null) return;
+        int first = -1;
+        int last = -1;
+        for (int i = 0; i < card.getChildCount(); i++) {
+            View child = card.getChildAt(i);
+            if (!isCardRow(child) || child.getVisibility() != View.VISIBLE) continue;
+            if (first < 0) first = i;
+            last = i;
+        }
+        for (int i = 0; i < card.getChildCount(); i++) {
+            View child = card.getChildAt(i);
+            if (!isCardRow(child)) continue;
+            child.setBackground(createRowBackground(child.getContext(), palette, 18f,
+                    i == first, i == last, true));
+        }
+    }
+
+    private static boolean isCardRow(View child) {
+        return child != null && child.getBackground() instanceof StateListDrawable;
+    }
+
     /** The large status mark is clipped by the same outline used for the card background. */
     static final class ModuleStatusCard extends GroupCard {
         enum State { CHECKING, READY, WARNING }

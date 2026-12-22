@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-: "${MNN_DIR:?Set MNN_DIR to the MNN checkout pinned in release.yml}"
+: "${MNN_DIR:?Set MNN_DIR to the MNN checkout pinned in docs/design.md}"
 : "${HEXAGON_SDK_ROOT:?Set HEXAGON_SDK_ROOT to the Linux Hexagon SDK}"
 script_dir=$(cd "$(dirname "$0")" && pwd)
 project_dir=$(cd "$script_dir/../.." && pwd)

@@ -325,6 +325,14 @@ final class NotificationSummaries {
         state.putStringArrayList("cg_sums", summaries);
         state.putBooleanArray("cg_pending", pending);
 
+        if (summaryConfig != null) {
+            state.putBoolean("summary_cfg", true);
+            state.putString("summary_engine", summaryConfig.engine());
+            state.putString("summary_model", summaryConfig.modelPath());
+            state.putLong("summary_revision", summaryConfig.revision());
+            state.putBoolean("summary_ready", summaryConfig.ready());
+        }
+        state.putBoolean("classification_ready", classificationReady);
         if (recapConfig != null) {
             state.putBoolean("recap_cfg", true);
             state.putString("recap_engine", recapConfig.engine());
@@ -381,6 +389,17 @@ final class NotificationSummaries {
                 cachedGroups.put(cgIds.get(i), g);
             }
         }
+        // Restore the active summary configuration and classification readiness too. Without
+        // them the first config refresh after a reload sees a null/changed SummaryConfig and
+        // clears the cached group summaries and classification attempts we just restored.
+        if (state.getBoolean("summary_cfg", false)) {
+            summaryConfig = new SummaryConfig(
+                    state.getString("summary_engine", Config.DEFAULT_INFERENCE_ENGINE),
+                    state.getString("summary_model", Config.DEFAULT_MODEL_PATH),
+                    state.getLong("summary_revision", Config.DEFAULT_SUMMARY_REVISION),
+                    state.getBoolean("summary_ready", false));
+        }
+        classificationReady = state.getBoolean("classification_ready", false);
         if (state.getBoolean("recap_cfg", false)) {
             recapConfig = new SummaryConfig(
                     state.getString("recap_engine", Config.DEFAULT_INFERENCE_ENGINE),
@@ -658,11 +677,16 @@ final class NotificationSummaries {
         if (!isSummaryProbe(sbn) || !probe.key().equals(sbn.getKey()) || !probe.token().equals(sbn.getTag())
                 || probe.postTime() != sbn.getPostTime() || probe.uid() != sbn.getUid()) return null;
         Bundle extras = sbn.getNotification().extras;
-        String title = SummaryProbeState.TITLE;
-        String body = SummaryProbeState.body(probe.token());
-        if (!title.contentEquals(extras.getCharSequence(Notification.EXTRA_TITLE, ""))
-                || !body.contentEquals(extras.getCharSequence(Notification.EXTRA_TEXT, ""))
-                || !body.contentEquals(extras.getCharSequence(Notification.EXTRA_BIG_TEXT, ""))) return null;
+        CharSequence titleSeq = extras.getCharSequence(Notification.EXTRA_TITLE, "");
+        CharSequence textSeq = extras.getCharSequence(Notification.EXTRA_TEXT, "");
+        CharSequence bigSeq = extras.getCharSequence(Notification.EXTRA_BIG_TEXT, "");
+        String title = titleSeq == null ? "" : titleSeq.toString();
+        String body = textSeq == null ? "" : textSeq.toString();
+        // The probe title/body follow the module language, so compare through the nonce only
+        // and require the standard BigText shape rather than language-specific constants.
+        if (title.isEmpty() || body.isEmpty()
+                || !body.contentEquals(bigSeq == null ? "" : bigSeq)
+                || !body.contains(probe.token().substring(0, 8))) return null;
         return new ProbeText(sbn, title, body);
     }
 

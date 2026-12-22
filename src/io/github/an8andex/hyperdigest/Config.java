@@ -195,8 +195,8 @@ public final class Config {
 
     static String inferenceEngineLabel(String raw) {
         String engine = sanitizeInferenceEngine(raw);
-        if (isRemoteBackend(engine)) return "第三方 API";
-        return isMimoBackend(engine) ? "系统 MiMo" : "本地模型";
+        if (isRemoteBackend(engine)) return Messages.ENGINE_REMOTE.get();
+        return isMimoBackend(engine) ? Messages.XIAOMI_MODEL.get() : Messages.LOCAL_MNN.get();
     }
 
     static boolean supportsMimoBackend() {

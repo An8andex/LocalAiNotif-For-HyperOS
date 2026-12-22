@@ -74,7 +74,7 @@ final class SummaryProbeUi {
         if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             start(host);
         } else {
-            toast(host, "通知权限未开启，测试未发送");
+            toast(host, Messages.PROBE_PERMISSION_DENIED.get());
         }
     }
 
@@ -100,35 +100,35 @@ final class SummaryProbeUi {
 
     private static Probe post(Context app) {
         NotificationManager nm = app.getSystemService(NotificationManager.class);
-        if (nm == null) return startError(app, "通知服务不可用");
+        if (nm == null) return startError(app, Messages.PROBE_NOTIFICATION_UNAVAILABLE.get());
         String token = null;
         try {
-            if (!nm.areNotificationsEnabled()) return startError(app, "应用通知已关闭，测试未发送");
+            if (!nm.areNotificationsEnabled()) return startError(app, Messages.PROBE_NOTIFICATIONS_DISABLED.get());
             NotificationChannel channel = nm.getNotificationChannel(SummaryProbeState.CHANNEL);
             if (channel == null) {
-                channel = new NotificationChannel(SummaryProbeState.CHANNEL, "本地测试通知",
+                channel = new NotificationChannel(SummaryProbeState.CHANNEL, Messages.PROBE_CHANNEL_NAME.get(),
                         NotificationManager.IMPORTANCE_LOW);
                 nm.createNotificationChannel(channel);
             } else if (channel.getImportance() == NotificationManager.IMPORTANCE_NONE) {
-                return startError(app, "测试通知渠道已关闭，请在系统设置中开启");
+                return startError(app, Messages.PROBE_CHANNEL_DISABLED.get());
             }
             Bundle started = call(app, Config.METHOD_START_SUMMARY_TEST, null);
             if (started == null || !"0".equals(started.getString("status"))) {
                 return startError(app, started != null && "busy".equals(started.getString("reason"))
-                        ? "已有一次摘要测试正在进行" : "测试启动失败");
+                        ? Messages.PROBE_BUSY.get() : Messages.PROBE_START_FAILED.get());
             }
             token = started.getString(SummaryProbeState.TOKEN);
             long deadline = started.getLong(SummaryProbeState.DEADLINE);
-            if (token == null || token.length() != 36) return startError(app, "测试启动失败");
+            if (token == null || token.length() != 36) return startError(app, Messages.PROBE_START_FAILED.get());
             long remaining = deadline - SystemClock.elapsedRealtime();
-            if (remaining <= 0) return startError(app, "测试已超时，通知未发送");
+            if (remaining <= 0) return startError(app, Messages.PROBE_START_TIMEOUT.get());
             String body = SummaryProbeState.body(token);
             Bundle extras = new Bundle();
             extras.putString(SummaryProbeState.EXTRA_TOKEN, token);
             Notification notification = new Notification.Builder(app, SummaryProbeState.CHANNEL)
                     .setExtras(extras)
                     .setSmallIcon(android.R.drawable.ic_dialog_info)
-                    .setContentTitle(SummaryProbeState.TITLE)
+                    .setContentTitle(SummaryProbeState.title())
                     .setContentText(body)
                     .setStyle(new Notification.BigTextStyle().bigText(body))
                     .setLocalOnly(true).setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -141,7 +141,7 @@ final class SummaryProbeUi {
                 call(app, SummaryProbeState.METHOD_CANCEL, token);
                 cancel(app, token);
             }
-            return startError(app, "测试通知发送失败");
+            return startError(app, Messages.PROBE_POST_FAILED.get());
         }
     }
 
@@ -155,25 +155,25 @@ final class SummaryProbeUi {
     private static void handleReply(Probe probe, Bundle reply) {
         if (active != probe) return;
         if (reply != null && !"0".equals(reply.getString("status"))) {
-            finish(probe, "测试状态已失效，请重新测试", false);
+            finish(probe, Messages.PROBE_STATE_EXPIRED.get(), false);
             return;
         }
         String outcome = reply == null ? null : reply.getString(SummaryProbeState.OUTCOME);
         if (outcome != null) {
             finish(probe, switch (outcome) {
-                case "SUCCESS" -> "测试成功，摘要已写回通知";
-                case "NOT_OBSERVED" -> "测试超时，模块未收到测试通知，请检查 LSPosed 激活与作用域";
-                case "DEADLINE" -> "测试超时，摘要未在期限内写回";
-                case "RECORD_CHANGED" -> "测试失败，测试通知已关闭或更新";
-                case "INFERENCE_FAILED" -> "测试失败，摘要引擎未返回有效摘要";
-                case "WRITEBACK_FAILED" -> "测试失败，系统未能更新测试通知";
-                case "POST_FAILED" -> "测试通知发送失败";
-                default -> "测试状态已失效，请重新测试";
+                case "SUCCESS" -> Messages.PROBE_SUCCESS.get();
+                case "NOT_OBSERVED" -> Messages.PROBE_TIMEOUT_NOT_OBSERVED.get();
+                case "DEADLINE" -> Messages.PROBE_TIMEOUT_DEADLINE.get();
+                case "RECORD_CHANGED" -> Messages.PROBE_RECORD_CHANGED.get();
+                case "INFERENCE_FAILED" -> Messages.PROBE_INFERENCE_FAILED.get();
+                case "WRITEBACK_FAILED" -> Messages.PROBE_WRITEBACK_FAILED.get();
+                case "POST_FAILED" -> Messages.PROBE_POST_FAILED.get();
+                default -> Messages.PROBE_STATE_EXPIRED.get();
             }, "SUCCESS".equals(outcome));
         } else {
             long remaining = probe.deadline() - SystemClock.elapsedRealtime();
             if (remaining <= 0) {
-                finish(probe, "测试超时，未收到摘要回写结果", false);
+                finish(probe, Messages.PROBE_TIMEOUT_NO_WRITEBACK.get(), false);
             } else {
                 MAIN.postDelayed(() -> poll(probe), Math.min(POLL_MS, remaining));
             }
