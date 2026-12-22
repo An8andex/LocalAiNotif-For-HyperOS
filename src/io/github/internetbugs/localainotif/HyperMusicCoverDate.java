@@ -33,7 +33,9 @@ final class HyperMusicCoverDate {
     private final ThreadLocal<ContentResolver> dateRead = new ThreadLocal<>();
     private record Registration(ContentResolver resolver, ContentObserver observer) {}
     private final Map<ContentObserver, Registration> registering = new IdentityHashMap<>();
-    private volatile Registration registration;
+    private Registration registration;
+    private boolean moonSuppressed;
+    private boolean refreshPending;
     private boolean enabled;
     private boolean stopped;
     private HookHandle onChangeHook;
@@ -107,12 +109,13 @@ final class HyperMusicCoverDate {
                 registration == null ? null : registration.resolver(),
                 registration == null ? null : registration.observer(),
                 islandScreenReceiver,
-                existingIsland.get()
+                existingIsland.get(),
+                moonSuppressed
         };
     }
 
     synchronized void restoreAfterHotReload(Object state) {
-        if (stopped || !(state instanceof Object[] saved) || saved.length != 4) return;
+        if (stopped || !(state instanceof Object[] saved) || saved.length < 4) return;
         if (islandScreenReceiver == null && saved[2] instanceof BroadcastReceiver receiver) {
             islandScreenReceiver = receiver;
         }
@@ -122,6 +125,7 @@ final class HyperMusicCoverDate {
         if (registration == null && registering.isEmpty()
                 && saved[0] instanceof ContentResolver resolver && saved[1] instanceof ContentObserver observer) {
             registration = new Registration(resolver, observer);
+            moonSuppressed = saved.length >= 5 && Boolean.TRUE.equals(saved[4]);
             if (enabled) bind(registration);
         }
     }
@@ -215,8 +219,7 @@ final class HyperMusicCoverDate {
                 return chain.proceed();
             });
             onChangeHook = module.hook(changed).intercept(chain -> {
-                if (registration != current || chain.getThisObject() != current.observer()
-                        || !SystemUiReduceInterruptions.lockPillShowing()) {
+                if (chain.getThisObject() != current.observer() || !onDateChange(current)) {
                     return chain.proceed();
                 }
                 // The date callback reads zen_mode synchronously, then updates its existing artwork.
@@ -236,6 +239,8 @@ final class HyperMusicCoverDate {
 
     private void unbind() {
         registration = null;
+        moonSuppressed = false;
+        refreshPending = false;
         unhook(onChangeHook);
         unhook(readHook);
         onChangeHook = null;
@@ -251,7 +256,29 @@ final class HyperMusicCoverDate {
         }
     }
 
+    private synchronized boolean onDateChange(Registration current) {
+        if (registration != current) return false;
+        // Both system notifications and our queued refresh read the latest lock state.
+        refreshPending = false;
+        moonSuppressed = SystemUiReduceInterruptions.lockPillShowing();
+        return moonSuppressed;
+    }
+
     synchronized void refresh() {
-        if (onChangeHook != null && registration != null) registration.observer().dispatchChange(false, ZEN);
+        if (onChangeHook == null || registration == null || refreshPending) return;
+        boolean suppress = SystemUiReduceInterruptions.lockPillShowing();
+        if (suppress == moonSuppressed) return;
+        try {
+            // With Zen off, both the original and the masked reading already hide the moon.
+            if (Settings.Global.getInt(registration.resolver(), ZEN_MODE, 0) == 0) {
+                moonSuppressed = suppress;
+                return;
+            }
+            refreshPending = true;
+            registration.observer().dispatchChange(false, ZEN);
+        } catch (RuntimeException error) {
+            refreshPending = false;
+            DiagnosticLog.w("LocalAiNotif", "Could not refresh HyperMusicCover's keyguard date", error);
+        }
     }
 }
