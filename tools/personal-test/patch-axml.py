@@ -22,8 +22,8 @@ TYPE_STRING = 0x03
 TYPE_INT_DEC = 0x10
 TYPE_INT_BOOLEAN = 0x12
 
-NEW_VERSION_CODE = 61
-NEW_VERSION_NAME = "2.8.4"
+NEW_VERSION_CODE = 62
+NEW_VERSION_NAME = "2.8.5beta1"
 NEW_ACTIVITY_NAME = ".ApiSettingsActivity"
 # The build reuses the official resources.arsc byte-for-byte (no aapt2 on this host), so
 # @string/app_name still resolves to the upstream label. Write the new name as a literal.
@@ -135,6 +135,7 @@ def main():
     idx_allow_backup = strings.index("allowBackup")
     idx_new_version_name = intern(NEW_VERSION_NAME)
     idx_activity = intern(NEW_ACTIVITY_NAME)
+    idx_idle_activity = intern(".IdleScheduleActivity")
     idx_new_label = intern(NEW_LABEL)
 
     # Resource map tells us which attribute-name strings carry android: ids.
@@ -206,11 +207,15 @@ def main():
     def attr(name_idx, value_type, value_data, raw_idx=0xFFFFFFFF):
         return struct.pack("<IIIHBBI", ns_android, name_idx, raw_idx, 8, 0, value_type, value_data)
 
-    new_element = start_element(
-        0, 0xFFFFFFFF, intern("activity"),
-        [attr(idx_name, TYPE_STRING, idx_activity), attr(idx_exported, TYPE_INT_BOOLEAN, 0)])
-    new_element += struct.pack("<HHI", RES_XML_END_ELEMENT_TYPE, 16, 24) + \
-        struct.pack("<II", 0, 0xFFFFFFFF) + struct.pack("<II", 0xFFFFFFFF, intern("activity"))
+    def activity_element(name_idx):
+        element = start_element(
+            0, 0xFFFFFFFF, intern("activity"),
+            [attr(idx_name, TYPE_STRING, name_idx), attr(idx_exported, TYPE_INT_BOOLEAN, 0)])
+        element += struct.pack("<HHI", RES_XML_END_ELEMENT_TYPE, 16, 24) + \
+            struct.pack("<II", 0, 0xFFFFFFFF) + struct.pack("<II", 0xFFFFFFFF, intern("activity"))
+        return element
+
+    new_element = activity_element(idx_activity) + activity_element(idx_idle_activity)
 
     prefix = bytes(data[:8 + pool["size"]])
     middle = bytes(data[8 + pool["size"]:app_end_pos])

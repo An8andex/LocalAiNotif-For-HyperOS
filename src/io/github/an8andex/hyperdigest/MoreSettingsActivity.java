@@ -24,6 +24,7 @@ public final class MoreSettingsActivity extends Activity {
     private HyperSettingsUi.NavRowParts mApiRow;
     private LinearLayout mModelCard;
     private LinearLayout mGeneralCard;
+    private HyperSettingsUi.NavRowParts mIdleRow;
     private View mModelDivider;
     private View mApiDivider;
     private HyperSettingsUi.NavRowParts mGlowStyleRow;
@@ -126,6 +127,18 @@ public final class MoreSettingsActivity extends Activity {
         mGeneralCard = generalCard;
 
         // Fork: the fused XiaoAi + Nebula glow is the only style, so this row only states it.
+        mIdleRow = HyperSettingsUi.createNavRow(
+                this,
+                mPalette,
+                Messages.IDLE_TITLE.get(),
+                Messages.IDLE_ROW_HINT.get(),
+                Messages.IDLE_STATE_OFF.get(),
+                false,
+                false,
+                false);
+        mIdleRow.row.setOnClickListener(v ->
+                startActivity(new Intent(this, IdleScheduleActivity.class)));
+
         mGlowStyleRow = HyperSettingsUi.createNavRow(
                 this,
                 mPalette,
@@ -143,6 +156,9 @@ public final class MoreSettingsActivity extends Activity {
 
         mLanguageRow = new ModuleLanguageRow(this, mPalette, OPTION_IO);
         generalCard.addView(mLanguageRow.view());
+        generalCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+
+        generalCard.addView(mIdleRow.row);
         generalCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         HyperSettingsUi.NavRowParts aboutRow = HyperSettingsUi.createNavRow(
@@ -198,6 +214,17 @@ public final class MoreSettingsActivity extends Activity {
                     config.getString(Config.KEY_GLOW_STYLE, Config.DEFAULT_GLOW_STYLE)));
         }
         renderModelEntry();
+        renderIdleRow(config);
+    }
+
+    private void renderIdleRow(Bundle config) {
+        if (mIdleRow == null || config == null) return;
+        boolean enabled = config.getBoolean(Config.KEY_BETA_IDLE_ENABLED,
+                Config.DEFAULT_BETA_IDLE_ENABLED);
+        boolean learned = config.getBoolean(Config.KEY_BETA_IDLE_LEARNED, false);
+        if (!enabled) mIdleRow.value.setText(Messages.IDLE_STATE_OFF.get());
+        else if (learned) mIdleRow.value.setText(Messages.IDLE_STATE_ACTIVE.get());
+        else mIdleRow.value.setText(Messages.IDLE_STATE_LEARNING.get());
     }
 
     private void setInferenceEngineVisual(String backend) {

@@ -8,6 +8,7 @@ final class ReleaseUpdateTest {
         sameVersionIsNotAnUpdate();
         malformedTagsAreIgnored();
         prereleaseInstallCanTakeStable();
+        betaTagsWork();
         System.out.println("ReleaseUpdateTest passed");
     }
 
@@ -41,6 +42,21 @@ final class ReleaseUpdateTest {
     private static void prereleaseInstallCanTakeStable() {
         require(ReleaseUpdate.isNewerTag("59-2.8.3", "2.8.2"), "a stable version replaces an older stable one");
         require(ReleaseUpdate.isNewerTag("59-2.8.3", "2.8.3-pre.1"), "a stable version replaces its prerelease");
+    }
+
+    private static void betaTagsWork() {
+        require(ReleaseUpdate.isNewerTag("62-2.8.5beta1", "2.8.4"),
+                "beta tag is newer than the previous stable release");
+        require(!ReleaseUpdate.isNewerTag("62-2.8.5beta1", "2.8.5beta1"),
+                "installed beta is not an update to itself");
+        require(ReleaseUpdate.isNewerTag("62-2.8.5beta2", "2.8.5beta1"),
+                "beta2 is newer than beta1");
+        require(ReleaseUpdate.isNewerTag("62-2.8.5beta10", "2.8.5beta2"),
+                "numeric suffix comparison handles beta10 > beta2");
+        require(ReleaseUpdate.isNewerTag("63-2.8.5", "2.8.5beta1"),
+                "stable release replaces a beta of the same version");
+        require(!ReleaseUpdate.isNewerTag("62-2.8.5beta1", "2.8.5"),
+                "beta is not newer than its stable release");
     }
 
     private static void require(boolean condition, String message) {

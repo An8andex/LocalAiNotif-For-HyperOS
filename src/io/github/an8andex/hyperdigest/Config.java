@@ -123,6 +123,37 @@ public final class Config {
     public static final boolean DEFAULT_API_NO_THINK = true;
     public static final long DEFAULT_SUMMARY_REVISION = 0L;
     public static final int API_MAX_TOKENS_LIMIT = 2048;
+
+    // Beta idle-window batching. All switches default to off so existing behavior is unchanged.
+    public static final String KEY_BETA_IDLE_ENABLED = "beta_idle_enabled";
+    public static final boolean DEFAULT_BETA_IDLE_ENABLED = false;
+    public static final String KEY_BETA_IDLE_CLASSIFY = "beta_idle_classify";
+    public static final boolean DEFAULT_BETA_IDLE_CLASSIFY = false;
+    public static final String KEY_BETA_IDLE_KEYWORDS_ENABLED = "beta_idle_keywords_enabled";
+    public static final boolean DEFAULT_BETA_IDLE_KEYWORDS_ENABLED = true;
+    public static final String KEY_BETA_IDLE_KEYWORDS = "beta_idle_keywords";
+    public static final String KEY_BETA_IDLE_MAX_WAIT_HOURS = "beta_idle_max_wait_hours";
+    public static final int DEFAULT_BETA_IDLE_MAX_WAIT_HOURS = 0;
+    public static final String KEY_BETA_IDLE_MAX_BACKLOG = "beta_idle_max_backlog";
+    public static final int DEFAULT_BETA_IDLE_MAX_BACKLOG = 0;
+    // Derived state shared with system_server through get_config.
+    public static final String KEY_BETA_IDLE_LEARNED = "beta_idle_learned";
+    public static final String KEY_BETA_IDLE_WINDOW_START = "beta_idle_window_start";
+    public static final String KEY_BETA_IDLE_WINDOW_HOURS = "beta_idle_window_hours";
+    public static final String KEY_BETA_IDLE_PROGRESS_HOURS = "beta_idle_progress_hours";
+    public static final String KEY_BETA_IDLE_SAMPLE_COUNT = "beta_idle_sample_count";
+    public static final String KEY_BETA_IDLE_EFFECTIVE_WAIT = "beta_idle_effective_wait_hours";
+    public static final String KEY_BETA_IDLE_EFFECTIVE_BACKLOG = "beta_idle_effective_backlog";
+    // Provider-only persisted learning state and IPC names.
+    static final String KEY_BETA_IDLE_BUCKETS = "beta_idle_buckets";
+    static final String KEY_BETA_IDLE_FIRST_AT = "beta_idle_first_at";
+    public static final String METHOD_GET_IDLE_LEARNING = "get_idle_learning";
+    public static final String METHOD_RESET_IDLE_LEARNING = "reset_idle_learning";
+    public static final String METHOD_REPORT_IDLE_ACTIVITY = "report_idle_activity";
+    public static final String METHOD_BETA_IDLE_TRIP = "beta_idle_trip";
+    public static final String DEFAULT_BETA_IDLE_KEYWORDS =
+            "验证码\n取件码\n快递\n医院\n航班\n延误\n紧急\n报警\n银行\n支付\n扣款\n退款\n转账"
+                    + "\nverification code\npassword\notp";
     static final String KEY_MODEL_READY = "model_ready";
     static final String KEY_ENGINE_LOADED = "engine_loaded";
     static final String KEY_ENGINE_LOADING = "engine_loading";

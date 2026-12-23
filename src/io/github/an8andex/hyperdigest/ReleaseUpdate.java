@@ -29,9 +29,9 @@ final class ReleaseUpdate {
     private static final String LATEST_URL = "https://api.github.com/repos/" + REPOSITORY + "/releases?per_page=30";
     /** Accepts this repository's "58-2.8.3" tags as well as upstream "v2.3.5" tags. */
     private static final Pattern VERSION = Pattern.compile(
-            "(?:v|\\d+-)?(\\d+)\\.(\\d+)\\.(\\d+)(?:-[0-9A-Za-z.-]+)?");
+            "(?:v|\\d+-)?(\\d+)\\.(\\d+)\\.(\\d+)((?:-[0-9A-Za-z.-]+|[A-Za-z][0-9A-Za-z.-]*)?)");
     private static final Pattern INSTALLED_VERSION =
-            Pattern.compile("v?(\\d+)\\.(\\d+)\\.(\\d+)(-[0-9A-Za-z.-]+)?");
+            Pattern.compile("v?(\\d+)\\.(\\d+)\\.(\\d+)((?:-[0-9A-Za-z.-]+|[A-Za-z][0-9A-Za-z.-]*)?)");
     private static final Pattern HTML_COMMENT = Pattern.compile("<!--.*?-->", Pattern.DOTALL);
     private static final Pattern INSTALL_SECTION_HEADING =
             Pattern.compile("^#{1,3}[ \\t]+选择安装包[ \\t]*$");
@@ -113,7 +113,46 @@ final class ReleaseUpdate {
             difference = Integer.compare(
                     Integer.parseInt(latest.group(part)), Integer.parseInt(installed.group(part)));
         }
-        return difference > 0 || (difference == 0 && installed.group(4) != null);
+        if (difference != 0) return difference > 0;
+        String latestSuffix = latest.group(4);
+        String installedSuffix = installed.group(4);
+        boolean latestHasSuffix = latestSuffix != null && !latestSuffix.isEmpty();
+        boolean installedHasSuffix = installedSuffix != null && !installedSuffix.isEmpty();
+        if (!latestHasSuffix) return installedHasSuffix;
+        if (!installedHasSuffix) return false;
+        return compareSuffix(latestSuffix, installedSuffix) > 0;
+    }
+
+    private static int compareSuffix(String latest, String installed) {
+        String a = latest.startsWith("-") ? latest.substring(1) : latest;
+        String b = installed.startsWith("-") ? installed.substring(1) : installed;
+        int ai = 0;
+        int bi = 0;
+        while (ai < a.length() && bi < b.length()) {
+            char ac = a.charAt(ai);
+            char bc = b.charAt(bi);
+            boolean ad = Character.isDigit(ac);
+            boolean bd = Character.isDigit(bc);
+            if (ad && bd) {
+                int ae = ai;
+                while (ae < a.length() && Character.isDigit(a.charAt(ae))) ae++;
+                int be = bi;
+                while (be < b.length() && Character.isDigit(b.charAt(be))) be++;
+                String an = a.substring(ai, ae).replaceFirst("^0+(?=.)", "");
+                String bn = b.substring(bi, be).replaceFirst("^0+(?=.)", "");
+                int cmp = an.length() != bn.length() ? Integer.compare(an.length(), bn.length())
+                        : an.compareTo(bn);
+                if (cmp != 0) return cmp;
+                ai = ae;
+                bi = be;
+            } else if (Character.toLowerCase(ac) != Character.toLowerCase(bc)) {
+                return Character.toLowerCase(ac) - Character.toLowerCase(bc);
+            } else {
+                ai++;
+                bi++;
+            }
+        }
+        return Integer.compare(a.length() - ai, b.length() - bi);
     }
 
     static ReleaseUpdate fromRelease(JSONObject release, String installedVersion) throws JSONException {

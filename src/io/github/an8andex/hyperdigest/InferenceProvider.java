@@ -276,6 +276,18 @@ public final class InferenceProvider extends ContentProvider {
                     throw new SecurityException("Caller cannot read notification configuration");
                 }
                 return getConfig();
+            case Config.METHOD_GET_IDLE_LEARNING:
+                requireModuleCaller("Only the module can read idle learning");
+                return getIdleLearning();
+            case Config.METHOD_RESET_IDLE_LEARNING:
+                requireModuleCaller("Only the module can reset idle learning");
+                return resetIdleLearning();
+            case Config.METHOD_REPORT_IDLE_ACTIVITY:
+                if (caller != Process.SYSTEM_UID) throw new SecurityException("system_server only");
+                return reportIdleActivity(extras);
+            case Config.METHOD_BETA_IDLE_TRIP:
+                if (caller != Process.SYSTEM_UID) throw new SecurityException("system_server only");
+                return tripBetaIdle(extras);
             case Config.METHOD_GET_API_CONFIG:
                 requireModuleCaller("Only the module can read API settings");
                 return getApiConfig();
@@ -357,6 +369,178 @@ public final class InferenceProvider extends ContentProvider {
         } catch (PackageManager.NameNotFoundException missing) {
             return false;
         }
+    }
+
+    private static final class IdleLearning {
+        final int[] buckets;
+        final int samples;
+        final long firstAt;
+        final int progressHours;
+        final boolean learned;
+        final int windowStart;
+        final int windowHours;
+
+        IdleLearning(int[] buckets, int samples, long firstAt, int progressHours,
+                boolean learned, int windowStart, int windowHours) {
+            this.buckets = buckets;
+            this.samples = samples;
+            this.firstAt = firstAt;
+            this.progressHours = progressHours;
+            this.learned = learned;
+            this.windowStart = windowStart;
+            this.windowHours = windowHours;
+        }
+    }
+
+    private static int[] readIdleBuckets(SharedPreferences prefs) {
+        int[] buckets = new int[IdleSchedule.BUCKETS];
+        String raw = prefs.getString(Config.KEY_BETA_IDLE_BUCKETS, "");
+        if (raw == null || raw.isEmpty()) return buckets;
+        String[] parts = raw.split(",");
+        for (int i = 0; i < buckets.length && i < parts.length; i++) {
+            try {
+                buckets[i] = Math.max(0, Math.min(1_000_000, Integer.parseInt(parts[i].trim())));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return buckets;
+    }
+
+    private static String encodeIdleBuckets(int[] buckets) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < IdleSchedule.BUCKETS; i++) {
+            if (i > 0) out.append(',');
+            out.append(buckets != null && i < buckets.length ? Math.max(0, buckets[i]) : 0);
+        }
+        return out.toString();
+    }
+
+    private static IdleLearning readIdleLearning(SharedPreferences prefs, long nowMs) {
+        int[] buckets = readIdleBuckets(prefs);
+        int samples = Math.max(0, prefs.getInt(Config.KEY_BETA_IDLE_SAMPLE_COUNT, 0));
+        long firstAt = prefs.getLong(Config.KEY_BETA_IDLE_FIRST_AT, 0L);
+        boolean learned = IdleSchedule.isLearned(samples, firstAt, nowMs);
+        int progress = IdleSchedule.progressHours(firstAt, nowMs);
+        int start = -1;
+        int hours = 0;
+        if (learned) {
+            int[] window = IdleSchedule.chooseQuietWindow(buckets);
+            start = window[0];
+            hours = window[1];
+        }
+        return new IdleLearning(buckets, samples, firstAt, progress, learned, start, hours);
+    }
+
+    private synchronized Bundle getIdleLearning() {
+        Context context = getContext();
+        SharedPreferences prefs = context.getSharedPreferences(
+                Config.PREFS_NAME, Context.MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        IdleLearning idle = readIdleLearning(prefs, now);
+        Bundle out = new Bundle();
+        out.putString(OUT_STATUS, STATUS_OK);
+        out.putIntArray("buckets", idle.buckets);
+        out.putInt("samples", idle.samples);
+        out.putInt("progress_hours", idle.progressHours);
+        out.putBoolean("learned", idle.learned);
+        out.putInt("window_start", idle.windowStart);
+        out.putInt("window_hours", idle.windowHours);
+        out.putInt("auto_max_wait_hours", IdleSchedule.autoMaxWaitHours(idle.windowHours));
+        out.putInt("auto_max_backlog", IdleSchedule.autoMaxBacklog(idle.samples, idle.firstAt, now));
+        out.putBoolean(Config.KEY_BETA_IDLE_ENABLED, prefs.getBoolean(
+                Config.KEY_BETA_IDLE_ENABLED, Config.DEFAULT_BETA_IDLE_ENABLED));
+        out.putBoolean(Config.KEY_BETA_IDLE_CLASSIFY, prefs.getBoolean(
+                Config.KEY_BETA_IDLE_CLASSIFY, Config.DEFAULT_BETA_IDLE_CLASSIFY));
+        out.putBoolean(Config.KEY_BETA_IDLE_KEYWORDS_ENABLED, prefs.getBoolean(
+                Config.KEY_BETA_IDLE_KEYWORDS_ENABLED, Config.DEFAULT_BETA_IDLE_KEYWORDS_ENABLED));
+        out.putString(Config.KEY_BETA_IDLE_KEYWORDS, prefs.contains(Config.KEY_BETA_IDLE_KEYWORDS)
+                ? prefs.getString(Config.KEY_BETA_IDLE_KEYWORDS, "")
+                : Config.DEFAULT_BETA_IDLE_KEYWORDS);
+        out.putInt(Config.KEY_BETA_IDLE_MAX_WAIT_HOURS, IdleSchedule.sanitizeMaxWaitHours(
+                prefs.getInt(Config.KEY_BETA_IDLE_MAX_WAIT_HOURS, Config.DEFAULT_BETA_IDLE_MAX_WAIT_HOURS)));
+        out.putInt(Config.KEY_BETA_IDLE_MAX_BACKLOG, IdleSchedule.sanitizeMaxBacklog(
+                prefs.getInt(Config.KEY_BETA_IDLE_MAX_BACKLOG, Config.DEFAULT_BETA_IDLE_MAX_BACKLOG)));
+        return out;
+    }
+
+    private synchronized Bundle reportIdleActivity(Bundle input) {
+        if (input == null) return error("missing activity");
+        int[] deltas = input.getIntArray("counts");
+        if (deltas == null || deltas.length != IdleSchedule.BUCKETS) return error("invalid activity");
+        Context context = getContext();
+        SharedPreferences prefs = context.getSharedPreferences(
+                Config.PREFS_NAME, Context.MODE_PRIVATE);
+        if (!prefs.getBoolean(Config.KEY_BETA_IDLE_ENABLED, Config.DEFAULT_BETA_IDLE_ENABLED)) {
+            return Bundle.EMPTY;
+        }
+        long now = System.currentTimeMillis();
+        IdleLearning before = readIdleLearning(prefs, now);
+        int[] buckets = before.buckets.clone();
+        int added = 0;
+        for (int i = 0; i < buckets.length; i++) {
+            int delta = Math.max(0, Math.min(1_000_000, deltas[i]));
+            if (delta <= 0) continue;
+            buckets[i] = Math.min(1_000_000, buckets[i] + delta);
+            added += delta;
+        }
+        if (added <= 0) return Bundle.EMPTY;
+        int samples = Math.min(1_000_000, before.samples + added);
+        long firstAt = before.firstAt > 0 ? before.firstAt : now;
+        prefs.edit()
+                .putString(Config.KEY_BETA_IDLE_BUCKETS, encodeIdleBuckets(buckets))
+                .putInt(Config.KEY_BETA_IDLE_SAMPLE_COUNT, samples)
+                .putLong(Config.KEY_BETA_IDLE_FIRST_AT, firstAt)
+                .apply();
+        IdleLearning after = readIdleLearning(prefs, now);
+        if (after.learned != before.learned || after.windowStart != before.windowStart
+                || after.windowHours != before.windowHours) {
+            context.sendBroadcast(new Intent(Config.ACTION_CONFIG_CHANGED).setPackage("android"));
+            if (after.learned) {
+                DiagnosticLog.i(TAG, "Idle learning ready: window=" + after.windowStart
+                        + " length=" + after.windowHours + "h samples=" + after.samples);
+            }
+        }
+        Bundle out = new Bundle();
+        out.putString(OUT_STATUS, STATUS_OK);
+        return out;
+    }
+
+    private synchronized Bundle tripBetaIdle(Bundle input) {
+        Context context = getContext();
+        SharedPreferences prefs = context.getSharedPreferences(
+                Config.PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit()
+                .putBoolean(Config.KEY_BETA_IDLE_ENABLED, false)
+                .putBoolean(Config.KEY_BETA_IDLE_CLASSIFY, false)
+                .commit();
+        String reason = input != null ? input.getString("reason", "") : "";
+        DiagnosticLog.w(TAG, "Idle batching auto-disabled and fell back to real-time scheduling"
+                + (reason.isEmpty() ? "" : ": " + reason));
+        context.sendBroadcast(new Intent(Config.ACTION_CONFIG_CHANGED).setPackage("android"));
+        Bundle out = new Bundle();
+        out.putString(OUT_STATUS, STATUS_OK);
+        return out;
+    }
+
+    private synchronized Bundle resetIdleLearning() {
+        Context context = getContext();
+        SharedPreferences prefs = context.getSharedPreferences(
+                Config.PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit()
+                .remove(Config.KEY_BETA_IDLE_BUCKETS)
+                .remove(Config.KEY_BETA_IDLE_SAMPLE_COUNT)
+                .remove(Config.KEY_BETA_IDLE_FIRST_AT)
+                .putBoolean(Config.KEY_BETA_IDLE_ENABLED, Config.DEFAULT_BETA_IDLE_ENABLED)
+                .putBoolean(Config.KEY_BETA_IDLE_CLASSIFY, Config.DEFAULT_BETA_IDLE_CLASSIFY)
+                .putBoolean(Config.KEY_BETA_IDLE_KEYWORDS_ENABLED, Config.DEFAULT_BETA_IDLE_KEYWORDS_ENABLED)
+                .remove(Config.KEY_BETA_IDLE_KEYWORDS)
+                .putInt(Config.KEY_BETA_IDLE_MAX_WAIT_HOURS, Config.DEFAULT_BETA_IDLE_MAX_WAIT_HOURS)
+                .putInt(Config.KEY_BETA_IDLE_MAX_BACKLOG, Config.DEFAULT_BETA_IDLE_MAX_BACKLOG)
+                .commit();
+        context.sendBroadcast(new Intent(Config.ACTION_CONFIG_CHANGED).setPackage("android"));
+        Bundle out = getConfig();
+        out.putString(OUT_STATUS, STATUS_OK);
+        return out;
     }
 
     /**
@@ -603,6 +787,29 @@ public final class InferenceProvider extends ContentProvider {
         out.putFloat(Config.KEY_API_TEMPERATURE, api.settings().temperature);
         out.putBoolean(Config.KEY_API_NO_THINK, api.settings().noThink);
         out.putLong(Config.KEY_SUMMARY_REVISION, api.revision());
+        IdleLearning idleLearning = readIdleLearning(prefs, System.currentTimeMillis());
+        out.putBoolean(Config.KEY_BETA_IDLE_ENABLED, prefs.getBoolean(
+                Config.KEY_BETA_IDLE_ENABLED, Config.DEFAULT_BETA_IDLE_ENABLED));
+        out.putBoolean(Config.KEY_BETA_IDLE_CLASSIFY, prefs.getBoolean(
+                Config.KEY_BETA_IDLE_CLASSIFY, Config.DEFAULT_BETA_IDLE_CLASSIFY));
+        out.putBoolean(Config.KEY_BETA_IDLE_KEYWORDS_ENABLED, prefs.getBoolean(
+                Config.KEY_BETA_IDLE_KEYWORDS_ENABLED, Config.DEFAULT_BETA_IDLE_KEYWORDS_ENABLED));
+        out.putString(Config.KEY_BETA_IDLE_KEYWORDS, prefs.contains(Config.KEY_BETA_IDLE_KEYWORDS)
+                ? prefs.getString(Config.KEY_BETA_IDLE_KEYWORDS, "")
+                : Config.DEFAULT_BETA_IDLE_KEYWORDS);
+        out.putInt(Config.KEY_BETA_IDLE_MAX_WAIT_HOURS, IdleSchedule.sanitizeMaxWaitHours(
+                prefs.getInt(Config.KEY_BETA_IDLE_MAX_WAIT_HOURS, Config.DEFAULT_BETA_IDLE_MAX_WAIT_HOURS)));
+        out.putInt(Config.KEY_BETA_IDLE_MAX_BACKLOG, IdleSchedule.sanitizeMaxBacklog(
+                prefs.getInt(Config.KEY_BETA_IDLE_MAX_BACKLOG, Config.DEFAULT_BETA_IDLE_MAX_BACKLOG)));
+        out.putBoolean(Config.KEY_BETA_IDLE_LEARNED, idleLearning.learned);
+        out.putInt(Config.KEY_BETA_IDLE_WINDOW_START, idleLearning.learned ? idleLearning.windowStart : -1);
+        out.putInt(Config.KEY_BETA_IDLE_WINDOW_HOURS, idleLearning.learned ? idleLearning.windowHours : 0);
+        out.putInt(Config.KEY_BETA_IDLE_PROGRESS_HOURS, idleLearning.progressHours);
+        out.putInt(Config.KEY_BETA_IDLE_SAMPLE_COUNT, idleLearning.samples);
+        out.putInt(Config.KEY_BETA_IDLE_EFFECTIVE_WAIT,
+                IdleSchedule.autoMaxWaitHours(idleLearning.windowHours));
+        out.putInt(Config.KEY_BETA_IDLE_EFFECTIVE_BACKLOG, IdleSchedule.autoMaxBacklog(
+                idleLearning.samples, idleLearning.firstAt, System.currentTimeMillis()));
         out.putBoolean(Config.KEY_LOCAL_MODEL_RUNNING, localModelReady);
         out.putBoolean(Config.KEY_SYSTEM_HOOK_ACTIVE, mLastSystemServerContactMs > 0L);
         out.putInt(Config.KEY_SYSTEM_HOOK_VERSION_CODE, mSystemHookVersionCode);
@@ -681,6 +888,46 @@ public final class InferenceProvider extends ContentProvider {
         }
         if (input.containsKey(Config.KEY_REDUCE_ENABLED)) {
             editor.putBoolean(Config.KEY_REDUCE_ENABLED, input.getBoolean(Config.KEY_REDUCE_ENABLED));
+            changed = true;
+            notifySystem = true;
+        }
+        if (input.containsKey(Config.KEY_BETA_IDLE_ENABLED)) {
+            editor.putBoolean(Config.KEY_BETA_IDLE_ENABLED,
+                    input.getBoolean(Config.KEY_BETA_IDLE_ENABLED, Config.DEFAULT_BETA_IDLE_ENABLED));
+            changed = true;
+            notifySystem = true;
+        }
+        if (input.containsKey(Config.KEY_BETA_IDLE_CLASSIFY)) {
+            editor.putBoolean(Config.KEY_BETA_IDLE_CLASSIFY,
+                    input.getBoolean(Config.KEY_BETA_IDLE_CLASSIFY, Config.DEFAULT_BETA_IDLE_CLASSIFY));
+            changed = true;
+            notifySystem = true;
+        }
+        if (input.containsKey(Config.KEY_BETA_IDLE_KEYWORDS_ENABLED)) {
+            editor.putBoolean(Config.KEY_BETA_IDLE_KEYWORDS_ENABLED, input.getBoolean(
+                    Config.KEY_BETA_IDLE_KEYWORDS_ENABLED, Config.DEFAULT_BETA_IDLE_KEYWORDS_ENABLED));
+            changed = true;
+            notifySystem = true;
+        }
+        if (input.containsKey(Config.KEY_BETA_IDLE_KEYWORDS)) {
+            String rawKeywords = input.getString(Config.KEY_BETA_IDLE_KEYWORDS, "");
+            String normalized = IdleSchedule.normalizeKeywords(rawKeywords);
+            if (normalized.length() > IdleSchedule.MAX_KEYWORDS_CHARS) {
+                return error("too many keywords");
+            }
+            editor.putString(Config.KEY_BETA_IDLE_KEYWORDS, normalized);
+            changed = true;
+            notifySystem = true;
+        }
+        if (input.containsKey(Config.KEY_BETA_IDLE_MAX_WAIT_HOURS)) {
+            editor.putInt(Config.KEY_BETA_IDLE_MAX_WAIT_HOURS, IdleSchedule.sanitizeMaxWaitHours(
+                    input.getInt(Config.KEY_BETA_IDLE_MAX_WAIT_HOURS, Config.DEFAULT_BETA_IDLE_MAX_WAIT_HOURS)));
+            changed = true;
+            notifySystem = true;
+        }
+        if (input.containsKey(Config.KEY_BETA_IDLE_MAX_BACKLOG)) {
+            editor.putInt(Config.KEY_BETA_IDLE_MAX_BACKLOG, IdleSchedule.sanitizeMaxBacklog(
+                    input.getInt(Config.KEY_BETA_IDLE_MAX_BACKLOG, Config.DEFAULT_BETA_IDLE_MAX_BACKLOG)));
             changed = true;
             notifySystem = true;
         }

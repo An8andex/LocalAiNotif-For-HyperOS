@@ -18,7 +18,10 @@ import android.service.notification.StatusBarNotification;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.time.LocalDateTime;
+import java.time.ZonedDateTime;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -101,6 +104,27 @@ final class NotificationSummaries {
     private boolean promotionEnabled;
     private boolean modelReady;
     private boolean classificationReady;
+    // Beta idle-window batching state. All diagnostics/state stays on the notification handler.
+    private boolean betaIdleEnabled;
+    private boolean betaIdleLearned;
+    private boolean betaIdleClassify;
+    private boolean betaIdleKeywordsEnabled = true;
+    private List<String> betaIdleKeywords = List.of();
+    private int betaIdleWindowStart = -1;
+    private int betaIdleWindowHours = 0;
+    private int betaIdleMaxWaitHours;
+    private int betaIdleMaxBacklog;
+    private int betaIdleAutoWaitHours = IdleSchedule.DEFAULT_AUTO_MAX_WAIT_HOURS;
+    private int betaIdleAutoMaxBacklog = IdleSchedule.DEFAULT_AUTO_MAX_BACKLOG;
+    private long betaIdlePendingSince = -1L;
+    private int betaIdlePendingGroups;
+    private int betaIdleFailureStreak;
+    private long betaIdleLastFlushMs;
+    private final Set<String> betaIdleSeenKeys = new HashSet<>();
+    private final int[] betaIdlePendingActivity = new int[IdleSchedule.BUCKETS];
+    private final Runnable betaIdleWake = () -> {
+        if (!disposed) refresh();
+    };
     private final SummaryScheduler scheduler;
     private final PriorityGroups priorityGroups;
     private final ReduceInterruptionsController reduceController;
@@ -595,6 +619,7 @@ final class NotificationSummaries {
             promotionEnabled = filter;
             if (!filter) clearPromotions();
         }
+        refreshBetaIdleState(currentSettings);
         scheduler.refresh();
     }
 
@@ -910,6 +935,7 @@ final class NotificationSummaries {
             if (priorityGroups != null) priorityGroups.reconcile(priorityRecords, priorityEnabled);
         }
         for (Entry entry : snapshot) entry.prepareFingerprint();
+        recordBetaIdleActivity(snapshot);
         Map<String, List<Entry>> groups = new LinkedHashMap<>();
         Map<String, Entry> summaries = new HashMap<>();
         Map<String, List<Entry>> priorityMembers = new HashMap<>();
@@ -1082,6 +1108,7 @@ final class NotificationSummaries {
         Entry requested = null;
         String body = "";
         long generation;
+        int heldRecapCount = 0;
         synchronized (lock) {
             if (listRevision.get() != revision) return;
             boolean resetRecaps = clearTranslatedRecaps
@@ -1123,13 +1150,22 @@ final class NotificationSummaries {
                         PriorityNotification.notifyUpdated(listeners, notifyPosted, entry.record, entry.sbn);
                     }
                 }
+                if (qualifies && betaIdleHolds(false)
+                        && !betaIdleKeywordHit(entry.title, entry.text)) {
+                    heldRecapCount++;
+                    continue;
+                }
                 if (!qualifies || !allowNewRecap || recapInFlight || !entry.visible
                         || recapAttempts.get(key) == entry.record
                         || (next != null && next.sbn.getPostTime() > entry.sbn.getPostTime())) continue;
                 next = entry;
                 nextBody = entryBody;
             }
-            if (next == null) return;
+            if (next == null) {
+                if (heldRecapCount > 0) noteBetaIdlePending(heldRecapCount);
+                return;
+            }
+            if (heldRecapCount > 0) noteBetaIdlePending(heldRecapCount);
             requested = next;
             body = nextBody;
             generation = recapGeneration;
@@ -1289,16 +1325,200 @@ final class NotificationSummaries {
         return count;
     }
 
+    private boolean betaIdleActive() {
+        return betaIdleEnabled && betaIdleLearned
+                && betaIdleWindowStart >= 0 && betaIdleWindowHours > 0;
+    }
+
+    private boolean betaIdleWindowOpen() {
+        return betaIdleActive() && IdleSchedule.inWindow(betaIdleWindowStart,
+                betaIdleWindowHours, ZonedDateTime.now().getHour());
+    }
+
+    private int effectiveBetaIdleMaxWaitHours() {
+        int hours = betaIdleMaxWaitHours > 0 ? betaIdleMaxWaitHours : betaIdleAutoWaitHours;
+        return Math.max(1, hours);
+    }
+
+    private int effectiveBetaIdleMaxBacklog() {
+        return betaIdleMaxBacklog > 0 ? betaIdleMaxBacklog : betaIdleAutoMaxBacklog;
+    }
+
+    private boolean betaIdleHolds(boolean classifyPhase) {
+        if (!betaIdleActive()) return false;
+        if (classifyPhase && !betaIdleClassify) return false;
+        if (betaIdleWindowOpen()) return false;
+        if (betaIdlePendingSince >= 0) {
+            long elapsed = SystemClock.elapsedRealtime() - betaIdlePendingSince;
+            if (elapsed >= effectiveBetaIdleMaxWaitHours() * 3_600_000L) return false;
+            if (betaIdlePendingGroups >= effectiveBetaIdleMaxBacklog()) return false;
+        }
+        return true;
+    }
+
+    private boolean betaIdleKeywordHit(String title, String text) {
+        return betaIdleKeywordsEnabled && !betaIdleKeywords.isEmpty()
+                && IdleSchedule.matchesKeyword(title, text, betaIdleKeywords);
+    }
+
+    private boolean betaIdleKeywordHit(Batch batch) {
+        if (!betaIdleKeywordsEnabled || betaIdleKeywords.isEmpty()) return false;
+        for (Entry child : batch.children) {
+            if (IdleSchedule.matchesKeyword(child.title, child.text, betaIdleKeywords)) return true;
+        }
+        return false;
+    }
+
+    private boolean betaIdleShouldDeferSummary(Batch batch) {
+        return batch != null && batch.summary != null && !batch.priorityGroup
+                && !betaIdleKeywordHit(batch) && betaIdleHolds(false);
+    }
+
+    private void noteBetaIdlePending(int groups) {
+        if (!betaIdleActive()) return;
+        long now = SystemClock.elapsedRealtime();
+        if (betaIdlePendingSince < 0) betaIdlePendingSince = now;
+        betaIdlePendingGroups = Math.max(betaIdlePendingGroups, Math.max(1, groups));
+        long elapsed = Math.max(0L, now - betaIdlePendingSince);
+        long deadlineDelay = Math.max(1_000L,
+                effectiveBetaIdleMaxWaitHours() * 3_600_000L - elapsed);
+        long windowDelay = IdleSchedule.millisUntilWindowStart(betaIdleWindowStart,
+                betaIdleWindowHours, ZonedDateTime.now());
+        long delay = Math.max(1_000L, Math.min(deadlineDelay, windowDelay));
+        handler.removeCallbacks(betaIdleWake);
+        handler.postDelayed(betaIdleWake, delay);
+    }
+
+    private void clearBetaIdlePending() {
+        if (betaIdlePendingSince < 0 && betaIdlePendingGroups == 0) return;
+        betaIdlePendingSince = -1L;
+        betaIdlePendingGroups = 0;
+        handler.removeCallbacks(betaIdleWake);
+    }
+
+    private void refreshBetaIdleState(Bundle settings) {
+        if (settings == null) settings = new Bundle();
+        boolean enabled = settings.getBoolean(Config.KEY_BETA_IDLE_ENABLED,
+                Config.DEFAULT_BETA_IDLE_ENABLED);
+        boolean learned = settings.getBoolean(Config.KEY_BETA_IDLE_LEARNED, false);
+        int start = settings.getInt(Config.KEY_BETA_IDLE_WINDOW_START, -1);
+        int hours = settings.getInt(Config.KEY_BETA_IDLE_WINDOW_HOURS, 0);
+        betaIdleEnabled = enabled;
+        betaIdleLearned = learned;
+        betaIdleClassify = settings.getBoolean(Config.KEY_BETA_IDLE_CLASSIFY,
+                Config.DEFAULT_BETA_IDLE_CLASSIFY);
+        betaIdleKeywordsEnabled = settings.getBoolean(Config.KEY_BETA_IDLE_KEYWORDS_ENABLED,
+                Config.DEFAULT_BETA_IDLE_KEYWORDS_ENABLED);
+        betaIdleKeywords = IdleSchedule.parseKeywords(
+                settings.getString(Config.KEY_BETA_IDLE_KEYWORDS, ""));
+        betaIdleWindowStart = start;
+        betaIdleWindowHours = hours;
+        betaIdleMaxWaitHours = IdleSchedule.sanitizeMaxWaitHours(settings.getInt(
+                Config.KEY_BETA_IDLE_MAX_WAIT_HOURS, Config.DEFAULT_BETA_IDLE_MAX_WAIT_HOURS));
+        betaIdleMaxBacklog = IdleSchedule.sanitizeMaxBacklog(settings.getInt(
+                Config.KEY_BETA_IDLE_MAX_BACKLOG, Config.DEFAULT_BETA_IDLE_MAX_BACKLOG));
+        betaIdleAutoWaitHours = settings.getInt(Config.KEY_BETA_IDLE_EFFECTIVE_WAIT,
+                IdleSchedule.autoMaxWaitHours(hours));
+        betaIdleAutoMaxBacklog = Math.max(1, settings.getInt(Config.KEY_BETA_IDLE_EFFECTIVE_BACKLOG,
+                IdleSchedule.DEFAULT_AUTO_MAX_BACKLOG));
+        if (!betaIdleActive()) {
+            betaIdleFailureStreak = 0;
+            clearBetaIdlePending();
+        }
+    }
+
+    private void recordBetaIdleActivity(List<Entry> snapshot) {
+        if (!betaIdleEnabled || snapshot == null) return;
+        int hour = LocalDateTime.now().getHour();
+        HashSet<String> current = new HashSet<>();
+        for (Entry entry : snapshot) {
+            String key = entry.sbn.getKey();
+            current.add(key);
+            if (betaIdleSeenKeys.add(key) && betaIdlePendingActivity[hour] < 1000) {
+                betaIdlePendingActivity[hour]++;
+            }
+        }
+        betaIdleSeenKeys.retainAll(current);
+        long now = SystemClock.elapsedRealtime();
+        if (betaIdleLastFlushMs == 0L) betaIdleLastFlushMs = now;
+        if (now - betaIdleLastFlushMs >= 600_000L) flushBetaIdleActivity();
+    }
+
+    private void flushBetaIdleActivity() {
+        if (!betaIdleEnabled) return;
+        int[] counts = betaIdlePendingActivity.clone();
+        boolean any = false;
+        for (int value : counts) {
+            if (value > 0) {
+                any = true;
+                break;
+            }
+        }
+        betaIdleLastFlushMs = SystemClock.elapsedRealtime();
+        if (!any) return;
+        Arrays.fill(betaIdlePendingActivity, 0);
+        submitWork(() -> {
+            try {
+                Bundle input = new Bundle();
+                input.putIntArray("counts", counts);
+                ModuleMain.callProvider(context, Config.METHOD_REPORT_IDLE_ACTIVITY, input);
+            } catch (Throwable t) {
+                DiagnosticLog.w(TAG, "Could not report idle activity", t);
+            }
+        });
+    }
+
+    private void tripBetaIdle(String reason) {
+        if (!betaIdleEnabled) return;
+        betaIdleEnabled = false;
+        betaIdleClassify = false;
+        betaIdleFailureStreak = 0;
+        clearBetaIdlePending();
+        DiagnosticLog.w(TAG, "Idle batching circuit breaker tripped (" + reason
+                + "); falling back to real-time scheduling");
+        submitWork(() -> {
+            Bundle input = new Bundle();
+            input.putString("reason", reason);
+            ModuleMain.callProvider(context, Config.METHOD_BETA_IDLE_TRIP, input);
+        });
+    }
+
     private Runnable prepareDispatch(int threshold) {
         try {
             Bundle settings = settings();
             List<Batch> batches = collect(settings);
+            boolean windowOpen = betaIdleWindowOpen();
+            boolean summaryHold = betaIdleActive() && !windowOpen;
+            boolean classifyHold = summaryHold && betaIdleClassify
+                    && !(reduceController != null && reduceController.hasPendingNotifications());
+            List<Batch> dispatchable = new ArrayList<>();
             int count = 0;
+            int held = 0;
             for (Batch batch : batches) {
-                count += unsent(batch);
-                if (count >= threshold) {
-                    return () -> dispatch(batches);
+                int pending = unsent(batch);
+                if (pending == 0) continue;
+                boolean hit = summaryHold && betaIdleKeywordHit(batch);
+                boolean summaryNeeded = batch.summary != null && !cachedGroups.containsKey(batch.id);
+                boolean holdingClassify = classifyHold && !hit && !batch.priorityGroup
+                        && !batch.toClassify.isEmpty();
+                boolean holdingSummaryOnly = !holdingClassify && summaryHold && !hit
+                        && !batch.priorityGroup && summaryNeeded && batch.toClassify.isEmpty();
+                if (holdingClassify || holdingSummaryOnly) {
+                    held++;
+                    continue;
                 }
+                if (summaryHold && !hit && !batch.priorityGroup && summaryNeeded) {
+                    // Classification runs now; request() defers only the summary call.
+                    held++;
+                }
+                dispatchable.add(batch);
+                count += pending;
+            }
+            if (held > 0) noteBetaIdlePending(held);
+            else clearBetaIdlePending();
+            if (count >= threshold) {
+                List<Batch> snapshot = new ArrayList<>(dispatchable);
+                return () -> dispatch(snapshot);
             }
         } catch (Exception e) {
             DiagnosticLog.e(TAG, "Failed to collect active notifications", e);
@@ -1319,8 +1539,9 @@ final class NotificationSummaries {
                     classificationInFlight.add(entry.classificationToken);
                 }
                 boolean needsSummary = batch.summary != null && !cachedGroups.containsKey(batch.id);
+                boolean deferSummary = needsSummary && betaIdleShouldDeferSummary(batch);
                 long generation = summaryGeneration;
-                submitWork(() -> request(batch, needsSummary, generation));
+                submitWork(() -> request(batch, needsSummary, deferSummary, generation));
             }
         } catch (Exception e) {
             DiagnosticLog.e(TAG, "Failed to dispatch summaries", e);
@@ -1405,6 +1626,11 @@ final class NotificationSummaries {
             return;
         }
         PriorityDecision cached = priorityDecisions.get(key);
+        if (!betaIdleKeywordHit(entry.title, entry.text) && !reduce
+                && betaIdleHolds(true)) {
+            noteBetaIdlePending(1);
+            return;
+        }
         if (cached != null && cached.matches(entry.fingerprint, notification.getChannelId())) {
             if (checkPromotion) {
                 try {
@@ -1522,8 +1748,8 @@ final class NotificationSummaries {
         refresh();
     }
 
-    private void request(Batch batch, boolean needsSummary, long generation) {
-        if (needsSummary) {
+    private void request(Batch batch, boolean needsSummary, boolean deferSummary, long generation) {
+        if (needsSummary && !deferSummary) {
             markSummarizing(batch);
         }
         Bundle reply = null;
@@ -1557,7 +1783,7 @@ final class NotificationSummaries {
                     && priorityEnabled && containsImportantVip(classes);
             // 对齐 iOS 语义:单条通知不摘要、原文完整显示;只有成组批次才请求组摘要。
             // 分类照常执行(单条噪音治理仍然生效),单条时 reply 为 null,finish() 只走静默路径。
-            if (!disposed && needsSummary && !skipGroupSummaryForNewVip) {
+            if (!disposed && needsSummary && !skipGroupSummaryForNewVip && !deferSummary) {
                 try {
                     Bundle input = new Bundle();
                     ArrayList<String> messages = new ArrayList<>();
@@ -1584,7 +1810,7 @@ final class NotificationSummaries {
             }
         } finally {
             Bundle result = reply;
-            boolean skippedSummary = skipGroupSummaryForNewVip;
+            boolean skippedSummary = skipGroupSummaryForNewVip || deferSummary;
             boolean finalClassifyTransient = classifyTransientFailure;
             boolean finalSummaryTransient = summaryTransientFailure;
             postResult(() -> finish(batch, result, skippedSummary,
@@ -1710,6 +1936,13 @@ final class NotificationSummaries {
             clearSummarizing(requested);
             refresh();
             return;
+        }
+        if (betaIdleActive() && !skippedSummary) {
+            if (classifyTransientFailure || summaryTransientFailure) {
+                if (++betaIdleFailureStreak >= 3) tripBetaIdle("repeated inference failures");
+            } else {
+                betaIdleFailureStreak = 0;
+            }
         }
         String summary = reply != null && "0".equals(reply.getString("status"))
                 ? reply.getString("group_summary", "") : "";
