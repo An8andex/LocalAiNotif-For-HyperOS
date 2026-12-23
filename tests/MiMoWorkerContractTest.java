@@ -126,7 +126,7 @@ public final class MiMoWorkerContractTest {
                         && MiMoWorker.buildF1Instruction("只输出 JSON").contains("待处理数据"));
         String f1ClassifierRules = MiMoWorker.buildF1Instruction(Classifier.SYSTEM_PROMPT);
         require("the production F1 classifier includes a JSON example within the instruction limit",
-                f1ClassifierRules.contains("{\"items\":[{\"id\":\"1\",\"class\":\"important\",\"vip\":true}]}")
+                f1ClassifierRules.contains("{\"items\":[{\"id\":\"1\",\"class\":\"important\",\"vip\":true,\"fx\":\"alert\",\"glow\":\"crimson-2\"}]}")
                         && f1ClassifierRules.length() <= F1CreationClient.MAX_INSTRUCTION_CHARS);
         require("numeric and input-labelled IDs identify the same notification",
                 Classifier.idToIndex(1, 2) == 0 && Classifier.idToIndex("2", 2) == 1

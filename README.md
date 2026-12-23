@@ -17,7 +17,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 下载与安装
 
-当前测试版 **`2.8.5beta1`**（`versionCode 62`，包名 `io.github.an8andex.hyperdigest`），基于 2.8.4，已同步上游 `v2.3.5`。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
+当前测试版 **`2.8.5beta2`**（`versionCode 63`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.5`。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
 
 1. 目标环境为 **HyperOS 4 / Android 17 / ARM64**，使用支持 `libxposed` API 102 的 LSPosed。其他版本兼容性待验证。
 2. 在 LSPosed 中启用模块，勾选系统框架、系统界面、通知管理、设置与模块自身作用域；使用 MiMo 时再勾选小米 AI 服务（`com.xiaomi.aiservice`）。 [作用域列表](META-INF/xposed/scope.list)
@@ -47,6 +47,8 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 近期更新
 
+- **2.8.5beta2 AI 自适应光效（默认开启）**：本地模型在分类时为每条通知推理 `fx`（alert / soft / sweep / pulse / calm）与 `glow`（颜色与白光数量）。颜色可选 crimson、amber、rose、cyan、violet、emerald，普通通知 1～3 个白色光头，汇总通知 4～6 个；渲染器按模型选择加通知唯一种子动态生成渐变与扫光，不再使用固定模板。重要通知可先闪红光、推广通知弱光一闪，随后转为正常融合光效；普通通知只播放一次性特效后保留静态融合描边。开关在「更多设置 → 通用 → AI 自适应光效」。
+- **2.8.5beta2 消息汇总（Beta）**：入口「更多设置 → 通用 → 消息汇总（Beta）」。在内存缓存通知（最近 200 条、每条 300 字），按每日固定时间（默认 21:00，最多 4 个 HH:mm）用本地模型生成一条汇总，由模块发出通知，带专属华丽光效（多白光、宽外晕、起始闪光）并进入重要通知区。可开关包含推广消息（默认关），支持「立即生成一次」、通知权限提示与状态显示。普通通知级渠道（不悬浮）。
 - **2.8.5beta1 空闲时段批处理（Beta）**：在「更多设置 → 通用 → 空闲时段批处理（Beta）」新增测试功能。开启后按小时统计通知数量自动学习安静时段（满 48 小时且样本 ≥ 100 条后自动启用），学习进度与 24 小时活跃度柱状图可直接查看；启用后窗口外的摘要/概括（及可选的分类）延后到窗口内集中处理，减少模型冷启动。
   - 分类批处理独立开关，默认关闭；开启「减少干扰」时自动退回实时分类。
   - 关键词立即触发（默认含验证码、取件码、快递、医院、银行、支付等，可编辑最多 50 条），命中后跳过等待立即处理。

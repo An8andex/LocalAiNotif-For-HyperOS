@@ -126,6 +126,40 @@ final class NotificationSummaries {
         if (!disposed) refresh();
     };
     private final SummaryScheduler scheduler;
+    // Fixed-time message digest (Beta). Cache lives only in system_server memory.
+    private static final int DIGEST_MAX_CACHE = 200;
+    private static final int DIGEST_MAX_ITEMS = 50;
+    private static final int DIGEST_TEXT_CLIP = 300;
+    private boolean digestEnabled;
+    private boolean digestIncludePromotions;
+    private List<Integer> digestTimes = List.of();
+    private boolean digestInFlight;
+    private final Map<String, DigestItem> digestItems = new LinkedHashMap<>();
+    private final Map<String, String> appLabelCache = new HashMap<>();
+    private final DigestScheduler digestScheduler;
+
+    private static final class DigestItem {
+        final String key;
+        final String packageName;
+        final String appLabel;
+        final String title;
+        final String text;
+        final long postTime;
+        final boolean important;
+        final boolean promotion;
+
+        DigestItem(String key, String packageName, String appLabel, String title, String text,
+                long postTime, boolean important, boolean promotion) {
+            this.key = key;
+            this.packageName = packageName;
+            this.appLabel = appLabel;
+            this.title = title;
+            this.text = text;
+            this.postTime = postTime;
+            this.important = important;
+            this.promotion = promotion;
+        }
+    }
     private final PriorityGroups priorityGroups;
     private final ReduceInterruptionsController reduceController;
     private final String frameworkSummary;
@@ -212,6 +246,7 @@ final class NotificationSummaries {
                 this::onAsyncConfigUpdated);
         this.config.setOnFailure(this::warmProviderProcess);
         scheduler = new SummaryScheduler(context, handler, this.config, this::prepareDispatch);
+        digestScheduler = new DigestScheduler(context, handler, this::onDigestAlarm);
         // Restore before a broadcast or the first config fetch can trigger a scan.
         if (restoredState != null) restoreHotReloadState(restoredState);
         wakeInferenceProcess();
@@ -221,6 +256,7 @@ final class NotificationSummaries {
         filter.addAction(android.content.Intent.ACTION_USER_UNLOCKED);
         filter.addAction(Config.ACTION_CONFIG_CHANGED);
         filter.addAction(Config.ACTION_PING_SYSTEM_HOOK);
+        filter.addAction(Config.ACTION_DIGEST_NOW);
         BroadcastReceiver systemReceiver = new android.content.BroadcastReceiver() {
             @Override
             public void onReceive(Context context, android.content.Intent intent) {
@@ -228,6 +264,9 @@ final class NotificationSummaries {
                 String action = intent.getAction();
                 if (Config.ACTION_PING_SYSTEM_HOOK.equals(action)) {
                     reportHookActiveAsync();
+                } else if (Config.ACTION_DIGEST_NOW.equals(action)) {
+                    NotificationSummaries.this.config.refresh();
+                    triggerDigestNow();
                 } else if (Config.ACTION_CONFIG_CHANGED.equals(action)
                         || Intent.ACTION_USER_UNLOCKED.equals(action)) {
                     NotificationSummaries.this.config.refresh();
@@ -479,6 +518,10 @@ final class NotificationSummaries {
             scheduler.shutdown();
         } catch (Throwable ignored) {
         }
+        try {
+            digestScheduler.shutdown();
+        } catch (Throwable ignored) {
+        }
         if (reduceController != null) {
             try {
                 reduceController.shutdown();
@@ -620,6 +663,7 @@ final class NotificationSummaries {
             if (!filter) clearPromotions();
         }
         refreshBetaIdleState(currentSettings);
+        refreshDigestState(currentSettings);
         scheduler.refresh();
     }
 
@@ -923,7 +967,7 @@ final class NotificationSummaries {
             revision = listRevision.get();
             for (Object record : (List<?>) records.get(service)) {
                 StatusBarNotification sbn = (StatusBarNotification) getSbn.invoke(record);
-                if (isSummaryProbe(sbn)) continue;
+                if (isSummaryProbe(sbn) || isOwnNotification(sbn)) continue;
                 activeKeys.add(sbn.getKey());
                 boolean eligible = isPriorityEligible(sbn, settings);
                 if (eligible) GroupSummaryData.rememberOriginal(sbn.getNotification());
@@ -936,6 +980,7 @@ final class NotificationSummaries {
         }
         for (Entry entry : snapshot) entry.prepareFingerprint();
         recordBetaIdleActivity(snapshot);
+        captureDigestItems(snapshot);
         Map<String, List<Entry>> groups = new LinkedHashMap<>();
         Map<String, Entry> summaries = new HashMap<>();
         Map<String, List<Entry>> priorityMembers = new HashMap<>();
@@ -1483,6 +1528,173 @@ final class NotificationSummaries {
         });
     }
 
+    private boolean isOwnNotification(StatusBarNotification sbn) {
+        return sbn != null && context != null && context.getPackageName().equals(sbn.getPackageName());
+    }
+
+    private static String listAt(ArrayList<String> list, int index) {
+        return list != null && index >= 0 && index < list.size() ? list.get(index) : null;
+    }
+
+    /**
+     * Writes the model-chosen effect onto the notification so SystemUI's card renderer can play
+     * it once. Only active while the AI adaptive glow switch is on.
+     */
+    private boolean applyEffectExtras(StatusBarNotification sbn, String modelFx, String modelGlow,
+            boolean important, boolean promotion) {
+        Bundle current = settings();
+        boolean adaptive = current == null || current.getBoolean(
+                Config.KEY_AI_GLOW_ENABLED, Config.DEFAULT_AI_GLOW_ENABLED);
+        if (!adaptive || sbn == null) return false;
+        Notification notification = sbn.getNotification();
+        if (notification.extras == null) notification.extras = new Bundle();
+        Bundle extras = notification.extras;
+        NotificationEffect.Spec spec = NotificationEffect.resolve(sbn.getKey(), sbn.getPostTime(),
+                modelFx, modelGlow, important, promotion, false);
+        long now = SystemClock.elapsedRealtime();
+        extras.putString(NotificationEffect.EXTRA_FX, spec.fx());
+        extras.putString(NotificationEffect.EXTRA_GLOW,
+                NotificationEffect.encodeGlow(spec.palette(), spec.lights()));
+        extras.putLong(NotificationEffect.EXTRA_FX_ID, now);
+        extras.putLong(NotificationEffect.EXTRA_FX_AT, now);
+        return true;
+    }
+
+    private void refreshDigestState(Bundle settings) {
+        if (settings == null) settings = new Bundle();
+        boolean enabled = settings.getBoolean(Config.KEY_DIGEST_ENABLED, Config.DEFAULT_DIGEST_ENABLED);
+        boolean includePromotions = settings.getBoolean(Config.KEY_DIGEST_INCLUDE_PROMOTIONS,
+                Config.DEFAULT_DIGEST_INCLUDE_PROMOTIONS);
+        List<Integer> times = DigestSchedule.parseTimes(settings.getString(
+                Config.KEY_DIGEST_TIMES, Config.DEFAULT_DIGEST_TIMES));
+        boolean timesChanged = !times.equals(digestTimes);
+        boolean wasEnabled = digestEnabled;
+        digestEnabled = enabled;
+        digestIncludePromotions = includePromotions;
+        digestTimes = times;
+        if (!enabled || times.isEmpty()) {
+            digestScheduler.cancel();
+            digestItems.clear();
+        } else if (!wasEnabled || timesChanged) {
+            scheduleNextDigest();
+        }
+    }
+
+    private void scheduleNextDigest() {
+        if (!digestEnabled || digestTimes.isEmpty()) return;
+        long next = DigestSchedule.nextTriggerAt(digestTimes, System.currentTimeMillis());
+        digestScheduler.schedule(next);
+    }
+
+    private void onDigestAlarm() {
+        if (disposed || !digestEnabled) return;
+        triggerDigestNow();
+        scheduleNextDigest();
+        scheduler.refresh();
+    }
+
+    private void captureDigestItems(List<Entry> snapshot) {
+        if (!digestEnabled || snapshot == null) return;
+        for (Entry entry : snapshot) {
+            StatusBarNotification sbn = entry.sbn;
+            if (isOwnNotification(sbn)) continue;
+            Notification notification = sbn.getNotification();
+            if ((notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0) continue;
+            if ((notification.flags & (Notification.FLAG_ONGOING_EVENT
+                    | Notification.FLAG_FOREGROUND_SERVICE)) != 0) continue;
+            String title = entry.title == null ? "" : entry.title;
+            String text = entry.text == null ? "" : entry.text;
+            if (title.isBlank() && text.isBlank()) continue;
+            boolean important = PriorityNotification.isMarked(sbn);
+            boolean promotion = promotionEnabled && PromotionNotification.isMarked(sbn);
+            if (promotion && !digestIncludePromotions) continue;
+            String key = sbn.getKey();
+            String packageName = sbn.getPackageName();
+            long postTime = sbn.getPostTime();
+            DigestItem existing = digestItems.get(key);
+            if (existing != null && existing.postTime == postTime
+                    && existing.title.equals(title) && existing.text.equals(text)
+                    && existing.important == important && existing.promotion == promotion) continue;
+            String label;
+            if (appLabelCache.containsKey(packageName)) {
+                label = appLabelCache.get(packageName);
+            } else {
+                label = appLabel(packageName);
+                appLabelCache.put(packageName, label);
+            }
+            digestItems.remove(key);
+            digestItems.put(key, new DigestItem(key, packageName, label, title, text,
+                    postTime, important, promotion));
+            while (digestItems.size() > DIGEST_MAX_CACHE) {
+                var iterator = digestItems.entrySet().iterator();
+                if (!iterator.hasNext()) break;
+                iterator.next();
+                iterator.remove();
+            }
+        }
+    }
+
+    private void triggerDigestNow() {
+        if (disposed || !digestEnabled || digestInFlight) return;
+        try {
+            collect(settings());
+        } catch (Exception e) {
+            DiagnosticLog.w(TAG, "Digest collection failed", e);
+        }
+        if (digestItems.isEmpty()) {
+            DiagnosticLog.i(TAG, "Digest skipped: no cached notifications");
+            return;
+        }
+        List<DigestItem> all = new ArrayList<>(digestItems.values());
+        all.sort(java.util.Comparator.comparingLong(item -> item.postTime));
+        if (all.size() > DIGEST_MAX_ITEMS) {
+            all = new ArrayList<>(all.subList(all.size() - DIGEST_MAX_ITEMS, all.size()));
+        }
+        final List<DigestItem> included = new ArrayList<>(all);
+        ArrayList<String> lines = new ArrayList<>(included.size());
+        for (DigestItem item : included) {
+            String label = item.appLabel.isEmpty() ? item.packageName : item.appLabel;
+            lines.add(label + " | " + item.title + " | " + LlmEngine.clip(item.text, DIGEST_TEXT_CLIP));
+        }
+        digestInFlight = true;
+        submitWork(() -> {
+            Bundle reply = null;
+            boolean posted = false;
+            try {
+                Bundle input = new Bundle();
+                input.putStringArrayList("items", lines);
+                input.putInt("totalCount", included.size());
+                reply = ModuleMain.callProvider(context, Config.METHOD_SUMMARIZE_DIGEST, input);
+                if (reply != null && "0".equals(reply.getString("status"))) {
+                    String body = reply.getString("digest_body", "");
+                    if (!body.isBlank()) {
+                        Bundle post = new Bundle();
+                        post.putString("title", reply.getString("digest_title", ""));
+                        post.putString("body", body);
+                        post.putString("fx", reply.getString("digest_fx", NotificationEffect.FX_DIGEST));
+                        post.putString("glow", reply.getString("digest_glow", ""));
+                        post.putInt("count", included.size());
+                        Bundle postReply = ModuleMain.callProvider(context,
+                                Config.METHOD_POST_DIGEST, post);
+                        posted = postReply != null && "0".equals(postReply.getString("status"));
+                    }
+                }
+            } catch (Throwable t) {
+                DiagnosticLog.e(TAG, "Digest generation failed", t);
+            }
+            final boolean finalPosted = posted;
+            postResult(() -> {
+                digestInFlight = false;
+                if (finalPosted) {
+                    for (DigestItem item : included) digestItems.remove(item.key, item);
+                    DiagnosticLog.i(TAG, "Digest posted: " + included.size() + " notification(s)");
+                } else {
+                    DiagnosticLog.w(TAG, "Digest was not posted; cached items kept for the next run");
+                }
+            });
+        });
+    }
+
     private Runnable prepareDispatch(int threshold) {
         try {
             Bundle settings = settings();
@@ -1675,6 +1887,8 @@ final class NotificationSummaries {
         ArrayList<String> classes = ok ? classification.getStringArrayList(PriorityNotification.CLASS_LIST) : null;
         ArrayList<String> vips = ok ? classification.getStringArrayList(PriorityNotification.VIP_LIST) : null;
         ArrayList<String> errors = ok ? classification.getStringArrayList(InferenceProvider.OUT_ERRORS) : null;
+        ArrayList<String> fxs = ok ? classification.getStringArrayList(NotificationEffect.FX_LIST) : null;
+        ArrayList<String> glows = ok ? classification.getStringArrayList(NotificationEffect.GLOW_LIST) : null;
         int count = items.size();
         boolean validShape = ok && classes != null && vips != null && errors != null
                 && classes.size() == count && vips.size() == count && errors.size() == count;
@@ -1713,6 +1927,9 @@ final class NotificationSummaries {
                         boolean changed = PriorityNotification.setMarked(sbn, important);
                         changed |= PromotionNotification.setMarked(sbn, promotionEnabled && promotion
                                 && PromotionNotification.isCandidate(sbn.getNotification()));
+                        changed |= applyEffectExtras(sbn,
+                                listAt(fxs, index), listAt(glows, index),
+                                Classifier.CLASS_IMPORTANT.equals(classes.get(index)), promotion);
                         boolean breakthroughPending = vip && reduceController != null
                                 && reduceController.isPending(key, requested.fingerprint);
                         if (changed && !breakthroughPending) {
@@ -1860,6 +2077,8 @@ final class NotificationSummaries {
         ArrayList<String> classes = classification.getStringArrayList(PriorityNotification.CLASS_LIST);
         ArrayList<String> vips = classification.getStringArrayList(PriorityNotification.VIP_LIST);
         ArrayList<String> errors = classification.getStringArrayList(InferenceProvider.OUT_ERRORS);
+        ArrayList<String> fxs = classification.getStringArrayList(NotificationEffect.FX_LIST);
+        ArrayList<String> glows = classification.getStringArrayList(NotificationEffect.GLOW_LIST);
         int count = items.size();
         if (classes == null || vips == null || errors == null
                 || classes.size() != count || vips.size() != count || errors.size() != count) return;
@@ -1888,6 +2107,9 @@ final class NotificationSummaries {
                             && isPriorityEligible(sbn, currentSettings) && decision.important());
                     changed |= PromotionNotification.setMarked(sbn, promotionEnabled && decision.promotion()
                             && PromotionNotification.isCandidate(sbn.getNotification()));
+                    changed |= applyEffectExtras(sbn,
+                            listAt(fxs, index), listAt(glows, index),
+                            Classifier.CLASS_IMPORTANT.equals(classes.get(index)), decision.promotion());
                     if (changed) {
                         PriorityNotification.notifyUpdated(listeners, notifyPosted, record, sbn);
                     }

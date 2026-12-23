@@ -458,7 +458,8 @@ public final class ModuleMain extends XposedModule {
         return "classify".equals(method)
                 || "summarize".equals(method)
                 || "summarize_group".equals(method)
-                || NotificationRecap.METHOD.equals(method);
+                || NotificationRecap.METHOD.equals(method)
+                || Config.METHOD_SUMMARIZE_DIGEST.equals(method);
     }
 
     private static Bundle callProviderOnceTimed(Context ctx, Uri uri, String method, Bundle input)

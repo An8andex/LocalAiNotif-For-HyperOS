@@ -1,7 +1,10 @@
 package io.github.an8andex.hyperdigest;
 
+import android.app.Notification;
+import android.content.res.Configuration;
 import android.graphics.BlendMode;
 import android.graphics.Canvas;
+import android.os.Bundle;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.animation.ValueAnimator;
@@ -15,6 +18,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.os.SystemClock;
+import android.service.notification.StatusBarNotification;
 import android.util.Log;
 import android.view.View;
 
@@ -70,7 +74,52 @@ final class CardGlowRim {
     private static final float CORE_FLOOR = 0.30f;
     // All accesses are on the SystemUI view thread. Values keep only weak references to views.
     private static final WeakHashMap<View, CardGlowRim> ACTIVE = new WeakHashMap<>();
+    private static final WeakHashMap<View, WeakReference<View>> ROW_OF_BG = new WeakHashMap<>();
     private static volatile Access access;
+
+    private record EffectInfo(NotificationEffect.Spec spec, long fxId, long fxAt) {}
+
+    private static View rowOfBackground(View bg) {
+        if (bg == null) return null;
+        WeakReference<View> cached = ROW_OF_BG.get(bg);
+        if (cached != null && cached.get() != null) return cached.get();
+        View current = bg;
+        for (int depth = 0; depth < 8 && current != null; depth++) {
+            String name = current.getClass().getName();
+            if (name.endsWith("ExpandableNotificationRow")) {
+                ROW_OF_BG.put(bg, new WeakReference<>(current));
+                return current;
+            }
+            if (!(current.getParent() instanceof View parent)) break;
+            current = parent;
+        }
+        return null;
+    }
+
+    private static CardGlowRim maybeCreateEffectRim(View bg) {
+        Access current = access;
+        if (current == null || bg == null) return null;
+        try {
+            View row = rowOfBackground(bg);
+            if (row == null) return null;
+            StatusBarNotification sbn = current.sbnOf(row);
+            if (sbn == null) return null;
+            Bundle extras = sbn.getNotification().extras;
+            if (extras == null) return null;
+            boolean digest = extras.getBoolean(NotificationEffect.EXTRA_DIGEST, false);
+            String fx = extras.getString(NotificationEffect.EXTRA_FX);
+            if (!digest && (!GlowStyle.isAiGlowEnabled() || fx == null)) return null;
+            if (!bg.isShown() || bg.getWidth() <= 0) return null;
+            if (PrioritySectionFrame.isSuppressedBackground(bg)
+                    || PrioritySectionFrame.isForcedVisibleHostBackground(bg)
+                    || PrioritySectionFrame.isNonHostDockedRow(row)) return null;
+            CardGlowRim rim = new CardGlowRim(row, bg);
+            ACTIVE.put(bg, rim);
+            return rim;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
 
     static void install(ModuleMain module, ClassLoader loader) {
         if (access != null) return; // idempotent: a second call would draw every rim twice
@@ -84,7 +133,11 @@ final class CardGlowRim {
                 Object result = chain.proceed();
                 // Nothing may escape into the host's draw pass: an exception here restarts
                 // SystemUI. readFace already degrades internally; this is the outer net.
-                CardGlowRim rim = ACTIVE.get(chain.getThisObject());
+                Object bgObj = chain.getThisObject();
+                CardGlowRim rim = ACTIVE.get(bgObj);
+                if (rim == null && bgObj instanceof View bgView && chain.getArg(0) instanceof Canvas) {
+                    rim = maybeCreateEffectRim(bgView);
+                }
                 if (rim != null && chain.getArg(0) instanceof Canvas canvas) {
                     try {
                         rim.draw(canvas);
@@ -193,6 +246,12 @@ final class CardGlowRim {
     private Binding recap;
     private Face preparedFace;
     private Face paintedFace;
+    private NotificationEffect.Spec currentSpec;
+    private String lastShaderSignature = "";
+    private long lastFxId = Long.MIN_VALUE;
+    private long fxStartUptime = Long.MIN_VALUE;
+    private ValueAnimator introAnimator;
+    private final Paint flashPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private static final long SWEEP_PERIOD_MS = 4_600L;
     private static final long BREATH_PERIOD_MS = 3_000L;
     /** Exponent < 1 dwells on the bright phase, so it reads as breathing rather than a sine wobble. */
@@ -211,6 +270,8 @@ final class CardGlowRim {
         this.row = new WeakReference<>(row);
         this.card = new WeakReference<>(card);
         paint.setStyle(Paint.Style.STROKE);
+        flashPaint.setStyle(Paint.Style.STROKE);
+        flashPaint.setStrokeJoin(Paint.Join.ROUND);
     }
 
     // Frame recording may reuse the child RenderNode when the row's clip animates. Only request
@@ -230,22 +291,34 @@ final class CardGlowRim {
         View owner = row.get();
         View bg = card.get();
         if (owner == null || bg == null) return;
-        Face face = readFace(owner, bg, true);
-        if (face == null) {
-            setAnimating(false);
+        boolean effectOnly = group == null && recap == null;
+        EffectInfo effect = readEffect(owner);
+        if (effectOnly && effect == null) {
+            // The adaptive switch was turned off or the row was recycled without an effect.
+            ACTIVE.remove(bg);
+            stopAnimators();
+            bg.invalidate();
             return;
         }
-        // Ordinary cards never go through Binding.update, so the rim starts its own animation the
-        // first time it actually paints. Visibility is already proven by being inside draw().
-        if (!animating && ValueAnimator.areAnimatorsEnabled()) setAnimating(true);
+        updateEffectTrigger(effect);
+        Face face = readFace(owner, bg, true);
+        if (face == null) {
+            if (!effectOnly) setAnimating(false);
+            return;
+        }
+        // Summary/recap rims keep their continuous sweep. Ordinary notification rims only run a
+        // finite one-shot intro and then rest as a static adaptive rim to avoid idle animators.
+        if (!effectOnly && !animating && ValueAnimator.areAnimatorsEnabled()) setAnimating(true);
 
         float density = face.density;
-        float outerMax = OUTER_DP * density;
+        float outerMax = OUTER_DP * (effectOnly ? 1f : 1f) * density;
         float midMax = MID_DP * density;
         float coreMax = CORE_DP * density;
         float peakMax = PEAK_DP * density;
-        if (!face.equals(paintedFace)) {
+        String signature = currentSpec == null ? "" : NotificationEffect.signature(currentSpec);
+        if (!face.equals(paintedFace) || !signature.equals(lastShaderSignature)) {
             paintedFace = face;
+            lastShaderSignature = signature;
             setPath(outer, CardGlowGeometry.inside(face.bounds, face.topRadius, face.bottomRadius, outerMax));
             setPath(mid, CardGlowGeometry.inside(face.bounds, face.topRadius, face.bottomRadius, midMax));
             setPath(edge, CardGlowGeometry.inside(face.bounds, face.topRadius, face.bottomRadius, coreMax));
@@ -253,15 +326,24 @@ final class CardGlowRim {
             var bounds = face.bounds;
             sweepCenterX = (bounds.left() + bounds.right()) / 2f;
             sweepCenterY = (bounds.top() + bounds.bottom()) / 2f;
-            paint.setShader(new SweepGradient(sweepCenterX, sweepCenterY,
-                    face.dark ? DARK_COLORS : LIGHT_COLORS, COLOR_POSITIONS));
+            int[] colors = currentSpec != null
+                    ? NotificationEffect.buildColors(currentSpec, face.dark)
+                    : (face.dark ? DARK_COLORS : LIGHT_COLORS);
+            float[] positions = currentSpec != null
+                    ? NotificationEffect.buildPositions(currentSpec)
+                    : COLOR_POSITIONS;
+            paint.setShader(new SweepGradient(sweepCenterX, sweepCenterY, colors, positions));
         }
         if (edge.isEmpty()) return;
         if (paint.getShader() != null) {
             sweepMatrix.reset();
             // The head keeps its last angle while the rim is idle, so a card that comes back into
             // view resumes its sweep instead of snapping the light to one side.
-            sweepMatrix.setRotate(sweepAngle(sweepPhase), sweepCenterX, sweepCenterY);
+            float basePhase = sweepPhase;
+            if (currentSpec != null) {
+                basePhase = wrapPhase(sweepPhase + currentSpec.sweepOffsetPhase());
+            }
+            sweepMatrix.setRotate(sweepAngle(basePhase), sweepCenterX, sweepCenterY);
             paint.getShader().setLocalMatrix(sweepMatrix);
         }
 
@@ -269,7 +351,7 @@ final class CardGlowRim {
         // a swelling radius is what actually looks like the card inhaling. A restarted rim blends
         // in from its static pose, so becoming visible never pops the glow to full brightness.
         float breath = BREATH_STATIC;
-        if (animating) {
+        if (animating && !effectOnly) {
             breath = lerp(BREATH_STATIC, breathValue(),
                     easeIn(SystemClock.uptimeMillis() - animStartUptime));
         }
@@ -317,6 +399,42 @@ final class CardGlowRim {
         paint.setAlpha(Math.round((face.dark ? DARK_CORE_ALPHA : LIGHT_CORE_ALPHA)
                 * lerp(CORE_FLOOR, 1f, breath)));
         canvas.drawPath(edge, paint);
+
+        drawIntroOverlay(canvas, face, density);
+    }
+
+    private void drawIntroOverlay(Canvas canvas, Face face, float density) {
+        if (currentSpec == null || fxStartUptime == Long.MIN_VALUE) return;
+        long elapsed = SystemClock.uptimeMillis() - fxStartUptime;
+        if (elapsed < 0 || elapsed >= NotificationEffect.durationMs(currentSpec)) {
+            fxStartUptime = Long.MIN_VALUE;
+            return;
+        }
+        float envelope = NotificationEffect.flashEnvelope(currentSpec, elapsed);
+        if (envelope <= 0.005f) return;
+        int color = NotificationEffect.flashColor(currentSpec, face.dark);
+        flashPaint.setColor(color);
+        flashPaint.setBlendMode(face.dark ? BlendMode.SCREEN : BlendMode.SRC_OVER);
+        float strength = Math.min(1f, envelope);
+        float boost = currentSpec.digest() ? 1.45f : 1.15f;
+        flashPaint.setStrokeWidth(lerp(OUTER_MIN_DP, OUTER_DP * boost, strength) * density);
+        flashPaint.setAlpha(clampAlpha(strength * (face.dark ? 205 : 160)));
+        canvas.drawPath(outer, flashPaint);
+        flashPaint.setStrokeWidth(lerp(MID_MIN_DP, MID_DP * boost, strength) * density);
+        flashPaint.setAlpha(clampAlpha(strength * (face.dark ? 240 : 205)));
+        canvas.drawPath(mid, flashPaint);
+        flashPaint.setStrokeWidth(lerp(CORE_MIN_DP, CORE_DP * boost, strength) * density);
+        flashPaint.setAlpha(clampAlpha(strength * 255));
+        canvas.drawPath(edge, flashPaint);
+        if (currentSpec.digest()) {
+            flashPaint.setStrokeWidth(lerp(CORE_MIN_DP, CORE_DP * 2.4f, strength) * density);
+            flashPaint.setAlpha(clampAlpha(strength * 150));
+            canvas.drawPath(peak, flashPaint);
+        }
+    }
+
+    private static int clampAlpha(float value) {
+        return Math.max(0, Math.min(255, Math.round(value)));
     }
 
     private static float lerp(float from, float to, float t) {
@@ -362,6 +480,77 @@ final class CardGlowRim {
      * 13800/4600 is 3 but 13800/3000 is 4.6, so the breath phase jumped at every wrap. Two
      * animators cost one extra invalidate call per frame, which View coalesces into one draw.
      */
+    private EffectInfo readEffect(View owner) {
+        Access current = access;
+        if (current == null) return null;
+        try {
+            StatusBarNotification sbn = current.sbnOf(owner);
+            if (sbn == null) return null;
+            Bundle extras = sbn.getNotification().extras;
+            if (extras == null) return null;
+            boolean digest = extras.getBoolean(NotificationEffect.EXTRA_DIGEST, false);
+            boolean adaptive = GlowStyle.isAiGlowEnabled();
+            String fx = extras.getString(NotificationEffect.EXTRA_FX);
+            if (!digest && (!adaptive || fx == null)) return null;
+            String glow = extras.getString(NotificationEffect.EXTRA_GLOW, "");
+            if (digest && !adaptive) {
+                fx = NotificationEffect.FX_DIGEST;
+                glow = "";
+            }
+            boolean important = PriorityNotification.isMarked(sbn);
+            boolean promotion = PromotionNotification.isMarked(sbn);
+            NotificationEffect.Spec spec = NotificationEffect.resolve(sbn.getKey(), sbn.getPostTime(),
+                    fx, glow, important, promotion, digest);
+            long fxId = extras.getLong(NotificationEffect.EXTRA_FX_ID, 0L);
+            long fxAt = extras.getLong(NotificationEffect.EXTRA_FX_AT, 0L);
+            return new EffectInfo(spec, fxId, fxAt);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void updateEffectTrigger(EffectInfo effect) {
+        if (effect == null) {
+            currentSpec = null;
+            return;
+        }
+        currentSpec = effect.spec();
+        if (effect.fxId() == lastFxId) return;
+        lastFxId = effect.fxId();
+        long age = effect.fxAt() > 0 ? SystemClock.elapsedRealtime() - effect.fxAt() : Long.MAX_VALUE;
+        boolean fresh = age >= 0 && age < 5000L;
+        boolean animate = fresh && NotificationEffect.hasIntro(effect.spec())
+                && ValueAnimator.areAnimatorsEnabled();
+        if (!animate) {
+            fxStartUptime = Long.MIN_VALUE;
+            return;
+        }
+        fxStartUptime = SystemClock.uptimeMillis();
+        cancelIntroAnimator();
+        introAnimator = ValueAnimator.ofFloat(0f, 1f);
+        introAnimator.setDuration(NotificationEffect.durationMs(effect.spec()));
+        introAnimator.setInterpolator(new android.view.animation.LinearInterpolator());
+        introAnimator.addUpdateListener(animation -> {
+            View view = card.get();
+            if (view != null) view.invalidate();
+        });
+        introAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator animation) {
+                fxStartUptime = Long.MIN_VALUE;
+                View view = card.get();
+                if (view != null) view.invalidate();
+            }
+        });
+        introAnimator.start();
+    }
+
+    private void cancelIntroAnimator() {
+        if (introAnimator != null) {
+            introAnimator.cancel();
+            introAnimator = null;
+        }
+    }
+
     private void setAnimating(boolean on) {
         if (on == animating) return;
         animating = on;
@@ -412,6 +601,7 @@ final class CardGlowRim {
     private void stopAnimators() {
         if (sweepAnimator != null) sweepAnimator.cancel();
         if (breathAnimator != null) breathAnimator.cancel();
+        cancelIntroAnimator();
         animating = false;
         // Keep both phases: the next start resumes from here instead of from the seam.
         invalidateCard();
@@ -452,7 +642,7 @@ final class CardGlowRim {
 
     private Face readFace(View owner, View bg, boolean afterNativeDraw) {
         Binding source = group != null ? group : recap;
-        if (source == null || !bg.isShown() || bg.getWidth() <= 0 || access.backgroundOf(owner) != bg
+        if (!bg.isShown() || bg.getWidth() <= 0 || access.backgroundOf(owner) != bg
                 || PrioritySectionFrame.isSuppressedBackground(bg)
                 || PrioritySectionFrame.isForcedVisibleHostBackground(bg)
                 || PrioritySectionFrame.isNonHostDockedRow(owner)) return null;
@@ -498,7 +688,10 @@ final class CardGlowRim {
                     bottomRadius = nativeCorners == null ? topRadius : nativeCorners[4];
                 }
             }
-            return new Face(bounds, topRadius, bottomRadius, density, source.dark);
+            boolean dark = source != null ? source.dark
+                    : (bg.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                    == Configuration.UI_MODE_NIGHT_YES;
+            return new Face(bounds, topRadius, bottomRadius, density, dark);
         } catch (ReflectiveOperationException | RuntimeException ignored) {
             // A vendor layout with unavailable geometry keeps its native card.
             return null;
@@ -569,6 +762,8 @@ final class CardGlowRim {
         final Field backgroundInjector, backgroundExtClip, summaryHeight, outlineMode, outlineAnimating;
         final Field rowExtClip, rowClipBottom, minClipHeight;
         final Field stackingProgress, hiddenInStack, lastNotif, lastFocus;
+        final Method getEntry;
+        final Field entrySbn;
         /** Newer HyperOS keeps the stacking curve in a dedicated info object, not on the injector. */
         final java.lang.reflect.Method stackingInfoMethod;
         final Field stackingInfoProgress;
@@ -609,6 +804,15 @@ final class CardGlowRim {
             hiddenInStack = ModuleMain.findField(injector, "shouldHideDueToStacking");
             lastNotif = ModuleMain.findField(injector, "isLastNotif");
             lastFocus = ModuleMain.findField(injector, "isLastFocusNotif");
+            Method entryGetter = ModuleMain.findMethod(row, "getEntry");
+            Field sbnHolder = null;
+            if (entryGetter != null) {
+                entryGetter.setAccessible(true);
+                sbnHolder = ModuleMain.findField(entryGetter.getReturnType(), "mSbn");
+                if (sbnHolder != null) sbnHolder.setAccessible(true);
+            }
+            getEntry = entryGetter;
+            entrySbn = sbnHolder;
             java.lang.reflect.Method infoGetter = null;
             Field infoProgress = null;
             if (stackingProgress == null && injector != null) {
@@ -634,6 +838,14 @@ final class CardGlowRim {
             } catch (ReflectiveOperationException | RuntimeException ignored) {
                 return null;
             }
+        }
+
+        StatusBarNotification sbnOf(View row) throws ReflectiveOperationException {
+            if (row == null || getEntry == null || entrySbn == null) return null;
+            Object entry = getEntry.invoke(row);
+            if (entry == null) return null;
+            Object sbn = entrySbn.get(entry);
+            return sbn instanceof StatusBarNotification status ? status : null;
         }
 
         boolean isRearStacked(View row) throws ReflectiveOperationException {

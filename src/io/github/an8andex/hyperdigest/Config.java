@@ -151,6 +151,21 @@ public final class Config {
     public static final String METHOD_RESET_IDLE_LEARNING = "reset_idle_learning";
     public static final String METHOD_REPORT_IDLE_ACTIVITY = "report_idle_activity";
     public static final String METHOD_BETA_IDLE_TRIP = "beta_idle_trip";
+
+    // Adaptive AI glow and periodic message digest (2.8.5beta2).
+    public static final String KEY_AI_GLOW_ENABLED = "ai_glow_enabled";
+    public static final boolean DEFAULT_AI_GLOW_ENABLED = true;
+    public static final String KEY_DIGEST_ENABLED = "digest_enabled";
+    public static final boolean DEFAULT_DIGEST_ENABLED = false;
+    public static final String KEY_DIGEST_TIMES = "digest_times";
+    public static final String DEFAULT_DIGEST_TIMES = "21:00";
+    public static final String KEY_DIGEST_INCLUDE_PROMOTIONS = "digest_include_promotions";
+    public static final boolean DEFAULT_DIGEST_INCLUDE_PROMOTIONS = false;
+    public static final String KEY_DIGEST_LAST_AT = "digest_last_at";
+    public static final String KEY_DIGEST_LAST_COUNT = "digest_last_count";
+    public static final String ACTION_DIGEST_NOW = "io.github.an8andex.hyperdigest.DIGEST_NOW";
+    public static final String METHOD_SUMMARIZE_DIGEST = "summarize_digest";
+    public static final String METHOD_POST_DIGEST = "post_digest";
     public static final String DEFAULT_BETA_IDLE_KEYWORDS =
             "验证码\n取件码\n快递\n医院\n航班\n延误\n紧急\n报警\n银行\n支付\n扣款\n退款\n转账"
                     + "\nverification code\npassword\notp";

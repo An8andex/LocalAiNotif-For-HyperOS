@@ -112,6 +112,9 @@ final class GlowStyle {
             + "uniform float uDark;\n"
             + "uniform float uStyle;\n"
             + "uniform float uMode;\n"
+            + "uniform float3 uAccent;\n"
+            + "uniform float uHeadCount;\n"
+            + "uniform float uHeadPhase;\n"
             + "\n"
             + "float sdRoundedRect(float2 p, float2 halfSize, float topR, float botR) {\n"
             + "    float r = (p.y < 0.0) ? topR : botR;\n"
@@ -190,6 +193,11 @@ final class GlowStyle {
             + "    float3 fusion = sampleFusionSpectrum(rotDir, uDark);\n"
             + "    float warmBias = clamp((uStyle - 0.58) * 1.2, 0.0, 0.42);\n"
             + "    float3 col = mix(fusion, sampleXiaoAiSpectrum(rotDir, uDark), warmBias);\n"
+            + "    col = mix(col, uAccent, 0.42);\n"
+            + "    float angle01 = atan(rotDir.y, rotDir.x) / 6.2831853;\n"
+            + "    float whiteCount = max(1.0, uHeadCount);\n"
+            + "    float multiGlint = pow(max(1e-4, 0.5 + 0.5 * cos(\n"
+            + "            (angle01 * whiteCount + uHeadPhase) * 6.2831853)), 14.0);\n"
             + "\n"
             + "    if (uMode < 0.5) {\n"
             + "        // Mode 0: Silky Gaussian-feathered multi-color outer halo purely outside card\n"
@@ -204,7 +212,8 @@ final class GlowStyle {
             + "        float baseStr = mix(0.22, 0.42, uDark) * (1.0 + 0.38 * uShimmer);\n"
             + "        float3 haloTint = mix(col, mix(float3(0.94, 0.98, 1.0), float3(1.0, 0.94, 0.96), uStyle),\n"
             + "                              gTight * mix(0.06, 0.15, uDark));\n"
-            + "        float a = clamp((gTight * 0.58 + gSoft * 0.34 + gWide * 0.16) * baseStr * edgeFade, 0.0, 1.0) * uAlpha;\n"
+            + "        float a = clamp((gTight * 0.58 + gSoft * 0.34 + gWide * 0.16)\n"
+            + "                * baseStr * edgeFade * (1.0 + 0.30 * multiGlint), 0.0, 1.0) * uAlpha;\n"
             + "        return half4(haloTint * a, a);\n"
             + "    }\n"
             + "\n"
@@ -238,11 +247,13 @@ final class GlowStyle {
             + "    float idleGlint = pow(max(1e-4, dot(dir, float2(-0.52, -0.85))), 9.0)\n"
             + "            * mix(0.05, 0.11, uDark);\n"
             + "    float3 hotWhite = mix(float3(0.96, 0.99, 1.0), float3(1.0, 0.96, 0.95), uStyle);\n"
-            + "    float coreMix = clamp(rimCore * mix(0.28, 0.48, uDark) + flare * 0.74 + idleGlint, 0.0, 0.90);\n"
+            + "    float coreMix = clamp(rimCore * mix(0.28, 0.48, uDark) + flare * 0.74 + idleGlint\n"
+            + "            + multiGlint * mix(0.22, 0.42, uDark), 0.0, 0.94);\n"
             + "    float3 rimRgb = mix(col, hotWhite, coreMix);\n"
             + "\n"
             + "    float rimAlpha = rimOuter * mix(0.84, 0.94, uDark);\n"
-            + "    float totalAlpha = clamp(max(rimAlpha, innerCatch) + flare * 0.32, 0.0, 1.0) * uAlpha;\n"
+            + "    float totalAlpha = clamp(max(rimAlpha, innerCatch) + flare * 0.32\n"
+            + "            + multiGlint * 0.24, 0.0, 1.0) * uAlpha;\n"
             + "    float rimWeight = clamp(rimAlpha / max(rimAlpha + innerCatch, 1e-4), 0.0, 1.0);\n"
             + "    float3 finalRgb = mix(col, rimRgb, rimWeight);\n"
             + "    return half4(finalRgb * totalAlpha, totalAlpha);\n"
@@ -327,6 +338,7 @@ final class GlowStyle {
     private static volatile Context sReceiverCtx;
     private static volatile BroadcastReceiver sReceiver;
     private static volatile boolean sDisposed;
+    private static volatile boolean sAiGlowEnabled = Config.DEFAULT_AI_GLOW_ENABLED;
     /** Startup may run before the provider process exists; retry like the Reduce controller. */
     private static final int APPEARANCE_RETRY_ATTEMPTS = 3;
     private static final long APPEARANCE_RETRY_DELAY_MS = 10_000L;
@@ -335,6 +347,11 @@ final class GlowStyle {
 
     static boolean isXiaoAi() {
         return sXiaoAi;
+    }
+
+    /** SystemUI-side mirror of the AI adaptive glow switch. */
+    static boolean isAiGlowEnabled() {
+        return sAiGlowEnabled;
     }
 
     /**
@@ -422,11 +439,13 @@ final class GlowStyle {
             DiagnosticLog.installDumpReceiverOnce(receiverCtx, "com.android.systemui");
             IntentFilter filter = new IntentFilter(Config.ACTION_GLOW_STYLE_CHANGED);
             filter.addAction(Config.ACTION_MODULE_LANGUAGE_CHANGED);
+            filter.addAction(Config.ACTION_CONFIG_CHANGED);
             BroadcastReceiver receiver = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context ctx, Intent intent) {
                     if (sDisposed || intent == null) return;
-                    if (Config.ACTION_MODULE_LANGUAGE_CHANGED.equals(intent.getAction())) {
+                    if (Config.ACTION_MODULE_LANGUAGE_CHANGED.equals(intent.getAction())
+                            || Config.ACTION_CONFIG_CHANGED.equals(intent.getAction())) {
                         // The broadcast is only a signal. Resolve the selection from the module itself.
                         loadAppearance(receiverCtx, false);
                         return;
@@ -486,6 +505,12 @@ final class GlowStyle {
                         changed |= style != sXiaoAi;
                         sXiaoAi = style;
                     }
+                    if (resolved.containsKey(Config.KEY_AI_GLOW_ENABLED)) {
+                        boolean ai = resolved.getBoolean(Config.KEY_AI_GLOW_ENABLED,
+                                Config.DEFAULT_AI_GLOW_ENABLED);
+                        changed |= ai != sAiGlowEnabled;
+                        sAiGlowEnabled = ai;
+                    }
                     if (changed) notifyListenersOnMain();
                 });
             });
@@ -494,7 +519,8 @@ final class GlowStyle {
     }
 
     static Object captureHotReloadState() {
-        return new Object[]{sReceiverCtx, Boolean.valueOf(sXiaoAi)};
+        return new Object[]{sReceiverCtx, Boolean.valueOf(sXiaoAi),
+                Boolean.valueOf(sAiGlowEnabled)};
     }
 
     static void onHotReloading() {
@@ -517,8 +543,9 @@ final class GlowStyle {
     }
 
     static void restoreAfterHotReload(Object state) {
-        if (state instanceof Object[] arr && arr.length == 2) {
+        if (state instanceof Object[] arr && arr.length >= 2) {
             if (arr[1] instanceof Boolean b) sXiaoAi = b;
+            if (arr.length >= 3 && arr[2] instanceof Boolean b) sAiGlowEnabled = b;
             if (arr[0] instanceof Context ctx) initInSystemUi(ctx);
         }
     }

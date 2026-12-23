@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.an8andex.hyperdigest"
-    android:versionCode="62"
-    android:versionName="2.8.5beta1">
+    android:versionCode="63"
+    android:versionName="2.8.5beta2">
 
     <uses-sdk
         android:minSdkVersion="34"
@@ -77,6 +77,10 @@
 
         <activity
             android:name=".IdleScheduleActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".DigestSettingsActivity"
             android:exported="false" />
 
         <service

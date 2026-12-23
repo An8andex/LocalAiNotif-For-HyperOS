@@ -6,6 +6,7 @@ import android.animation.ValueAnimator;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Canvas;
+import android.graphics.BlendMode;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
@@ -14,7 +15,9 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.RuntimeShader;
 import android.graphics.SweepGradient;
+import android.os.Bundle;
 import android.os.SystemClock;
+import android.service.notification.StatusBarNotification;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -277,6 +280,15 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
     private long lastHiddenUptimeMs;
     private boolean pendingNewRowShimmer;
 
+    // Model-inferred adaptive glow for the merged priority card.
+    private NotificationEffect.Spec effectSpec;
+    private long effectFxId = Long.MIN_VALUE;
+    private long effectStartUptime = Long.MIN_VALUE;
+    private ValueAnimator effectAnimator;
+    private Method effectGetEntry;
+    private Field effectEntrySbn;
+    private final Paint effectPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
     PrioritySectionFrame(View footer, View footerContents,
                          SystemUiPrioritySection.PriorityFooterView footerView,
                          Method getClipHeight, Method getClipTopAmount,
@@ -309,8 +321,14 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
         cometPaint.setStrokeWidth(1.50f * density);
 
         agslPaint.setStyle(Paint.Style.FILL);
+        effectPaint.setStyle(Paint.Style.STROKE);
+        effectPaint.setStrokeJoin(Paint.Join.ROUND);
+        effectPaint.setStrokeCap(Paint.Cap.ROUND);
         if (perimeterShader != null) {
             agslPaint.setShader(perimeterShader);
+            perimeterShader.setFloatUniform("uAccent", 0.72f, 0.72f, 1.0f);
+            perimeterShader.setFloatUniform("uHeadCount", 2f);
+            perimeterShader.setFloatUniform("uHeadPhase", 0f);
         }
 
         GlowStyle.initInSystemUi(footer.getContext());
@@ -2236,6 +2254,12 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
 
     private void cancelShimmer() {
         stopShimmerAnimator();
+        if (effectAnimator != null) {
+            ValueAnimator running = effectAnimator;
+            effectAnimator = null;
+            effectStartUptime = Long.MIN_VALUE;
+            running.cancel();
+        }
         shimmerProgress = 0f;
         shimmerBoost = 0f;
         if (footerView != null) {
@@ -2281,6 +2305,7 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
      */
     void drawBackground(Canvas canvas) {
         if (alpha <= 0) return;
+        updateAdaptiveEffect();
 
         drawStackedGlows(canvas, false);
 
@@ -2310,6 +2335,7 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
      */
     void drawOutline(Canvas canvas) {
         if (alpha <= 0) return;
+        updateAdaptiveEffect();
 
         drawStackedGlows(canvas, true);
 
@@ -2339,6 +2365,137 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
             if (slot.alpha <= 0.02f) continue;
             drawPerimeterRim(canvas, slot.bounds, slot.rimPath,
                     slot.topRadius, slot.botRadius, slot.alpha, (i + 1) * 20f);
+        }
+
+        // 4. One-shot model-inferred flash over the merged/priority card
+        drawEffectFlash(canvas);
+    }
+
+    private StatusBarNotification sbnOfRow(View row) {
+        try {
+            if (effectGetEntry == null) {
+                effectGetEntry = ModuleMain.findMethod(row.getClass(), "getEntry");
+                if (effectGetEntry != null) {
+                    effectGetEntry.setAccessible(true);
+                    effectEntrySbn = ModuleMain.findField(effectGetEntry.getReturnType(), "mSbn");
+                    if (effectEntrySbn != null) effectEntrySbn.setAccessible(true);
+                }
+            }
+            if (effectGetEntry == null || effectEntrySbn == null) return null;
+            Object entry = effectGetEntry.invoke(row);
+            if (entry == null) return null;
+            Object sbn = effectEntrySbn.get(entry);
+            return sbn instanceof StatusBarNotification status ? status : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static int effectScore(String fx) {
+        if (NotificationEffect.FX_DIGEST.equals(fx)) return 5;
+        if (NotificationEffect.FX_ALERT.equals(fx)) return 4;
+        if (NotificationEffect.FX_PULSE.equals(fx)) return 3;
+        if (NotificationEffect.FX_SWEEP.equals(fx)) return 2;
+        if (NotificationEffect.FX_SOFT.equals(fx)) return 1;
+        return 0;
+    }
+
+    private void updateAdaptiveEffect() {
+        if (dockedSlots.isEmpty()) {
+            effectSpec = null;
+            return;
+        }
+        boolean adaptive = GlowStyle.isAiGlowEnabled();
+        NotificationEffect.Spec best = null;
+        long bestId = Long.MIN_VALUE;
+        long bestAt = 0L;
+        int bestScore = -1;
+        for (RowSlot slot : dockedSlots) {
+            StatusBarNotification sbn = sbnOfRow(slot.row);
+            if (sbn == null) continue;
+            Bundle extras = sbn.getNotification().extras;
+            if (extras == null) continue;
+            boolean digest = extras.getBoolean(NotificationEffect.EXTRA_DIGEST, false);
+            String fx = extras.getString(NotificationEffect.EXTRA_FX);
+            if (!digest && (!adaptive || fx == null)) continue;
+            if (digest && !adaptive) fx = NotificationEffect.FX_DIGEST;
+            String glow = digest && !adaptive ? "" : extras.getString(NotificationEffect.EXTRA_GLOW, "");
+            NotificationEffect.Spec spec = NotificationEffect.resolve(sbn.getKey(), sbn.getPostTime(),
+                    fx, glow, PriorityNotification.isMarked(sbn),
+                    PromotionNotification.isMarked(sbn), digest);
+            long fxId = extras.getLong(NotificationEffect.EXTRA_FX_ID, 0L);
+            long fxAt = extras.getLong(NotificationEffect.EXTRA_FX_AT, 0L);
+            int score = effectScore(spec.fx());
+            if (score > bestScore || (score == bestScore && fxId > bestId)) {
+                best = spec;
+                bestId = fxId;
+                bestAt = fxAt;
+                bestScore = score;
+            }
+        }
+        if (best == null) {
+            effectSpec = null;
+            return;
+        }
+        boolean newTrigger = bestId != effectFxId;
+        effectSpec = best;
+        if (!newTrigger) return;
+        effectFxId = bestId;
+        long age = bestAt > 0 ? SystemClock.elapsedRealtime() - bestAt : Long.MAX_VALUE;
+        boolean fresh = age >= 0 && age < 5000L;
+        if (fresh && NotificationEffect.hasIntro(best) && ValueAnimator.areAnimatorsEnabled()) {
+            startEffectAnimator(best);
+        } else {
+            effectStartUptime = Long.MIN_VALUE;
+            if (stack != null) stack.invalidate();
+        }
+    }
+
+    private void startEffectAnimator(NotificationEffect.Spec spec) {
+        if (effectAnimator != null) effectAnimator.cancel();
+        effectStartUptime = SystemClock.uptimeMillis();
+        effectAnimator = ValueAnimator.ofFloat(0f, 1f);
+        effectAnimator.setDuration(NotificationEffect.durationMs(spec));
+        effectAnimator.setInterpolator(new android.view.animation.LinearInterpolator());
+        effectAnimator.addUpdateListener(animation -> {
+            if (stack != null) stack.invalidate();
+        });
+        effectAnimator.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator animation) {
+                effectStartUptime = Long.MIN_VALUE;
+                if (stack != null) stack.invalidate();
+            }
+        });
+        effectAnimator.start();
+    }
+
+    private void drawEffectFlash(Canvas canvas) {
+        if (effectSpec == null || effectStartUptime == Long.MIN_VALUE) return;
+        long elapsed = SystemClock.uptimeMillis() - effectStartUptime;
+        if (elapsed < 0 || elapsed >= NotificationEffect.durationMs(effectSpec)) {
+            effectStartUptime = Long.MIN_VALUE;
+            return;
+        }
+        float envelope = NotificationEffect.flashEnvelope(effectSpec, elapsed);
+        if (envelope <= 0.005f) return;
+        int color = NotificationEffect.flashColor(effectSpec, darkAppearance);
+        effectPaint.setColor(color);
+        effectPaint.setBlendMode(darkAppearance ? BlendMode.SCREEN : BlendMode.SRC_OVER);
+        float strength = Math.min(1f, envelope);
+        float boost = effectSpec.digest() ? 1.5f : 1.2f;
+        if (mergedVisible && mergedAlpha > 0.02f) {
+            effectPaint.setStrokeWidth((effectSpec.digest() ? 7.0f : 5.0f) * density * boost * (0.6f + 0.4f * strength));
+            effectPaint.setAlpha(Math.round(strength * (darkAppearance ? 225 : 185) * mergedAlpha));
+            canvas.drawPath(mergedPath, effectPaint);
+            effectPaint.setStrokeWidth((effectSpec.digest() ? 3.0f : 2.0f) * density);
+            effectPaint.setAlpha(Math.round(strength * 250 * mergedAlpha));
+            canvas.drawPath(mergedRimPath, effectPaint);
+        }
+        for (RowSlot slot : detachedSlots) {
+            if (slot.alpha <= 0.02f) continue;
+            effectPaint.setStrokeWidth((effectSpec.digest() ? 6.0f : 4.5f) * density * boost * (0.6f + 0.4f * strength));
+            effectPaint.setAlpha(Math.round(strength * (darkAppearance ? 215 : 175) * slot.alpha));
+            canvas.drawPath(slot.path, effectPaint);
         }
     }
 
@@ -2438,6 +2595,14 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
         perimeterShader.setFloatUniform("uDark", darkAppearance ? 1f : 0f);
         perimeterShader.setFloatUniform("uStyle", GlowStyle.paletteBlend());
         perimeterShader.setFloatUniform("uMode", mode);
+        int accent = effectSpec != null
+                ? NotificationEffect.paletteAccent(effectSpec.palette(), darkAppearance)
+                : (darkAppearance ? 0xFFA6B8FF : 0xFF2E78E8);
+        perimeterShader.setFloatUniform("uAccent",
+                Color.red(accent) / 255f, Color.green(accent) / 255f, Color.blue(accent) / 255f);
+        perimeterShader.setFloatUniform("uHeadCount", effectSpec != null ? (float) effectSpec.lights() : 2f);
+        perimeterShader.setFloatUniform("uHeadPhase", effectSpec != null
+                ? ((effectSpec.seed() >>> 8) & 0xFFFF) / 65535f : 0f);
         agslPaint.setAlpha(255);
     }
 

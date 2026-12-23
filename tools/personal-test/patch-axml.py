@@ -22,8 +22,8 @@ TYPE_STRING = 0x03
 TYPE_INT_DEC = 0x10
 TYPE_INT_BOOLEAN = 0x12
 
-NEW_VERSION_CODE = 62
-NEW_VERSION_NAME = "2.8.5beta1"
+NEW_VERSION_CODE = 63
+NEW_VERSION_NAME = "2.8.5beta2"
 NEW_ACTIVITY_NAME = ".ApiSettingsActivity"
 # The build reuses the official resources.arsc byte-for-byte (no aapt2 on this host), so
 # @string/app_name still resolves to the upstream label. Write the new name as a literal.
@@ -136,6 +136,7 @@ def main():
     idx_new_version_name = intern(NEW_VERSION_NAME)
     idx_activity = intern(NEW_ACTIVITY_NAME)
     idx_idle_activity = intern(".IdleScheduleActivity")
+    idx_digest_activity = intern(".DigestSettingsActivity")
     idx_new_label = intern(NEW_LABEL)
 
     # Resource map tells us which attribute-name strings carry android: ids.
@@ -215,7 +216,8 @@ def main():
             struct.pack("<II", 0, 0xFFFFFFFF) + struct.pack("<II", 0xFFFFFFFF, intern("activity"))
         return element
 
-    new_element = activity_element(idx_activity) + activity_element(idx_idle_activity)
+    new_element = (activity_element(idx_activity) + activity_element(idx_idle_activity)
+            + activity_element(idx_digest_activity))
 
     prefix = bytes(data[:8 + pool["size"]])
     middle = bytes(data[8 + pool["size"]:app_end_pos])

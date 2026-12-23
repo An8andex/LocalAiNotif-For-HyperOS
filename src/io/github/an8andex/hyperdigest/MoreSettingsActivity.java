@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.widget.LinearLayout;
 
@@ -25,6 +26,8 @@ public final class MoreSettingsActivity extends Activity {
     private LinearLayout mModelCard;
     private LinearLayout mGeneralCard;
     private HyperSettingsUi.NavRowParts mIdleRow;
+    private HyperSettingsUi.SwitchRowParts mAiGlowRow;
+    private HyperSettingsUi.NavRowParts mDigestRow;
     private View mModelDivider;
     private View mApiDivider;
     private HyperSettingsUi.NavRowParts mGlowStyleRow;
@@ -154,11 +157,37 @@ public final class MoreSettingsActivity extends Activity {
         generalCard.addView(mGlowStyleRow.row);
         generalCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
+        mAiGlowRow = HyperSettingsUi.createSwitchRow(
+                this,
+                mPalette,
+                Messages.AI_GLOW_TITLE.get(),
+                Messages.AI_GLOW_HINT.get(),
+                Config.DEFAULT_AI_GLOW_ENABLED,
+                false,
+                false);
+        mAiGlowRow.row.setOnClickListener(v -> toggleAiGlow());
+        generalCard.addView(mAiGlowRow.row);
+        generalCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+
         mLanguageRow = new ModuleLanguageRow(this, mPalette, OPTION_IO);
         generalCard.addView(mLanguageRow.view());
         generalCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         generalCard.addView(mIdleRow.row);
+        generalCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+
+        mDigestRow = HyperSettingsUi.createNavRow(
+                this,
+                mPalette,
+                Messages.DIGEST_TITLE.get(),
+                Messages.DIGEST_ROW_HINT.get(),
+                Messages.DIGEST_STATE_OFF.get(),
+                false,
+                false,
+                false);
+        mDigestRow.row.setOnClickListener(v ->
+                startActivity(new Intent(this, DigestSettingsActivity.class)));
+        generalCard.addView(mDigestRow.row);
         generalCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         HyperSettingsUi.NavRowParts aboutRow = HyperSettingsUi.createNavRow(
@@ -215,6 +244,41 @@ public final class MoreSettingsActivity extends Activity {
         }
         renderModelEntry();
         renderIdleRow(config);
+        renderAiGlowRow(config);
+        renderDigestRow(config);
+    }
+
+    private void toggleAiGlow() {
+        if (mAiGlowRow == null || mAiGlowRow.isBusy()) return;
+        boolean target = !mAiGlowRow.toggle.isChecked();
+        mAiGlowRow.row.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        mAiGlowRow.toggle.setChecked(target, true);
+        mAiGlowRow.setBusy(true);
+        Bundle delta = new Bundle();
+        delta.putBoolean(Config.KEY_AI_GLOW_ENABLED, target);
+        HyperSettingsUi.saveConfigAsync(this, OPTION_IO, null, delta,
+                result -> {
+                    mAiGlowRow.setBusy(false);
+                    applyConfigBundle(result);
+                },
+                () -> {
+                    mAiGlowRow.toggle.setChecked(!target, true);
+                    mAiGlowRow.setBusy(false);
+                },
+                Messages.DIGEST_SAVE_FAILED.get());
+    }
+
+    private void renderAiGlowRow(Bundle config) {
+        if (mAiGlowRow == null || config == null || mAiGlowRow.isBusy()) return;
+        mAiGlowRow.toggle.setChecked(config.getBoolean(
+                Config.KEY_AI_GLOW_ENABLED, Config.DEFAULT_AI_GLOW_ENABLED), false);
+    }
+
+    private void renderDigestRow(Bundle config) {
+        if (mDigestRow == null || config == null) return;
+        boolean enabled = config.getBoolean(Config.KEY_DIGEST_ENABLED, Config.DEFAULT_DIGEST_ENABLED);
+        mDigestRow.value.setText(enabled
+                ? Messages.DIGEST_STATE_ON.get() : Messages.DIGEST_STATE_OFF.get());
     }
 
     private void renderIdleRow(Bundle config) {
