@@ -11,6 +11,7 @@ final class ReleaseUpdateTest {
         betaTagsWork();
         channelsFilterAndRank();
         atomAssetNames();
+        sha256DigestParsing();
         System.out.println("ReleaseUpdateTest passed");
     }
 
@@ -97,6 +98,14 @@ final class ReleaseUpdateTest {
         require("HyperDigest-v2.8.5beta5-debug.apk".equals(
                         ReleaseUpdate.assetNameFor("66-2.8.5beta5", true)),
                 "debug release asset name");
+    }
+
+    private static void sha256DigestParsing() {
+        String hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        require(hex.equals(ReleaseUpdate.normalizeSha256("sha256:" + hex.toUpperCase())),
+                "GitHub asset digest is normalized");
+        require("".equals(ReleaseUpdate.normalizeSha256("sha256:not-hex")), "invalid digest ignored");
+        require("".equals(ReleaseUpdate.normalizeSha256(null)), "null digest ignored");
     }
 
     private static void require(boolean condition, String message) {

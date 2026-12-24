@@ -432,6 +432,7 @@ public final class MainActivity extends Activity {
                     case QUEUED -> Messages.UPDATE_QUEUED.format(update.tag);
                     case IN_PROGRESS -> Messages.UPDATE_DOWNLOADING.format(update.tag);
                     case ALREADY_DOWNLOADED -> Messages.UPDATE_DOWNLOADED.format(update.tag);
+                    case INTEGRITY_FAILED -> Messages.UPDATE_INTEGRITY_FAILED.get();
                 };
                 runOnUiThread(() -> {
                     if (!isFinishing() && !isDestroyed()) {

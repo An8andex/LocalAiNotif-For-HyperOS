@@ -66,13 +66,28 @@ final class ReleaseUpdate {
     final String downloadUrl;
     final long size;
     final String notes;
+    /** GitHub asset sha256 digest ("sha256:<hex>") when present; may be empty for Atom fallback. */
+    final String sha256;
 
     private ReleaseUpdate(String tag, String apkName, String downloadUrl, long size, String notes) {
+        this(tag, apkName, downloadUrl, size, notes, "");
+    }
+
+    private ReleaseUpdate(String tag, String apkName, String downloadUrl, long size, String notes,
+            String sha256) {
         this.tag = tag;
         this.apkName = apkName;
         this.downloadUrl = downloadUrl;
         this.size = size;
         this.notes = notes != null ? notes : "";
+        this.sha256 = normalizeSha256(sha256);
+    }
+
+    static String normalizeSha256(String raw) {
+        if (raw == null) return "";
+        String value = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        if (value.startsWith("sha256:")) value = value.substring("sha256:".length());
+        return value.matches("[0-9a-f]{64}") ? value : "";
     }
 
     static ReleaseUpdate check(String installedVersion) throws IOException, JSONException {
@@ -160,7 +175,7 @@ final class ReleaseUpdate {
                 long size = contentLength(newest.downloadUrl);
                 if (size > 0) {
                     newest = new ReleaseUpdate(newest.tag, newest.apkName,
-                            newest.downloadUrl, size, newest.notes);
+                            newest.downloadUrl, size, newest.notes, newest.sha256);
                 }
             }
             return newest;
@@ -352,7 +367,8 @@ final class ReleaseUpdate {
             if (!name.endsWith(".apk") || name.contains("-unsigned")
                     || !"uploaded".equals(asset.optString("state"))
                     || !url.startsWith(expectedUrl) || asset.optLong("size") <= 0) continue;
-            ReleaseUpdate candidate = new ReleaseUpdate(tag, name, url, asset.getLong("size"), notes);
+            ReleaseUpdate candidate = new ReleaseUpdate(tag, name, url, asset.getLong("size"), notes,
+                    asset.optString("digest", ""));
             if (name.contains("-debug")) {
                 if (debug == null) debug = candidate;
             } else if (normal == null) {
@@ -731,7 +747,7 @@ final class ReleaseUpdate {
         return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
     }
 
-    enum DownloadState { QUEUED, IN_PROGRESS, ALREADY_DOWNLOADED }
+    enum DownloadState { QUEUED, IN_PROGRESS, ALREADY_DOWNLOADED, INTEGRITY_FAILED }
 
     static synchronized DownloadState download(Context context, ReleaseUpdate update) throws IOException {
         DownloadManager manager = context.getSystemService(DownloadManager.class);
@@ -747,7 +763,13 @@ final class ReleaseUpdate {
                 if (status != DownloadManager.STATUS_SUCCESSFUL) return DownloadState.IN_PROGRESS;
                 long id = downloads.getLong(downloads.getColumnIndexOrThrow(DownloadManager.COLUMN_ID));
                 try (ParcelFileDescriptor file = manager.openDownloadedFile(id)) {
-                    if (file != null) return DownloadState.ALREADY_DOWNLOADED;
+                    if (file != null) {
+                        if (update.verifyDownloadedFile(manager, id)) {
+                            return DownloadState.ALREADY_DOWNLOADED;
+                        }
+                        manager.remove(id);
+                        return DownloadState.INTEGRITY_FAILED;
+                    }
                 } catch (FileNotFoundException ignored) {
                 }
             }
@@ -759,5 +781,26 @@ final class ReleaseUpdate {
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
         if (manager.enqueue(request) < 0) throw new IOException("Could not enqueue APK");
         return DownloadState.QUEUED;
+    }
+
+    boolean verifyDownloadedFile(DownloadManager manager, long downloadId) {
+        if (sha256.isEmpty()) return true;
+        try (ParcelFileDescriptor descriptor = manager.openDownloadedFile(downloadId)) {
+            if (descriptor == null) return false;
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            try (java.io.FileInputStream in = new java.io.FileInputStream(descriptor.getFileDescriptor())) {
+                byte[] buffer = new byte[64 * 1024];
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    digest.update(buffer, 0, read);
+                }
+            }
+            StringBuilder hex = new StringBuilder(64);
+            for (byte b : digest.digest()) hex.append(String.format(java.util.Locale.ROOT, "%02x", b));
+            return hex.toString().equals(sha256);
+        } catch (Exception failure) {
+            DiagnosticLog.w(TAG, "Could not verify downloaded update", failure);
+            return false;
+        }
     }
 }
