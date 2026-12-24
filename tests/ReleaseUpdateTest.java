@@ -10,6 +10,7 @@ final class ReleaseUpdateTest {
         prereleaseInstallCanTakeStable();
         betaTagsWork();
         channelsFilterAndRank();
+        atomAssetNames();
         System.out.println("ReleaseUpdateTest passed");
     }
 
@@ -83,6 +84,19 @@ final class ReleaseUpdateTest {
                 "beta4 outranks beta3");
         require(ReleaseUpdate.compareTags("64-2.8.5beta4", "64-2.8.5beta4") == 0,
                 "same tags compare equal");
+    }
+
+    private static void atomAssetNames() {
+        require("2.8.5beta5".equals(ReleaseUpdate.versionFromTag("66-2.8.5beta5")),
+                "fork tag strips the version code prefix");
+        require("2.3.5".equals(ReleaseUpdate.versionFromTag("v2.3.5")),
+                "upstream tag strips the v prefix");
+        require("HyperDigest-v2.8.5beta5.apk".equals(
+                        ReleaseUpdate.assetNameFor("66-2.8.5beta5", false)),
+                "normal release asset name");
+        require("HyperDigest-v2.8.5beta5-debug.apk".equals(
+                        ReleaseUpdate.assetNameFor("66-2.8.5beta5", true)),
+                "debug release asset name");
     }
 
     private static void require(boolean condition, String message) {

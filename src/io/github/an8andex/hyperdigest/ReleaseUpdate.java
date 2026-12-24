@@ -14,6 +14,7 @@ import org.json.JSONObject;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -24,9 +25,15 @@ import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
 
 final class ReleaseUpdate {
+    private static final String TAG = "LocalAiNotif";
     private static final String REPOSITORY = "An8andex/LocalAiNotif-For-HyperOS";
     static final String REPO_URL = "https://github.com/" + REPOSITORY;
     private static final String LATEST_URL = "https://api.github.com/repos/" + REPOSITORY + "/releases?per_page=30";
+    private static final String ATOM_URL = REPO_URL + "/releases.atom";
+    private static final Pattern ATOM_ENTRY = Pattern.compile("<entry>(.*?)</entry>", Pattern.DOTALL);
+    private static final Pattern ATOM_LINK = Pattern.compile("href=\"([^\"]*?/releases/tag/([^\"#?]+))\"");
+    private static final Pattern ATOM_TITLE = Pattern.compile("<title>(.*?)</title>", Pattern.DOTALL);
+    private static final Pattern ATOM_CONTENT = Pattern.compile("<content[^>]*>(.*?)</content>", Pattern.DOTALL);
     /** Accepts this repository's "58-2.8.3" tags as well as upstream "v2.3.5" tags. */
     private static final Pattern VERSION = Pattern.compile(
             "(?:v|\\d+-)?(\\d+)\\.(\\d+)\\.(\\d+)((?:-[0-9A-Za-z.-]+|[A-Za-z][0-9A-Za-z.-]*)?)");
@@ -77,6 +84,15 @@ final class ReleaseUpdate {
      * non-draft release and returns the highest version (stable releases included).
      */
     static ReleaseUpdate check(String installedVersion, String channel) throws IOException, JSONException {
+        try {
+            return checkApi(installedVersion, channel);
+        } catch (IOException | JSONException apiFailure) {
+            DiagnosticLog.d(TAG, "GitHub API update check failed, trying Atom feed: " + apiFailure);
+            return checkAtom(installedVersion, channel);
+        }
+    }
+
+    private static ReleaseUpdate checkApi(String installedVersion, String channel) throws IOException, JSONException {
         HttpsURLConnection connection = (HttpsURLConnection) new URL(LATEST_URL).openConnection();
         try {
             connection.setConnectTimeout(10_000);
@@ -108,6 +124,101 @@ final class ReleaseUpdate {
         } finally {
             connection.disconnect();
         }
+    }
+
+    private static ReleaseUpdate checkAtom(String installedVersion, String channel) throws IOException {
+        HttpsURLConnection connection = (HttpsURLConnection) new URL(ATOM_URL).openConnection();
+        try {
+            connection.setConnectTimeout(10_000);
+            connection.setReadTimeout(15_000);
+            connection.setRequestProperty("Accept", "application/atom+xml, application/xml, text/xml");
+            connection.setRequestProperty("User-Agent", "HyperDigest/" + installedVersion);
+            String xml;
+            try (InputStream input = connection.getInputStream()) {
+                xml = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            String selected = Config.sanitizeUpdateChannel(channel);
+            ReleaseUpdate newest = null;
+            Matcher entries = ATOM_ENTRY.matcher(xml);
+            while (entries.find()) {
+                String body = entries.group(1);
+                Matcher link = ATOM_LINK.matcher(body);
+                if (!link.find()) continue;
+                String tag = link.group(2);
+                if (!allowsRelease(tag, false, selected)) continue;
+                if (!isNewerTag(tag, installedVersion)) continue;
+                String content = firstGroup(ATOM_CONTENT, body, "");
+                String notes = cleanNotes(htmlToText(unescapeXml(content)));
+                boolean debugInstalled = installedVersion.endsWith("-debug");
+                String assetName = assetNameFor(tag, debugInstalled);
+                String url = REPO_URL + "/releases/download/" + tag + "/" + assetName;
+                ReleaseUpdate candidate = new ReleaseUpdate(tag, assetName, url, 0L, notes);
+                if (newest == null || compareTags(tag, newest.tag) > 0) newest = candidate;
+            }
+            if (newest != null && newest.downloadUrl != null) {
+                long size = contentLength(newest.downloadUrl);
+                if (size > 0) {
+                    newest = new ReleaseUpdate(newest.tag, newest.apkName,
+                            newest.downloadUrl, size, newest.notes);
+                }
+            }
+            return newest;
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private static String firstGroup(Pattern pattern, String input, String fallback) {
+        Matcher matcher = pattern.matcher(input);
+        return matcher.find() ? matcher.group(1) : fallback;
+    }
+
+    static String versionFromTag(String tag) {
+        if (tag == null) return "";
+        int dash = tag.indexOf('-');
+        if (dash > 0 && tag.substring(0, dash).matches("\\d+")) return tag.substring(dash + 1);
+        return tag.startsWith("v") ? tag.substring(1) : tag;
+    }
+
+    static String assetNameFor(String tag, boolean debug) {
+        return "HyperDigest-v" + versionFromTag(tag) + (debug ? "-debug.apk" : ".apk");
+    }
+
+    private static String unescapeXml(String value) {
+        if (value == null) return "";
+        return value.replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&quot;", "\"").replace("&apos;", "'")
+                .replace("&amp;", "&");
+    }
+
+    private static String htmlToText(String html) {
+        if (html == null) return "";
+        String text = html.replaceAll("(?i)<br\\s*/?>", "\n")
+                .replaceAll("(?i)</p>", "\n")
+                .replaceAll("(?i)</h[1-6]>", "\n")
+                .replaceAll("<[^>]+>", "");
+        return unescapeXml(text).replace('\u00a0', ' ')
+                .replaceAll("\n{3,}", "\n\n").trim();
+    }
+
+    private static long contentLength(String url) {
+        HttpURLConnection connection = null;
+        try {
+            java.net.URLConnection raw = new URL(url).openConnection();
+            if (!(raw instanceof HttpURLConnection)) return 0L;
+            connection = (HttpURLConnection) raw;
+            connection.setInstanceFollowRedirects(true);
+            connection.setRequestMethod("HEAD");
+            connection.setConnectTimeout(5_000);
+            connection.setReadTimeout(5_000);
+            connection.setRequestProperty("User-Agent", "HyperDigest");
+            int code = connection.getResponseCode();
+            if (code >= 200 && code < 400) return Math.max(0L, connection.getContentLengthLong());
+        } catch (Throwable ignored) {
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+        return 0L;
     }
 
     static boolean isStableTag(String tag) {

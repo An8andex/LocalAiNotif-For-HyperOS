@@ -358,15 +358,20 @@ public final class MainActivity extends Activity {
         String channel = Config.sanitizeUpdateChannel(config.getString(
                 Config.KEY_UPDATE_CHANNEL, Config.defaultUpdateChannel()));
         String installed = installedVersion();
+        DiagnosticLog.d("LocalAiNotif", "Auto update check installed=" + installed
+                + " channel=" + channel);
         new Thread(() -> {
             try {
                 ReleaseUpdate update = ReleaseUpdate.check(installed, channel);
+                DiagnosticLog.d("LocalAiNotif", "Auto update check result="
+                        + (update == null ? "none" : update.tag));
                 if (update == null) return;
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     queueUpdatePrompt(update, installed, channel);
                 });
-            } catch (Exception ignored) {
+            } catch (Exception failure) {
+                DiagnosticLog.w("LocalAiNotif", "Auto update check failed: " + failure);
             }
         }, "LocalAiNotif-auto-update").start();
     }

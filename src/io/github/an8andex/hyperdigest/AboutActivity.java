@@ -802,7 +802,11 @@ public final class AboutActivity extends Activity {
                 PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
                 String installed = info.versionName != null ? info.versionName : Config.MODULE_VERSION_NAME;
                 String channel = currentUpdateChannel();
+                DiagnosticLog.d("LocalAiNotif", "Manual update check installed=" + installed
+                        + " channel=" + channel);
                 ReleaseUpdate update = ReleaseUpdate.check(installed, channel);
+                DiagnosticLog.d("LocalAiNotif", "Manual update check result="
+                        + (update == null ? "none" : update.tag));
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     if (update == null) {
@@ -814,6 +818,7 @@ public final class AboutActivity extends Activity {
                     showUpdateDialog(update, installed);
                 });
             } catch (IOException | JSONException | PackageManager.NameNotFoundException | RuntimeException failure) {
+                DiagnosticLog.w("LocalAiNotif", "Manual update check failed: " + failure);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     setUpdateStatus(Messages.CHECK_FAILED_RETRY.get(), false);
