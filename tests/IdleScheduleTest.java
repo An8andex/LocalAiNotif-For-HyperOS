@@ -11,6 +11,8 @@ final class IdleScheduleTest {
         detectsWindowsAcrossMidnight();
         computesNextWindowDelay();
         limitsAndSanitizers();
+        adaptiveBacklogIsBounded();
+        countsAreSanitizedAndSplit();
         keywordMatchingAndNormalization();
         System.out.println("IdleScheduleTest passed");
     }
@@ -72,13 +74,63 @@ final class IdleScheduleTest {
         require(IdleSchedule.autoMaxWaitHours(1) == 2, "auto wait lower bound is 2 h");
         require(IdleSchedule.autoMaxWaitHours(24) == 8, "auto wait upper bound is 8 h");
         long now = 50 * 86_400_000L;
-        require(IdleSchedule.autoMaxBacklog(50000, 1L, now + 1L) == 30, "auto backlog saturates at 30");
-        require(IdleSchedule.autoMaxBacklog(0, 0L, now) == IdleSchedule.DEFAULT_AUTO_MAX_BACKLOG,
+        require(IdleSchedule.autoMaxBacklog(50000000, 1L, now) == 50, "auto backlog saturates at 50");
+        require(IdleSchedule.autoMaxBacklog(0, 0L, now) == IdleSchedule.DEFAULT_ADAPTIVE_BACKLOG,
                 "auto backlog falls back to default");
+        require(IdleSchedule.adaptiveBacklogForDailyMessages(0) == 20, "default before learning");
+        require(IdleSchedule.adaptiveBacklogForDailyMessages(24) == 10, "low traffic clamps to 10");
+        require(IdleSchedule.adaptiveBacklogForDailyMessages(960) == 20, "daily 960 maps to 20");
+        require(IdleSchedule.adaptiveBacklogForDailyMessages(240000) == 50, "high traffic clamps to 50");
         require(IdleSchedule.sanitizeMaxWaitHours(4) == 4, "allowed wait option kept");
         require(IdleSchedule.sanitizeMaxWaitHours(3) == 0, "unknown wait option becomes auto");
         require(IdleSchedule.sanitizeMaxBacklog(20) == 20, "allowed backlog option kept");
         require(IdleSchedule.sanitizeMaxBacklog(15) == 0, "unknown backlog option becomes auto");
+    }
+
+    private static void adaptiveBacklogIsBounded() {
+        long now = 50 * 86_400_000L;
+        require(IdleSchedule.autoMaxBacklog(20 * 50, now - 50 * 86_400_000L, now) >= 10,
+                "adaptive backlog respects lower bound");
+        require(IdleSchedule.autoMaxBacklog(100000, 1L, now) <= 50,
+                "adaptive backlog respects upper bound");
+        int[] buckets = new int[24];
+        buckets[9] = 120; buckets[18] = 80;
+        require(IdleSchedule.dailyMessageRate(buckets, 200, now - 86_400_000L, now) == 200,
+                "daily message rate uses message totals");
+        require(IdleSchedule.dailyMessageRate(buckets, 0, 0L, now) == 0,
+                "daily message rate is zero before learning");
+        require(IdleSchedule.adaptiveBacklogForDailyMessages(480) == 10,
+                "daily 480 rounds to lower bound");
+        require(IdleSchedule.adaptiveBacklogForDailyMessages(2400) == 50,
+                "daily 2400 clamps to upper bound");
+        require(IdleSchedule.adaptiveBacklogForDailyMessages(1200) == 25,
+                "adaptive backlog grows with daily volume");
+    }
+
+    private static void countsAreSanitizedAndSplit() {
+        int[] counts = new int[IdleSchedule.BUCKETS];
+        counts[3] = -5;
+        counts[4] = 2_000_000;
+        counts[5] = 7;
+        int[] clean = IdleSchedule.sanitizeCounts(counts);
+        require(clean[3] == 0, "negative counts drop to zero");
+        require(clean[4] == 1_000_000, "oversized counts are capped");
+        require(clean[5] == 7, "regular counts are kept");
+        require(IdleSchedule.sumCounts(clean) == 1_000_007, "counts are summed");
+        require(IdleSchedule.sumCounts(null) == 0, "missing counts sum to zero");
+        require(IdleSchedule.sumCounts(IdleSchedule.sanitizeCounts(null)) == 0,
+                "missing counts sanitize to zeros");
+        // The daily rate uses the message volume only, so promotions never inflate the threshold.
+        long now = 50 * 86_400_000L;
+        int[] messageBuckets = new int[IdleSchedule.BUCKETS];
+        messageBuckets[9] = 60;
+        require(IdleSchedule.dailyMessageRate(messageBuckets, 60, now - 86_400_000L, now) == 60,
+                "daily rate uses the promotion-free message volume");
+        require(IdleSchedule.dailyMessageRate(null, 0, now - 86_400_000L, now) == 0,
+                "promotion-only days do not raise the message rate");
+        require(IdleSchedule.adaptiveBacklogForDailyMessages(
+                IdleSchedule.dailyMessageRate(null, 0, now, now)) == IdleSchedule.DEFAULT_ADAPTIVE_BACKLOG,
+                "no message volume keeps the default threshold");
     }
 
     private static void keywordMatchingAndNormalization() {

@@ -115,13 +115,18 @@ final class NotificationSummaries {
     private int betaIdleMaxWaitHours;
     private int betaIdleMaxBacklog;
     private int betaIdleAutoWaitHours = IdleSchedule.DEFAULT_AUTO_MAX_WAIT_HOURS;
-    private int betaIdleAutoMaxBacklog = IdleSchedule.DEFAULT_AUTO_MAX_BACKLOG;
+    private int betaIdleAutoMaxBacklog = IdleSchedule.DEFAULT_ADAPTIVE_BACKLOG;
     private long betaIdlePendingSince = -1L;
-    private int betaIdlePendingGroups;
+    private int betaIdlePendingItems;
+    private int betaIdlePendingRecapItems;
     private int betaIdleFailureStreak;
     private long betaIdleLastFlushMs;
     private final Set<String> betaIdleSeenKeys = new HashSet<>();
     private final int[] betaIdlePendingActivity = new int[IdleSchedule.BUCKETS];
+    /** Per-hour counts of notifications that are not promotions (the message volume). */
+    private final int[] betaIdlePendingMessageActivity = new int[IdleSchedule.BUCKETS];
+    /** Per-hour counts of promotions, reported separately from the message volume. */
+    private final int[] betaIdlePendingPromotionActivity = new int[IdleSchedule.BUCKETS];
     private final Runnable betaIdleWake = () -> {
         if (!disposed) refresh();
     };
@@ -1197,8 +1202,11 @@ final class NotificationSummaries {
                         PriorityNotification.notifyUpdated(listeners, notifyPosted, entry.record, entry.sbn);
                     }
                 }
-                if (qualifies && betaIdleHolds(false)
-                        && !betaIdleKeywordHit(entry.title, entry.text)) {
+                if (qualifies && !betaIdleKeywordHit(entry.title, entry.text)
+                        && betaIdleHolds(false)
+                        // Held recaps count as single notification entries: reaching the
+                        // backlog threshold releases them instead of waiting any longer.
+                        && heldRecapCount + betaIdlePendingItems < effectiveBetaIdleMaxBacklog()) {
                     heldRecapCount++;
                     continue;
                 }
@@ -1209,10 +1217,10 @@ final class NotificationSummaries {
                 nextBody = entryBody;
             }
             if (next == null) {
-                if (heldRecapCount > 0) noteBetaIdlePending(heldRecapCount);
+                noteBetaIdlePendingRecap(heldRecapCount);
                 return;
             }
-            if (heldRecapCount > 0) noteBetaIdlePending(heldRecapCount);
+            noteBetaIdlePendingRecap(heldRecapCount);
             requested = next;
             body = nextBody;
             generation = recapGeneration;
@@ -1398,7 +1406,7 @@ final class NotificationSummaries {
         if (betaIdlePendingSince >= 0) {
             long elapsed = SystemClock.elapsedRealtime() - betaIdlePendingSince;
             if (elapsed >= effectiveBetaIdleMaxWaitHours() * 3_600_000L) return false;
-            if (betaIdlePendingGroups >= effectiveBetaIdleMaxBacklog()) return false;
+            if (betaIdlePendingTotal() >= effectiveBetaIdleMaxBacklog()) return false;
         }
         return true;
     }
@@ -1417,29 +1425,100 @@ final class NotificationSummaries {
     }
 
     private boolean betaIdleShouldDeferSummary(Batch batch) {
-        return batch != null && batch.summary != null && !batch.priorityGroup
-                && !betaIdleKeywordHit(batch) && betaIdleHolds(false);
+        if (batch == null || batch.summary == null || batch.priorityGroup) return false;
+        if (betaIdleKeywordHit(batch)) return false;
+        if (!betaIdleHolds(false)) return false;
+        int eligible = betaIdleEligibleItemCount(batch);
+        // Items arriving in one batch count too: reaching threshold releases it immediately.
+        return eligible <= 0 || betaIdlePendingTotal() + eligible < effectiveBetaIdleMaxBacklog();
     }
 
-    private void noteBetaIdlePending(int groups) {
+    /**
+     * The entries of a batch that take part in the idle pipeline. Promotions are excluded item by
+     * item, so a mixed batch keeps its regular notifications in the idle flow while the
+     * promotions are processed right away.
+     */
+    private List<Entry> betaIdleEntries(List<Entry> entries) {
+        if (entries == null || entries.isEmpty()) return List.of();
+        if (!promotionEnabled) return entries;
+        ArrayList<Entry> out = new ArrayList<>(entries.size());
+        for (Entry entry : entries) {
+            // The live mark decides: the cached entry flag can be one cycle behind.
+            if (PromotionNotification.isMarked(entry.sbn)) continue;
+            out.add(entry);
+        }
+        // A batch made only of promotions keeps its own entries: they are summarized separately.
+        return out.isEmpty() ? entries : out;
+    }
+
+    private int betaIdleEligibleItemCount(Batch batch) {
+        if (batch == null || batch.children == null) return 0;
+        int count = 0;
+        for (Entry child : batch.children) {
+            if (promotionEnabled && PromotionNotification.isMarked(child.sbn)) continue;
+            count++;
+        }
+        return count;
+    }
+
+    /** Notification entries waiting for the idle pipeline, summaries plus recaps. */
+    private int betaIdlePendingTotal() {
+        return betaIdlePendingItems + betaIdlePendingRecapItems;
+    }
+
+    /**
+     * Records how many notification entries are held this cycle. The value replaces the previous
+     * one so the same entries are not counted twice, while entries held over several cycles stay
+     * counted until they are dispatched.
+     */
+    private void noteBetaIdlePending(int items) {
         if (!betaIdleActive()) return;
-        long now = SystemClock.elapsedRealtime();
-        if (betaIdlePendingSince < 0) betaIdlePendingSince = now;
-        betaIdlePendingGroups = Math.max(betaIdlePendingGroups, Math.max(1, groups));
-        long elapsed = Math.max(0L, now - betaIdlePendingSince);
+        betaIdlePendingItems = Math.max(0, items);
+        updateBetaIdlePendingClock();
+        scheduleBetaIdleWake();
+    }
+
+    /** Same as {@link #noteBetaIdlePending(int)} for the notification recap queue. */
+    private void noteBetaIdlePendingRecap(int items) {
+        if (!betaIdleActive()) return;
+        betaIdlePendingRecapItems = Math.max(0, items);
+        updateBetaIdlePendingClock();
+        scheduleBetaIdleWake();
+    }
+
+    /** The max-wait clock runs while any notification is held, whichever queue holds it. */
+    private void updateBetaIdlePendingClock() {
+        if (betaIdlePendingTotal() > 0) {
+            if (betaIdlePendingSince < 0) betaIdlePendingSince = SystemClock.elapsedRealtime();
+        } else {
+            betaIdlePendingSince = -1L;
+        }
+    }
+
+    private void scheduleBetaIdleWake() {
+        if (!betaIdleActive()) return;
+        handler.removeCallbacks(betaIdleWake);
+        if (betaIdlePendingTotal() <= 0) return;
+        if (betaIdlePendingTotal() >= effectiveBetaIdleMaxBacklog()) {
+            // Threshold reached: wake immediately instead of waiting for max wait / quiet window.
+            handler.post(betaIdleWake);
+            return;
+        }
+        long elapsed = betaIdlePendingSince >= 0
+                ? Math.max(0L, SystemClock.elapsedRealtime() - betaIdlePendingSince) : 0L;
         long deadlineDelay = Math.max(1_000L,
                 effectiveBetaIdleMaxWaitHours() * 3_600_000L - elapsed);
         long windowDelay = IdleSchedule.millisUntilWindowStart(betaIdleWindowStart,
                 betaIdleWindowHours, ZonedDateTime.now());
-        long delay = Math.max(1_000L, Math.min(deadlineDelay, windowDelay));
-        handler.removeCallbacks(betaIdleWake);
-        handler.postDelayed(betaIdleWake, delay);
+        handler.postDelayed(betaIdleWake, Math.max(1_000L, Math.min(deadlineDelay, windowDelay)));
     }
 
     private void clearBetaIdlePending() {
-        if (betaIdlePendingSince < 0 && betaIdlePendingGroups == 0) return;
+        if (betaIdlePendingSince < 0 && betaIdlePendingItems == 0
+                && betaIdlePendingRecapItems == 0) return;
         betaIdlePendingSince = -1L;
-        betaIdlePendingGroups = 0;
+        betaIdlePendingItems = 0;
+        betaIdlePendingRecapItems = 0;
         handler.removeCallbacks(betaIdleWake);
     }
 
@@ -1467,7 +1546,7 @@ final class NotificationSummaries {
         betaIdleAutoWaitHours = settings.getInt(Config.KEY_BETA_IDLE_EFFECTIVE_WAIT,
                 IdleSchedule.autoMaxWaitHours(hours));
         betaIdleAutoMaxBacklog = Math.max(1, settings.getInt(Config.KEY_BETA_IDLE_EFFECTIVE_BACKLOG,
-                IdleSchedule.DEFAULT_AUTO_MAX_BACKLOG));
+                IdleSchedule.DEFAULT_ADAPTIVE_BACKLOG));
         if (!betaIdleActive()) {
             betaIdleFailureStreak = 0;
             clearBetaIdlePending();
@@ -1481,8 +1560,16 @@ final class NotificationSummaries {
         for (Entry entry : snapshot) {
             String key = entry.sbn.getKey();
             current.add(key);
-            if (betaIdleSeenKeys.add(key) && betaIdlePendingActivity[hour] < 1000) {
-                betaIdlePendingActivity[hour]++;
+            if (!betaIdleSeenKeys.add(key)) continue;
+            // The live mark decides: the cached entry flag can be one cycle behind.
+            boolean promotion = promotionEnabled && PromotionNotification.isMarked(entry.sbn);
+            if (betaIdlePendingActivity[hour] < 1000) betaIdlePendingActivity[hour]++;
+            if (promotion) {
+                if (betaIdlePendingPromotionActivity[hour] < 1000) {
+                    betaIdlePendingPromotionActivity[hour]++;
+                }
+            } else if (betaIdlePendingMessageActivity[hour] < 1000) {
+                betaIdlePendingMessageActivity[hour]++;
             }
         }
         betaIdleSeenKeys.retainAll(current);
@@ -1490,26 +1577,31 @@ final class NotificationSummaries {
         if (betaIdleLastFlushMs == 0L) betaIdleLastFlushMs = now;
         if (now - betaIdleLastFlushMs >= 600_000L) flushBetaIdleActivity();
         DiagnosticLog.d(TAG, "beta idle activity hour=" + hour + " pending="
-                + betaIdlePendingActivity[hour] + " enabled=" + betaIdleEnabled);
+                + betaIdlePendingActivity[hour] + " messages="
+                + betaIdlePendingMessageActivity[hour] + " promotions="
+                + betaIdlePendingPromotionActivity[hour] + " enabled=" + betaIdleEnabled);
     }
 
     private void flushBetaIdleActivity() {
         if (!betaIdleEnabled) return;
         int[] counts = betaIdlePendingActivity.clone();
-        boolean any = false;
-        for (int value : counts) {
-            if (value > 0) {
-                any = true;
-                break;
-            }
-        }
+        // Message volume excludes promotions, so the adaptive threshold measures real traffic.
+        int[] messageCounts = betaIdlePendingMessageActivity.clone();
+        int[] promotionCounts = betaIdlePendingPromotionActivity.clone();
+        int promotionTotal = IdleSchedule.sumCounts(promotionCounts);
         betaIdleLastFlushMs = SystemClock.elapsedRealtime();
-        if (!any) return;
+        if (IdleSchedule.sumCounts(counts) <= 0) return;
         Arrays.fill(betaIdlePendingActivity, 0);
+        Arrays.fill(betaIdlePendingMessageActivity, 0);
+        Arrays.fill(betaIdlePendingPromotionActivity, 0);
+        final int finalPromotionTotal = promotionTotal;
         submitWork(() -> {
             try {
                 Bundle input = new Bundle();
                 input.putIntArray("counts", counts);
+                input.putIntArray("message_counts", messageCounts);
+                input.putIntArray("promotion_counts", promotionCounts);
+                input.putInt("promotion_count", finalPromotionTotal);
                 ModuleMain.callProvider(context, Config.METHOD_REPORT_IDLE_ACTIVITY, input);
             } catch (Throwable t) {
                 DiagnosticLog.w(TAG, "Could not report idle activity", t);
@@ -1523,6 +1615,10 @@ final class NotificationSummaries {
         betaIdleClassify = false;
         betaIdleFailureStreak = 0;
         clearBetaIdlePending();
+        // Drop the unreported activity so a later restart does not flush stale counts.
+        Arrays.fill(betaIdlePendingActivity, 0);
+        Arrays.fill(betaIdlePendingMessageActivity, 0);
+        Arrays.fill(betaIdlePendingPromotionActivity, 0);
         DiagnosticLog.w(TAG, "Idle batching circuit breaker tripped (" + reason
                 + "); falling back to real-time scheduling");
         submitWork(() -> {
@@ -1756,33 +1852,65 @@ final class NotificationSummaries {
             boolean classifyHold = summaryHold && betaIdleClassify
                     && !(reduceController != null && reduceController.hasPendingNotifications());
             List<Batch> dispatchable = new ArrayList<>();
+            List<Batch> heldBatches = new ArrayList<>();
             int count = 0;
             int held = 0;
             for (Batch batch : batches) {
                 int pending = unsent(batch);
                 if (pending == 0) continue;
-                boolean hit = summaryHold && betaIdleKeywordHit(batch);
-                boolean summaryNeeded = batch.summary != null && !cachedGroups.containsKey(batch.id);
-                boolean holdingClassify = classifyHold && !hit && !batch.priorityGroup
-                        && !batch.toClassify.isEmpty();
-                boolean holdingSummaryOnly = !holdingClassify && summaryHold && !hit
-                        && !batch.priorityGroup && summaryNeeded && batch.toClassify.isEmpty();
-                if (holdingClassify || holdingSummaryOnly) {
-                    held++;
+                boolean promotionBatch = promotionEnabled && !batch.children.isEmpty()
+                        && batch.children.stream().allMatch(
+                                child -> PromotionNotification.isMarked(child.sbn));
+                if (promotionBatch) {
+                    // Promotion notifications are not delayed, counted or batched.
+                    dispatchable.add(batch);
+                    count += pending;
                     continue;
                 }
-                if (summaryHold && !hit && !batch.priorityGroup && summaryNeeded) {
-                    // Classification runs now; request() defers only the summary call.
-                    held++;
+                boolean hit = summaryHold && betaIdleKeywordHit(batch);
+                boolean summaryNeeded = batch.summary != null && !cachedGroups.containsKey(batch.id);
+                // Only the promotion items are excluded; regular notifications in a mixed batch
+                // still take part in the idle pipeline.
+                boolean eligibleForIdle = !batch.priorityGroup && !hit;
+                int eligibleItems = eligibleForIdle ? betaIdleEligibleItemCount(batch) : 0;
+                boolean holdingClassify = classifyHold && eligibleForIdle
+                        && !batch.toClassify.isEmpty();
+                boolean holdingSummaryOnly = !holdingClassify && summaryHold && eligibleForIdle
+                        && summaryNeeded && batch.toClassify.isEmpty();
+                if (holdingClassify || holdingSummaryOnly) {
+                    // Held for the quiet window; counted as single notification entries.
+                    heldBatches.add(batch);
+                    held += eligibleItems;
+                    continue;
+                }
+                if (summaryHold && eligibleForIdle && summaryNeeded) {
+                    // Classification runs now; request() defers only the summary call until the
+                    // backlog threshold, max wait or quiet window releases the batch.
+                    heldBatches.add(batch);
+                    held += eligibleItems;
+                    dispatchable.add(batch);
+                    count += pending;
+                    continue;
                 }
                 dispatchable.add(batch);
                 count += pending;
             }
-            if (held > 0) noteBetaIdlePending(held);
-            else clearBetaIdlePending();
+            // Threshold reached: release every held batch now instead of waiting for the
+            // maximum wait or the quiet window.
+            boolean forceFlush = held + betaIdlePendingRecapItems >= effectiveBetaIdleMaxBacklog();
+            if (forceFlush) {
+                for (Batch batch : heldBatches) {
+                    if (!dispatchable.contains(batch)) {
+                        dispatchable.add(batch);
+                        count += unsent(batch);
+                    }
+                }
+            }
+            // A forced flush releases the held entries now, so the pending count starts over.
+            noteBetaIdlePending(forceFlush ? 0 : held);
             if (count >= threshold) {
                 List<Batch> snapshot = new ArrayList<>(dispatchable);
-                return () -> dispatch(snapshot);
+                return () -> dispatch(snapshot, forceFlush);
             }
         } catch (Exception e) {
             DiagnosticLog.e(TAG, "Failed to collect active notifications", e);
@@ -1790,7 +1918,11 @@ final class NotificationSummaries {
         return null;
     }
 
-    private void dispatch(List<Batch> batches) {
+    /**
+     * Dispatches the planned batches. A forced flush (backlog threshold reached) never defers the
+     * summary call again, so the held notifications are summarized right away.
+     */
+    private void dispatch(List<Batch> batches, boolean forceFlush) {
         try {
             for (Batch batch : batches) {
                 if (disposed) return;
@@ -1803,7 +1935,7 @@ final class NotificationSummaries {
                     classificationInFlight.add(entry.classificationToken);
                 }
                 boolean needsSummary = batch.summary != null && !cachedGroups.containsKey(batch.id);
-                boolean deferSummary = needsSummary && betaIdleShouldDeferSummary(batch);
+                boolean deferSummary = needsSummary && !forceFlush && betaIdleShouldDeferSummary(batch);
                 long generation = summaryGeneration;
                 submitWork(() -> request(batch, needsSummary, deferSummary, generation));
             }
@@ -1890,9 +2022,13 @@ final class NotificationSummaries {
             return;
         }
         PriorityDecision cached = priorityDecisions.get(key);
-        if (!betaIdleKeywordHit(entry.title, entry.text) && !reduce
+        // Read the live mark: the cached entry flag can be one collection cycle behind.
+        boolean promotionCandidate = promotionEnabled && PromotionNotification.isMarked(sbn);
+        if (!promotionCandidate && !betaIdleKeywordHit(entry.title, entry.text) && !reduce
                 && betaIdleHolds(true)) {
-            noteBetaIdlePending(1);
+            // Classification is deferred; the entry is counted with the held batch in
+            // prepareDispatch so the same notification is never counted twice.
+            scheduleBetaIdleWake();
             return;
         }
         if (cached != null && cached.matches(entry.fingerprint, notification.getChannelId())) {
@@ -2057,19 +2193,22 @@ final class NotificationSummaries {
                     Bundle input = new Bundle();
                     ArrayList<String> messages = new ArrayList<>();
                     ArrayList<String> titles = new ArrayList<>();
-                    for (Entry entry : batch.requested) {
+                    // Promotions are summarized on their own; they never join the batch summary.
+                    List<Entry> summarized = betaIdleEntries(batch.requested);
+                    for (Entry entry : summarized) {
                         messages.add(entry.text);
                         titles.add(GroupSummaryData.summaryTitle(entry.sbn, entry.title));
                     }
                     input.putStringArrayList("messageList", messages);
                     input.putStringArrayList("titles", titles);
-                    String packageName = GroupSummaryData.summaryPackage(batch.children.get(0).sbn);
+                    List<Entry> summaryChildren = betaIdleEntries(batch.children);
+                    String packageName = GroupSummaryData.summaryPackage(summaryChildren.get(0).sbn);
                     input.putString("package", packageName);
                     input.putString("appLabel", appLabel(packageName));
-                    input.putInt("totalCount", batch.children.size());
-                    input.putInt("distinctTitles", countDistinctTitles(batch.children));
+                    input.putInt("totalCount", summaryChildren.size());
+                    input.putInt("distinctTitles", countDistinctTitles(summaryChildren));
                     input.putBoolean(Config.KEY_INCLUDE_ITEM_SUMMARIES, false);
-                    DiagnosticLog.i(TAG, "Requesting group summary: " + batch.requested.size() + " notification(s)");
+                    DiagnosticLog.i(TAG, "Requesting group summary: " + summarized.size() + " notification(s)");
                     reply = ModuleMain.callProvider(context, "summarize_group", input);
                     summaryTransientFailure = (reply == null);
                 } catch (Exception e) {

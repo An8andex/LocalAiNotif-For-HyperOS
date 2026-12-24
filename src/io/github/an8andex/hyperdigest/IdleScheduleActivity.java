@@ -52,7 +52,8 @@ public final class IdleScheduleActivity extends Activity {
     private int mMaxWaitHours;
     private int mMaxBacklog;
     private int mAutoMaxWaitHours = IdleSchedule.DEFAULT_AUTO_MAX_WAIT_HOURS;
-    private int mAutoMaxBacklog = IdleSchedule.DEFAULT_AUTO_MAX_BACKLOG;
+    private int mAutoMaxBacklog = IdleSchedule.DEFAULT_ADAPTIVE_BACKLOG;
+    private int mDailyMessages;
     private int[] mBuckets = new int[IdleSchedule.BUCKETS];
 
     @Override
@@ -397,6 +398,7 @@ public final class IdleScheduleActivity extends Activity {
         }
         mAutoMaxWaitHours = idle.getInt("auto_max_wait_hours", mAutoMaxWaitHours);
         mAutoMaxBacklog = idle.getInt("auto_max_backlog", mAutoMaxBacklog);
+        mDailyMessages = idle.getInt("daily_messages", mDailyMessages);
         render();
     }
 
@@ -409,21 +411,24 @@ public final class IdleScheduleActivity extends Activity {
         mKeywordsRow.value.setText(Messages.IDLE_KEYWORDS_COUNT.format(parsed.size()));
 
         boolean active = mEnabled && mLearned && mWindowStart >= 0 && mWindowHours > 0;
+        String statusDetail;
         if (active) {
             mStatusRow.value.setText(Messages.IDLE_STATE_ACTIVE.get());
-            mStatusRow.summary.setText(Messages.IDLE_WINDOW_VALUE.format(
-                    windowLabel(mWindowStart, mWindowHours)));
-            mStatusRow.summary.setVisibility(View.VISIBLE);
+            statusDetail = Messages.IDLE_WINDOW_VALUE.format(
+                    windowLabel(mWindowStart, mWindowHours));
         } else if (mEnabled) {
             mStatusRow.value.setText(Messages.IDLE_STATE_LEARNING.get());
-            mStatusRow.summary.setText(Messages.IDLE_LEARNING_PROGRESS.format(
-                    mProgressHours, mSamples));
-            mStatusRow.summary.setVisibility(View.VISIBLE);
+            statusDetail = Messages.IDLE_LEARNING_PROGRESS.format(mProgressHours, mSamples);
         } else {
             mStatusRow.value.setText(Messages.IDLE_STATE_OFF.get());
-            mStatusRow.summary.setText(Messages.IDLE_OFF_HINT.get());
-            mStatusRow.summary.setVisibility(View.VISIBLE);
+            statusDetail = Messages.IDLE_OFF_HINT.get();
         }
+        // The learned message volume is appended, so it never replaces the state hint.
+        if (mLearned && mDailyMessages > 0) {
+            statusDetail = statusDetail + " · " + Messages.IDLE_DAILY_MESSAGES.format(mDailyMessages);
+        }
+        mStatusRow.summary.setText(statusDetail);
+        mStatusRow.summary.setVisibility(View.VISIBLE);
         if (mLearned && mWindowStart >= 0 && mWindowHours > 0) {
             mWindowRow.value.setText(windowLabel(mWindowStart, mWindowHours));
         } else {
