@@ -411,29 +411,28 @@ public final class IdleScheduleActivity extends Activity {
         mKeywordsRow.value.setText(Messages.IDLE_KEYWORDS_COUNT.format(parsed.size()));
 
         boolean active = mEnabled && mLearned && mWindowStart >= 0 && mWindowHours > 0;
+        String statusDetail;
         if (active) {
             mStatusRow.value.setText(Messages.IDLE_STATE_ACTIVE.get());
-            mStatusRow.summary.setText(Messages.IDLE_WINDOW_VALUE.format(
-                    windowLabel(mWindowStart, mWindowHours)));
-            mStatusRow.summary.setVisibility(View.VISIBLE);
+            statusDetail = Messages.IDLE_WINDOW_VALUE.format(
+                    windowLabel(mWindowStart, mWindowHours));
         } else if (mEnabled) {
             mStatusRow.value.setText(Messages.IDLE_STATE_LEARNING.get());
-            mStatusRow.summary.setText(Messages.IDLE_LEARNING_PROGRESS.format(
-                    mProgressHours, mSamples));
-            mStatusRow.summary.setVisibility(View.VISIBLE);
+            statusDetail = Messages.IDLE_LEARNING_PROGRESS.format(mProgressHours, mSamples);
         } else {
             mStatusRow.value.setText(Messages.IDLE_STATE_OFF.get());
-            mStatusRow.summary.setText(Messages.IDLE_OFF_HINT.get());
-            mStatusRow.summary.setVisibility(View.VISIBLE);
+            statusDetail = Messages.IDLE_OFF_HINT.get();
         }
+        // The learned message volume is appended, so it never replaces the state hint.
+        if (mLearned && mDailyMessages > 0) {
+            statusDetail = statusDetail + " · " + Messages.IDLE_DAILY_MESSAGES.format(mDailyMessages);
+        }
+        mStatusRow.summary.setText(statusDetail);
+        mStatusRow.summary.setVisibility(View.VISIBLE);
         if (mLearned && mWindowStart >= 0 && mWindowHours > 0) {
             mWindowRow.value.setText(windowLabel(mWindowStart, mWindowHours));
         } else {
             mWindowRow.value.setText(Messages.IDLE_WINDOW_NONE.get());
-        }
-        if (mLearned && mDailyMessages > 0) {
-            mStatusRow.summary.setText(Messages.IDLE_DAILY_MESSAGES.format(mDailyMessages)
-                    + " · " + Messages.IDLE_WINDOW_VALUE.format(windowLabel(mWindowStart, mWindowHours)));
         }
         mWaitRow.value.setText(limitLabel(true, mMaxWaitHours));
         mBacklogRow.value.setText(limitLabel(false, mMaxBacklog));

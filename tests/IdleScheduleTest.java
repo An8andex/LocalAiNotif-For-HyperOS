@@ -12,6 +12,7 @@ final class IdleScheduleTest {
         computesNextWindowDelay();
         limitsAndSanitizers();
         adaptiveBacklogIsBounded();
+        countsAreSanitizedAndSplit();
         keywordMatchingAndNormalization();
         System.out.println("IdleScheduleTest passed");
     }
@@ -104,6 +105,32 @@ final class IdleScheduleTest {
                 "daily 2400 clamps to upper bound");
         require(IdleSchedule.adaptiveBacklogForDailyMessages(1200) == 25,
                 "adaptive backlog grows with daily volume");
+    }
+
+    private static void countsAreSanitizedAndSplit() {
+        int[] counts = new int[IdleSchedule.BUCKETS];
+        counts[3] = -5;
+        counts[4] = 2_000_000;
+        counts[5] = 7;
+        int[] clean = IdleSchedule.sanitizeCounts(counts);
+        require(clean[3] == 0, "negative counts drop to zero");
+        require(clean[4] == 1_000_000, "oversized counts are capped");
+        require(clean[5] == 7, "regular counts are kept");
+        require(IdleSchedule.sumCounts(clean) == 1_000_007, "counts are summed");
+        require(IdleSchedule.sumCounts(null) == 0, "missing counts sum to zero");
+        require(IdleSchedule.sumCounts(IdleSchedule.sanitizeCounts(null)) == 0,
+                "missing counts sanitize to zeros");
+        // The daily rate uses the message volume only, so promotions never inflate the threshold.
+        long now = 50 * 86_400_000L;
+        int[] messageBuckets = new int[IdleSchedule.BUCKETS];
+        messageBuckets[9] = 60;
+        require(IdleSchedule.dailyMessageRate(messageBuckets, 60, now - 86_400_000L, now) == 60,
+                "daily rate uses the promotion-free message volume");
+        require(IdleSchedule.dailyMessageRate(null, 0, now - 86_400_000L, now) == 0,
+                "promotion-only days do not raise the message rate");
+        require(IdleSchedule.adaptiveBacklogForDailyMessages(
+                IdleSchedule.dailyMessageRate(null, 0, now, now)) == IdleSchedule.DEFAULT_ADAPTIVE_BACKLOG,
+                "no message volume keeps the default threshold");
     }
 
     private static void keywordMatchingAndNormalization() {

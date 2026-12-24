@@ -479,6 +479,8 @@ public final class InferenceProvider extends ContentProvider {
         out.putInt("promotion_total", promotionTotal);
         out.putInt("daily_messages", IdleSchedule.dailyMessageRate(
                 messageBuckets, messageTotal, idle.firstAt, now));
+        out.putInt("daily_promotions", IdleSchedule.dailyMessageRate(
+                null, promotionTotal, idle.firstAt, now));
         out.putIntArray("message_buckets", messageBuckets);
         out.putBoolean(Config.KEY_BETA_IDLE_ENABLED, prefs.getBoolean(
                 Config.KEY_BETA_IDLE_ENABLED, Config.DEFAULT_BETA_IDLE_ENABLED));
@@ -515,17 +517,34 @@ public final class InferenceProvider extends ContentProvider {
             int delta = Math.max(0, Math.min(1_000_000, deltas[i]));
             if (delta <= 0) continue;
             buckets[i] = Math.min(1_000_000, buckets[i] + delta);
-            messageBuckets[i] = Math.min(1_000_000, messageBuckets[i] + delta);
             added += delta;
         }
         if (added <= 0) return Bundle.EMPTY;
+        // Message volume excludes promotions; the promotion share is learned separately.
+        int[] reportedMessageCounts = input.getIntArray("message_counts");
+        int[] reportedPromotionCounts = input.getIntArray("promotion_counts");
+        // Older clients report only the total count, so the message volume falls back to it.
+        int[] messageDeltas = reportedMessageCounts != null
+                ? IdleSchedule.sanitizeCounts(reportedMessageCounts) : deltas.clone();
+        int messageAdded = 0;
+        for (int i = 0; i < messageBuckets.length; i++) {
+            int delta = Math.min(messageDeltas[i], deltas[i]);
+            if (delta <= 0) continue;
+            messageBuckets[i] = Math.min(1_000_000, messageBuckets[i] + delta);
+            messageAdded += delta;
+        }
+        int promotionDelta = input.getInt("promotion_count", 0);
+        if (reportedPromotionCounts != null) {
+            promotionDelta = IdleSchedule.sumCounts(
+                    IdleSchedule.sanitizeCounts(reportedPromotionCounts));
+        }
+        promotionDelta = Math.max(0, Math.min(1_000_000, promotionDelta));
         int samples = Math.min(1_000_000, before.samples + added);
         long firstAt = before.firstAt > 0 ? before.firstAt : now;
         int messageTotal = Math.min(1_000_000, Math.max(0,
-                prefs.getInt(Config.KEY_BETA_IDLE_MESSAGE_TOTAL, 0)) + added);
-        int promotionDelta = input.getInt("promotion_count", 0);
+                prefs.getInt(Config.KEY_BETA_IDLE_MESSAGE_TOTAL, 0)) + messageAdded);
         int promotionTotal = Math.min(1_000_000, Math.max(0,
-                prefs.getInt(Config.KEY_BETA_IDLE_PROMOTION_TOTAL, 0)) + Math.max(0, promotionDelta));
+                prefs.getInt(Config.KEY_BETA_IDLE_PROMOTION_TOTAL, 0)) + promotionDelta);
         prefs.edit()
                 .putString(Config.KEY_BETA_IDLE_BUCKETS, encodeIdleBuckets(buckets))
                 .putString(Config.KEY_BETA_IDLE_MESSAGE_BUCKETS, encodeIdleBuckets(messageBuckets))

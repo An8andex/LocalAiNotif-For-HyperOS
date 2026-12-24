@@ -130,6 +130,27 @@ final class IdleSchedule {
         return Math.max(MIN_ADAPTIVE_BACKLOG, Math.min(MAX_ADAPTIVE_BACKLOG, target));
     }
 
+    /**
+     * Sanitizes reported per-hour counts: negative values drop to zero and oversized values are
+     * capped, so a malformed report cannot corrupt the learned statistics.
+     */
+    static int[] sanitizeCounts(int[] counts) {
+        int[] out = new int[BUCKETS];
+        if (counts == null) return out;
+        for (int i = 0; i < BUCKETS && i < counts.length; i++) {
+            out[i] = Math.max(0, Math.min(1_000_000, counts[i]));
+        }
+        return out;
+    }
+
+    /** Total of a sanitized per-hour count array. */
+    static int sumCounts(int[] counts) {
+        int total = 0;
+        if (counts == null) return total;
+        for (int value : counts) total += Math.max(0, value);
+        return total;
+    }
+
     static int sanitizeMaxWaitHours(int hours) {
         for (int option : MAX_WAIT_OPTIONS) {
             if (option == hours) return hours;
