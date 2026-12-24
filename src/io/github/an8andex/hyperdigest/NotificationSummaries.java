@@ -123,6 +123,10 @@ final class NotificationSummaries {
     private long betaIdleLastFlushMs;
     private final Set<String> betaIdleSeenKeys = new HashSet<>();
     private final int[] betaIdlePendingActivity = new int[IdleSchedule.BUCKETS];
+    /** Per-hour counts of notifications that are not promotions (the message volume). */
+    private final int[] betaIdlePendingMessageActivity = new int[IdleSchedule.BUCKETS];
+    /** Per-hour counts of promotions, reported separately from the message volume. */
+    private final int[] betaIdlePendingPromotionActivity = new int[IdleSchedule.BUCKETS];
     private final Runnable betaIdleWake = () -> {
         if (!disposed) refresh();
     };
@@ -1423,18 +1427,35 @@ final class NotificationSummaries {
     private boolean betaIdleShouldDeferSummary(Batch batch) {
         if (batch == null || batch.summary == null || batch.priorityGroup) return false;
         if (betaIdleKeywordHit(batch)) return false;
-        if (promotionEnabled && batch.children.stream().anyMatch(child -> child.promotion)) return false;
         if (!betaIdleHolds(false)) return false;
         int eligible = betaIdleEligibleItemCount(batch);
         // Items arriving in one batch count too: reaching threshold releases it immediately.
         return eligible <= 0 || betaIdlePendingTotal() + eligible < effectiveBetaIdleMaxBacklog();
     }
 
+    /**
+     * The entries of a batch that take part in the idle pipeline. Promotions are excluded item by
+     * item, so a mixed batch keeps its regular notifications in the idle flow while the
+     * promotions are processed right away.
+     */
+    private List<Entry> betaIdleEntries(List<Entry> entries) {
+        if (entries == null || entries.isEmpty()) return List.of();
+        if (!promotionEnabled) return entries;
+        ArrayList<Entry> out = new ArrayList<>(entries.size());
+        for (Entry entry : entries) {
+            // The live mark decides: the cached entry flag can be one cycle behind.
+            if (PromotionNotification.isMarked(entry.sbn)) continue;
+            out.add(entry);
+        }
+        // A batch made only of promotions keeps its own entries: they are summarized separately.
+        return out.isEmpty() ? entries : out;
+    }
+
     private int betaIdleEligibleItemCount(Batch batch) {
         if (batch == null || batch.children == null) return 0;
         int count = 0;
         for (Entry child : batch.children) {
-            if (promotionEnabled && child.promotion) continue;
+            if (promotionEnabled && PromotionNotification.isMarked(child.sbn)) continue;
             count++;
         }
         return count;
@@ -1539,8 +1560,16 @@ final class NotificationSummaries {
         for (Entry entry : snapshot) {
             String key = entry.sbn.getKey();
             current.add(key);
-            if (betaIdleSeenKeys.add(key) && betaIdlePendingActivity[hour] < 1000) {
-                betaIdlePendingActivity[hour]++;
+            if (!betaIdleSeenKeys.add(key)) continue;
+            // The live mark decides: the cached entry flag can be one cycle behind.
+            boolean promotion = promotionEnabled && PromotionNotification.isMarked(entry.sbn);
+            if (betaIdlePendingActivity[hour] < 1000) betaIdlePendingActivity[hour]++;
+            if (promotion) {
+                if (betaIdlePendingPromotionActivity[hour] < 1000) {
+                    betaIdlePendingPromotionActivity[hour]++;
+                }
+            } else if (betaIdlePendingMessageActivity[hour] < 1000) {
+                betaIdlePendingMessageActivity[hour]++;
             }
         }
         betaIdleSeenKeys.retainAll(current);
@@ -1548,26 +1577,31 @@ final class NotificationSummaries {
         if (betaIdleLastFlushMs == 0L) betaIdleLastFlushMs = now;
         if (now - betaIdleLastFlushMs >= 600_000L) flushBetaIdleActivity();
         DiagnosticLog.d(TAG, "beta idle activity hour=" + hour + " pending="
-                + betaIdlePendingActivity[hour] + " enabled=" + betaIdleEnabled);
+                + betaIdlePendingActivity[hour] + " messages="
+                + betaIdlePendingMessageActivity[hour] + " promotions="
+                + betaIdlePendingPromotionActivity[hour] + " enabled=" + betaIdleEnabled);
     }
 
     private void flushBetaIdleActivity() {
         if (!betaIdleEnabled) return;
         int[] counts = betaIdlePendingActivity.clone();
-        boolean any = false;
-        for (int value : counts) {
-            if (value > 0) {
-                any = true;
-                break;
-            }
-        }
+        // Message volume excludes promotions, so the adaptive threshold measures real traffic.
+        int[] messageCounts = betaIdlePendingMessageActivity.clone();
+        int[] promotionCounts = betaIdlePendingPromotionActivity.clone();
+        int promotionTotal = IdleSchedule.sumCounts(promotionCounts);
         betaIdleLastFlushMs = SystemClock.elapsedRealtime();
-        if (!any) return;
+        if (IdleSchedule.sumCounts(counts) <= 0) return;
         Arrays.fill(betaIdlePendingActivity, 0);
+        Arrays.fill(betaIdlePendingMessageActivity, 0);
+        Arrays.fill(betaIdlePendingPromotionActivity, 0);
+        final int finalPromotionTotal = promotionTotal;
         submitWork(() -> {
             try {
                 Bundle input = new Bundle();
                 input.putIntArray("counts", counts);
+                input.putIntArray("message_counts", messageCounts);
+                input.putIntArray("promotion_counts", promotionCounts);
+                input.putInt("promotion_count", finalPromotionTotal);
                 ModuleMain.callProvider(context, Config.METHOD_REPORT_IDLE_ACTIVITY, input);
             } catch (Throwable t) {
                 DiagnosticLog.w(TAG, "Could not report idle activity", t);
@@ -1581,6 +1615,10 @@ final class NotificationSummaries {
         betaIdleClassify = false;
         betaIdleFailureStreak = 0;
         clearBetaIdlePending();
+        // Drop the unreported activity so a later restart does not flush stale counts.
+        Arrays.fill(betaIdlePendingActivity, 0);
+        Arrays.fill(betaIdlePendingMessageActivity, 0);
+        Arrays.fill(betaIdlePendingPromotionActivity, 0);
         DiagnosticLog.w(TAG, "Idle batching circuit breaker tripped (" + reason
                 + "); falling back to real-time scheduling");
         submitWork(() -> {
@@ -1820,10 +1858,9 @@ final class NotificationSummaries {
             for (Batch batch : batches) {
                 int pending = unsent(batch);
                 if (pending == 0) continue;
-                boolean containsPromotion = promotionEnabled && batch.children.stream()
-                        .anyMatch(child -> child.promotion);
                 boolean promotionBatch = promotionEnabled && !batch.children.isEmpty()
-                        && batch.children.stream().allMatch(child -> child.promotion);
+                        && batch.children.stream().allMatch(
+                                child -> PromotionNotification.isMarked(child.sbn));
                 if (promotionBatch) {
                     // Promotion notifications are not delayed, counted or batched.
                     dispatchable.add(batch);
@@ -1832,7 +1869,9 @@ final class NotificationSummaries {
                 }
                 boolean hit = summaryHold && betaIdleKeywordHit(batch);
                 boolean summaryNeeded = batch.summary != null && !cachedGroups.containsKey(batch.id);
-                boolean eligibleForIdle = !containsPromotion && !batch.priorityGroup && !hit;
+                // Only the promotion items are excluded; regular notifications in a mixed batch
+                // still take part in the idle pipeline.
+                boolean eligibleForIdle = !batch.priorityGroup && !hit;
                 int eligibleItems = eligibleForIdle ? betaIdleEligibleItemCount(batch) : 0;
                 boolean holdingClassify = classifyHold && eligibleForIdle
                         && !batch.toClassify.isEmpty();
@@ -2154,19 +2193,22 @@ final class NotificationSummaries {
                     Bundle input = new Bundle();
                     ArrayList<String> messages = new ArrayList<>();
                     ArrayList<String> titles = new ArrayList<>();
-                    for (Entry entry : batch.requested) {
+                    // Promotions are summarized on their own; they never join the batch summary.
+                    List<Entry> summarized = betaIdleEntries(batch.requested);
+                    for (Entry entry : summarized) {
                         messages.add(entry.text);
                         titles.add(GroupSummaryData.summaryTitle(entry.sbn, entry.title));
                     }
                     input.putStringArrayList("messageList", messages);
                     input.putStringArrayList("titles", titles);
-                    String packageName = GroupSummaryData.summaryPackage(batch.children.get(0).sbn);
+                    List<Entry> summaryChildren = betaIdleEntries(batch.children);
+                    String packageName = GroupSummaryData.summaryPackage(summaryChildren.get(0).sbn);
                     input.putString("package", packageName);
                     input.putString("appLabel", appLabel(packageName));
-                    input.putInt("totalCount", batch.children.size());
-                    input.putInt("distinctTitles", countDistinctTitles(batch.children));
+                    input.putInt("totalCount", summaryChildren.size());
+                    input.putInt("distinctTitles", countDistinctTitles(summaryChildren));
                     input.putBoolean(Config.KEY_INCLUDE_ITEM_SUMMARIES, false);
-                    DiagnosticLog.i(TAG, "Requesting group summary: " + batch.requested.size() + " notification(s)");
+                    DiagnosticLog.i(TAG, "Requesting group summary: " + summarized.size() + " notification(s)");
                     reply = ModuleMain.callProvider(context, "summarize_group", input);
                     summaryTransientFailure = (reply == null);
                 } catch (Exception e) {
