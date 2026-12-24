@@ -735,7 +735,7 @@
   "update_channel_used": "업데이트 채널: %s",
   "qq_invite_title": "HyperDigest 테스트 그룹 가입",
   "qq_invite_body": "테스트 버전 받기, 문제 보고, 의견 공유. 아래 그룹 번호를 탭하면 QQ가 열립니다:",
-  "qq_invite_hint": "그룹 760194073 · 24시간에 최대 1회 표시",
+  "qq_invite_hint": "그룹 760194073 · 6시간에 최대 1회 표시",
   "qq_open_failed": "QQ를 열 수 없습니다. 그룹 번호 760194073을 복사했습니다.",
   "digest_history_title": "요약 기록",
   "digest_history_hint": "최근 3일간의 요약 보기",
