@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.an8andex.hyperdigest"
-    android:versionCode="69"
-    android:versionName="2.8.5beta8">
+    android:versionCode="70"
+    android:versionName="2.8.5beta9">
 
     <uses-sdk
         android:minSdkVersion="34"
