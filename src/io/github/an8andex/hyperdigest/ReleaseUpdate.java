@@ -68,6 +68,15 @@ final class ReleaseUpdate {
     }
 
     static ReleaseUpdate check(String installedVersion) throws IOException, JSONException {
+        return check(installedVersion, Config.defaultUpdateChannel());
+    }
+
+    /**
+     * Checks the selected channel against this repository's GitHub Releases.
+     * Stable channel accepts only non-prerelease stable tags; beta channel accepts every
+     * non-draft release and returns the highest version (stable releases included).
+     */
+    static ReleaseUpdate check(String installedVersion, String channel) throws IOException, JSONException {
         HttpsURLConnection connection = (HttpsURLConnection) new URL(LATEST_URL).openConnection();
         try {
             connection.setConnectTimeout(10_000);
@@ -77,26 +86,61 @@ final class ReleaseUpdate {
             try (InputStream input = connection.getInputStream()) {
                 String json = new String(input.readAllBytes(), StandardCharsets.UTF_8);
                 JSONArray releases = new JSONArray(json);
-                // A stable install must not be pushed onto a preview build; only an install that is
-                // itself a preview is allowed to see prerelease tags.
-                boolean allowPrerelease = !installedVersion.matches("\\d+\\.\\d+\\.\\d+");
+                String selected = Config.sanitizeUpdateChannel(channel);
                 ReleaseUpdate newest = null;
                 for (int i = 0; i < releases.length(); i++) {
                     JSONObject entry = releases.getJSONObject(i);
-                    if (!allowPrerelease && entry.optBoolean("prerelease")) continue;
+                    if (entry.optBoolean("draft")) continue;
+                    String tag = entry.optString("tag_name", "");
+                    if (!allowsRelease(tag, entry.optBoolean("prerelease"), selected)) continue;
                     ReleaseUpdate candidate;
                     try {
-                        candidate = fromRelease(entry, installedVersion);
+                        candidate = fromRelease(entry, installedVersion, selected);
                     } catch (JSONException unusable) {
                         continue;
                     }
-                    if (candidate != null) { newest = candidate; break; }
+                    if (candidate != null && (newest == null || compareTags(candidate.tag, newest.tag) > 0)) {
+                        newest = candidate;
+                    }
                 }
                 return newest;
             }
         } finally {
             connection.disconnect();
         }
+    }
+
+    static boolean isStableTag(String tag) {
+        if (tag == null) return false;
+        Matcher matcher = VERSION.matcher(tag);
+        if (!matcher.matches()) return false;
+        String suffix = matcher.group(4);
+        return suffix == null || suffix.isEmpty();
+    }
+
+    static boolean allowsRelease(String tag, boolean prerelease, String channel) {
+        if (Config.UPDATE_CHANNEL_BETA.equals(Config.sanitizeUpdateChannel(channel))) return true;
+        return !prerelease && isStableTag(tag);
+    }
+
+    /** Compares two release tags; a stable tag outranks a prerelease of the same version. */
+    static int compareTags(String first, String second) {
+        if (first == null || second == null) return 0;
+        Matcher a = VERSION.matcher(first);
+        Matcher b = VERSION.matcher(second);
+        if (!a.matches() || !b.matches()) return 0;
+        for (int part = 1; part <= 3; part++) {
+            int cmp = Integer.compare(Integer.parseInt(a.group(part)), Integer.parseInt(b.group(part)));
+            if (cmp != 0) return cmp;
+        }
+        String aSuffix = a.group(4);
+        String bSuffix = b.group(4);
+        boolean aPre = aSuffix != null && !aSuffix.isEmpty();
+        boolean bPre = bSuffix != null && !bSuffix.isEmpty();
+        if (!aPre && !bPre) return 0;
+        if (!aPre) return 1;
+        if (!bPre) return -1;
+        return compareSuffix(aSuffix, bSuffix);
     }
 
     /**
@@ -155,7 +199,8 @@ final class ReleaseUpdate {
         return Integer.compare(a.length() - ai, b.length() - bi);
     }
 
-    static ReleaseUpdate fromRelease(JSONObject release, String installedVersion) throws JSONException {
+    static ReleaseUpdate fromRelease(JSONObject release, String installedVersion, String channel)
+            throws JSONException {
         String tag = release.getString("tag_name");
         if (release.getBoolean("draft")) {
             throw new JSONException("Expected a published release");
@@ -166,25 +211,34 @@ final class ReleaseUpdate {
         if (!VERSION.matcher(tag).matches() || !INSTALLED_VERSION.matcher(installedVersion).matches()) {
             throw new JSONException("Unrecognized release version");
         }
+        String selected = Config.sanitizeUpdateChannel(channel);
+        if (!allowsRelease(tag, release.optBoolean("prerelease"), selected)) return null;
         if (!isNewerTag(tag, installedVersion)) return null;
 
         String rawBody = release.isNull("body") ? "" : release.optString("body", "");
         String notes = cleanNotes(rawBody);
-        String version = tag.startsWith("v") ? tag.substring(1) : tag;
         String expectedUrl = REPO_URL + "/releases/download/" + tag + "/";
-        String apkName = null;
+        boolean debugInstalled = installedVersion.endsWith("-debug");
+        ReleaseUpdate normal = null;
+        ReleaseUpdate debug = null;
         JSONArray assets = release.getJSONArray("assets");
         for (int index = 0; index < assets.length(); index++) {
             JSONObject asset = assets.getJSONObject(index);
             String name = asset.optString("name");
             String url = asset.optString("browser_download_url");
-            if (name.endsWith(".apk") && !name.contains("-unsigned")
-                    && "uploaded".equals(asset.optString("state"))
-                    && url.startsWith(expectedUrl) && asset.optLong("size") > 0) {
-                return new ReleaseUpdate(tag, name, url, asset.getLong("size"), notes);
+            if (!name.endsWith(".apk") || name.contains("-unsigned")
+                    || !"uploaded".equals(asset.optString("state"))
+                    || !url.startsWith(expectedUrl) || asset.optLong("size") <= 0) continue;
+            ReleaseUpdate candidate = new ReleaseUpdate(tag, name, url, asset.getLong("size"), notes);
+            if (name.contains("-debug")) {
+                if (debug == null) debug = candidate;
+            } else if (normal == null) {
+                normal = candidate;
             }
         }
-        return new ReleaseUpdate(tag, apkName, null, 0, notes);
+        if (debugInstalled && debug != null) return debug;
+        if (normal != null) return normal;
+        return new ReleaseUpdate(tag, null, null, 0, notes);
     }
 
     static String cleanNotes(String rawBody) {

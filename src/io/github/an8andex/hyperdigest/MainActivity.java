@@ -1,15 +1,22 @@
 package io.github.an8andex.hyperdigest;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
 
 public final class MainActivity extends Activity {
     private HyperSettingsUi.Palette mPalette;
@@ -37,6 +44,14 @@ public final class MainActivity extends Activity {
     private HyperSettingsUi.FeatureRow mReduceRow;
     private boolean mReceiversRegistered;
     private int mReduceRevision;
+    private Bundle mLastConfig;
+    private boolean mQqInviteChecked;
+    private Dialog mQqDialog;
+    private Dialog mUpdatePromptDialog;
+    private ReleaseUpdate mPendingUpdate;
+    private String mPendingUpdateInstalled;
+    private String mPendingUpdateChannel;
+    private static long sLastAutoUpdateCheckMs;
 
     private final BroadcastReceiver mReduceStateReceiver = new BroadcastReceiver() {
         @Override
@@ -222,6 +237,9 @@ public final class MainActivity extends Activity {
                 if (isFinishing() || isDestroyed() || !mReceiversRegistered) return;
                 renderModuleStatus(result, allowProbe);
                 if (result == null) return;
+                mLastConfig = result;
+                maybeShowQqInvite(result);
+                maybeAutoCheckUpdate(result);
                 mSummaryRow.showStatus(result.getBoolean(
                         Config.KEY_GROUP_SUMMARY, Config.DEFAULT_GROUP_SUMMARY));
                 int minimum = result.getInt(Config.KEY_MIN_LENGTH, Config.DEFAULT_MIN_LENGTH);
@@ -244,6 +262,206 @@ public final class MainActivity extends Activity {
                 }
             });
         });
+    }
+
+    private void maybeShowQqInvite(Bundle config) {
+        if (mQqInviteChecked || config == null || isFinishing() || isDestroyed()) return;
+        if (isFromSystemSettings(getIntent())) {
+            mQqInviteChecked = true;
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long last = config.getLong(Config.KEY_QQ_GROUP_LAST_SHOWN_MS, 0L);
+        if (last > 0 && now >= last && now - last < Config.QQ_GROUP_INVITE_INTERVAL_MS) {
+            mQqInviteChecked = true;
+            return;
+        }
+        mQqInviteChecked = true;
+        Bundle delta = new Bundle();
+        delta.putLong(Config.KEY_QQ_GROUP_LAST_SHOWN_MS, now);
+        HyperSettingsUi.saveConfigAsync(this, HyperSettingsUi.FEATURE_IO, null, delta, null, null, null);
+        if (mStatusCard != null) {
+            mStatusCard.postDelayed(() -> {
+                if (!isFinishing() && !isDestroyed()) showQqInviteDialog();
+            }, 300L);
+        }
+    }
+
+    private void showQqInviteDialog() {
+        if (isFinishing() || isDestroyed() || (mQqDialog != null && mQqDialog.isShowing())) return;
+        Dialog dialog = HyperSettingsUi.createBottomSheetDialog(this);
+        LinearLayout sheet = HyperSettingsUi.createDetailSheet(
+                this, mPalette, Messages.QQ_INVITE_TITLE.get(), null);
+        TextView body = HyperSettingsUi.createText(this, Messages.QQ_INVITE_BODY.get(),
+                14f, 400, mPalette.textSecondary);
+        body.setLineSpacing(HyperSettingsUi.dp(this, 3), 1f);
+        sheet.addView(body, HyperSettingsUi.fullWidthParams(HyperSettingsUi.dp(this, 10)));
+
+        TextView number = HyperSettingsUi.createText(this, Config.QQ_GROUP_NUMBER,
+                22f, 600, mPalette.accent);
+        number.setGravity(Gravity.CENTER);
+        number.setPadding(HyperSettingsUi.dp(this, 16), HyperSettingsUi.dp(this, 12),
+                HyperSettingsUi.dp(this, 16), HyperSettingsUi.dp(this, 12));
+        number.setBackground(HyperSettingsUi.createPillDrawable(this,
+                mPalette.accentSoftBg, mPalette.accentSoftPressed, 14f, true));
+        number.setClickable(true);
+        number.setFocusable(true);
+        number.setOnClickListener(v -> {
+            dialog.dismiss();
+            openQqGroup();
+        });
+        sheet.addView(number, HyperSettingsUi.fullWidthParams(HyperSettingsUi.dp(this, 12)));
+
+        TextView hint = HyperSettingsUi.createText(this, Messages.QQ_INVITE_HINT.get(),
+                12.5f, 400, mPalette.textSecondary);
+        hint.setGravity(Gravity.CENTER);
+        hint.setLineSpacing(HyperSettingsUi.dp(this, 2), 1f);
+        sheet.addView(hint, HyperSettingsUi.fullWidthParams(HyperSettingsUi.dp(this, 8)));
+
+        TextView close = HyperSettingsUi.createSheetButton(this, mPalette,
+                Messages.CLOSE.get(), HyperSettingsUi.CapsuleStyle.SECONDARY_GRAY);
+        close.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams closeLp = HyperSettingsUi.fullWidthParams(HyperSettingsUi.dp(this, 16));
+        sheet.addView(close, closeLp);
+
+        dialog.setOnDismissListener(d -> {
+            if (mQqDialog == dialog) mQqDialog = null;
+            showPendingUpdateIfAny();
+        });
+        mQqDialog = dialog;
+        HyperSettingsUi.attachBottomSheetContent(this, dialog, sheet);
+        dialog.show();
+    }
+
+    private void openQqGroup() {
+        Uri uri = Uri.parse("mqqapi://card/show_pslcard?src_type=internal&version=1&uin="
+                + Config.QQ_GROUP_NUMBER + "&card_type=group&source=qrcode");
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, uri)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (RuntimeException failure) {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("QQ group", Config.QQ_GROUP_NUMBER));
+            }
+            Toast.makeText(this, Messages.QQ_OPEN_FAILED.get(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void maybeAutoCheckUpdate(Bundle config) {
+        if (config == null || isFinishing() || isDestroyed()) return;
+        if (!config.getBoolean(Config.KEY_UPDATE_AUTO_CHECK, Config.DEFAULT_UPDATE_AUTO_CHECK)) return;
+        long now = System.currentTimeMillis();
+        if (sLastAutoUpdateCheckMs > 0 && now >= sLastAutoUpdateCheckMs
+                && now - sLastAutoUpdateCheckMs < 5L * 60L * 1000L) return;
+        sLastAutoUpdateCheckMs = now;
+        String channel = Config.sanitizeUpdateChannel(config.getString(
+                Config.KEY_UPDATE_CHANNEL, Config.defaultUpdateChannel()));
+        String installed = installedVersion();
+        new Thread(() -> {
+            try {
+                ReleaseUpdate update = ReleaseUpdate.check(installed, channel);
+                if (update == null) return;
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    queueUpdatePrompt(update, installed, channel);
+                });
+            } catch (Exception ignored) {
+            }
+        }, "LocalAiNotif-auto-update").start();
+    }
+
+    private void queueUpdatePrompt(ReleaseUpdate update, String installed, String channel) {
+        if (mQqDialog != null && mQqDialog.isShowing()) {
+            mPendingUpdate = update;
+            mPendingUpdateInstalled = installed;
+            mPendingUpdateChannel = channel;
+            return;
+        }
+        showUpdatePrompt(update, installed, channel);
+    }
+
+    private void showPendingUpdateIfAny() {
+        if (mPendingUpdate == null || isFinishing() || isDestroyed()) return;
+        if (mQqDialog != null && mQqDialog.isShowing()) return;
+        ReleaseUpdate update = mPendingUpdate;
+        String installed = mPendingUpdateInstalled;
+        String channel = mPendingUpdateChannel;
+        mPendingUpdate = null;
+        showUpdatePrompt(update, installed, channel);
+    }
+
+    private void showUpdatePrompt(ReleaseUpdate update, String installed, String channel) {
+        if (update == null || isFinishing() || isDestroyed()) return;
+        if (mUpdatePromptDialog != null && mUpdatePromptDialog.isShowing()) return;
+        boolean downloadable = update.downloadUrl != null;
+        StringBuilder message = new StringBuilder();
+        message.append(Messages.UPDATE_CHANNEL_USED.format(channelLabel(channel))).append('\n');
+        message.append(downloadable
+                ? Messages.INSTALLED_APK.format(installed, ModelCatalog.formatBytes(update.size))
+                : Messages.INSTALLED_NO_APK.format(installed));
+        if (update.notes != null && !update.notes.isBlank()) {
+            message.append("\n\n").append(Messages.RELEASE_NOTES.get()).append('\n');
+            String notes = update.notes.length() > 3000
+                    ? update.notes.substring(0, 3000) + "…" : update.notes;
+            message.append(notes);
+        }
+        Dialog dialog = HyperSettingsUi.showMessageSheet(this, mPalette,
+                Messages.UPDATE_AVAILABLE.get(), message.toString(), false,
+                Messages.CANCEL.get(),
+                downloadable ? Messages.DOWNLOAD.get() : Messages.RELEASES.get(),
+                HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE,
+                downloadable ? () -> downloadUpdateFromPrompt(update)
+                        : () -> openExternalUrl(ReleaseUpdate.REPO_URL + "/releases/tag/" + update.tag));
+        mUpdatePromptDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (mUpdatePromptDialog == dialog) mUpdatePromptDialog = null;
+        });
+    }
+
+    private void downloadUpdateFromPrompt(ReleaseUpdate update) {
+        new Thread(() -> {
+            try {
+                ReleaseUpdate.DownloadState state = ReleaseUpdate.download(getApplicationContext(), update);
+                String text = switch (state) {
+                    case QUEUED -> Messages.UPDATE_QUEUED.format(update.tag);
+                    case IN_PROGRESS -> Messages.UPDATE_DOWNLOADING.format(update.tag);
+                    case ALREADY_DOWNLOADED -> Messages.UPDATE_DOWNLOADED.format(update.tag);
+                };
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } catch (Exception failure) {
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        Toast.makeText(this, Messages.UPDATE_START_FAILED.get(), Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
+        }, "LocalAiNotif-download-update").start();
+    }
+
+    private void openExternalUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private String installedVersion() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return info.versionName != null ? info.versionName : Config.MODULE_VERSION_NAME;
+        } catch (PackageManager.NameNotFoundException ignored) {
+            return Config.MODULE_VERSION_NAME;
+        }
+    }
+
+    private static String channelLabel(String channel) {
+        return Config.UPDATE_CHANNEL_BETA.equals(Config.sanitizeUpdateChannel(channel))
+                ? Messages.UPDATE_CHANNEL_BETA.get() : Messages.UPDATE_CHANNEL_STABLE.get();
     }
 
     private void renderReduce(boolean enabled, boolean lockOnly) {

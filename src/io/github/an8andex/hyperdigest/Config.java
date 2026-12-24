@@ -5,6 +5,7 @@ import android.os.Build;
 import java.util.Locale;
 
 public final class Config {
+    public static final String MODULE_PACKAGE = "io.github.an8andex.hyperdigest";
     public static final String AUTHORITY = "io.github.an8andex.hyperdigest.provider";
     public static final String LOG_PROVIDER_AUTHORITY = "io.github.an8andex.hyperdigest.logprovider";
     public static final String PREFS_NAME = "localai_notif_prefs";
@@ -152,6 +153,19 @@ public final class Config {
     public static final String METHOD_REPORT_IDLE_ACTIVITY = "report_idle_activity";
     public static final String METHOD_BETA_IDLE_TRIP = "beta_idle_trip";
 
+    // App update channel, QQ invite prompt and digest history.
+    public static final String KEY_UPDATE_CHANNEL = "update_channel";
+    public static final String UPDATE_CHANNEL_STABLE = "stable";
+    public static final String UPDATE_CHANNEL_BETA = "beta";
+    public static final String KEY_UPDATE_AUTO_CHECK = "update_auto_check";
+    public static final boolean DEFAULT_UPDATE_AUTO_CHECK = true;
+    public static final String KEY_QQ_GROUP_LAST_SHOWN_MS = "qq_group_last_shown_ms";
+    public static final String QQ_GROUP_NUMBER = "760194073";
+    public static final long QQ_GROUP_INVITE_INTERVAL_MS = 24L * 60L * 60L * 1000L;
+    public static final String METHOD_GET_DIGEST_HISTORY = "get_digest_history";
+    public static final String METHOD_CLEAR_DIGEST_HISTORY = "clear_digest_history";
+    public static final String KEY_DIGEST_HISTORY = "digest_history";
+
     // Adaptive AI glow and periodic message digest (2.8.5beta2).
     public static final String KEY_AI_GLOW_ENABLED = "ai_glow_enabled";
     public static final boolean DEFAULT_AI_GLOW_ENABLED = true;
@@ -222,6 +236,19 @@ public final class Config {
             if (option == value) return option;
         }
         return DEFAULT_RECAP_MIN_LENGTH;
+    }
+
+    /** Default channel follows the installed build: beta/debug -> beta, stable -> stable. */
+    static String defaultUpdateChannel() {
+        String name = ModuleVersion.NAME == null ? "" : ModuleVersion.NAME.toLowerCase(Locale.ROOT);
+        return name.contains("beta") || name.contains("alpha") || name.contains("pre")
+                || name.contains("rc") || name.endsWith("-debug")
+                ? UPDATE_CHANNEL_BETA : UPDATE_CHANNEL_STABLE;
+    }
+
+    static String sanitizeUpdateChannel(String raw) {
+        if (UPDATE_CHANNEL_STABLE.equals(raw) || UPDATE_CHANNEL_BETA.equals(raw)) return raw;
+        return defaultUpdateChannel();
     }
 
     static String sanitizeInferenceEngine(String raw) {

@@ -1532,7 +1532,11 @@ final class NotificationSummaries {
     }
 
     private boolean isOwnNotification(StatusBarNotification sbn) {
-        return sbn != null && context != null && context.getPackageName().equals(sbn.getPackageName());
+        if (sbn == null) return false;
+        if (Config.MODULE_PACKAGE.equals(sbn.getPackageName())) return true;
+        Notification notification = sbn.getNotification();
+        return notification != null && notification.extras != null
+                && notification.extras.getBoolean(NotificationEffect.EXTRA_DIGEST, false);
     }
 
     private static String listAt(ArrayList<String> list, int index) {
@@ -1606,6 +1610,7 @@ final class NotificationSummaries {
 
     private void captureDigestItems(List<Entry> snapshot) {
         if (!digestEnabled || snapshot == null) return;
+        Set<String> liveKeys = new HashSet<>();
         for (Entry entry : snapshot) {
             StatusBarNotification sbn = entry.sbn;
             if (isOwnNotification(sbn)) continue;
@@ -1619,6 +1624,7 @@ final class NotificationSummaries {
             boolean important = PriorityNotification.isMarked(sbn);
             boolean promotion = promotionEnabled && PromotionNotification.isMarked(sbn);
             if (promotion && !digestIncludePromotions) continue;
+            liveKeys.add(sbn.getKey());
             String key = sbn.getKey();
             String packageName = sbn.getPackageName();
             long postTime = sbn.getPostTime();
@@ -1645,6 +1651,12 @@ final class NotificationSummaries {
                 iterator.next();
                 iterator.remove();
             }
+        }
+        int before = digestItems.size();
+        digestItems.keySet().retainAll(liveKeys);
+        if (before != digestItems.size()) {
+            DiagnosticLog.d(TAG, "digest cache pruned cleared=" + (before - digestItems.size())
+                    + " cached=" + digestItems.size());
         }
     }
 

@@ -23,8 +23,8 @@ TYPE_STRING = 0x03
 TYPE_INT_DEC = 0x10
 TYPE_INT_BOOLEAN = 0x12
 
-NEW_VERSION_CODE = 64
-NEW_VERSION_NAME = "2.8.5beta3"
+NEW_VERSION_CODE = 65
+NEW_VERSION_NAME = "2.8.5beta4"
 if os.environ.get("AXML_DEBUG") == "1":
     NEW_VERSION_NAME += "-debug"
 NEW_ACTIVITY_NAME = ".ApiSettingsActivity"
@@ -140,6 +140,7 @@ def main():
     idx_activity = intern(NEW_ACTIVITY_NAME)
     idx_idle_activity = intern(".IdleScheduleActivity")
     idx_digest_activity = intern(".DigestSettingsActivity")
+    idx_digest_history_activity = intern(".DigestHistoryActivity")
     idx_new_label = intern(NEW_LABEL)
 
     # Resource map tells us which attribute-name strings carry android: ids.
@@ -220,7 +221,7 @@ def main():
         return element
 
     new_element = (activity_element(idx_activity) + activity_element(idx_idle_activity)
-            + activity_element(idx_digest_activity))
+            + activity_element(idx_digest_activity) + activity_element(idx_digest_history_activity))
 
     prefix = bytes(data[:8 + pool["size"]])
     middle = bytes(data[8 + pool["size"]:app_end_pos])

@@ -298,6 +298,12 @@ public final class InferenceProvider extends ContentProvider {
             case Config.METHOD_POST_DIGEST:
                 if (caller != Process.SYSTEM_UID) throw new SecurityException("system_server only");
                 return postDigest(extras);
+            case Config.METHOD_GET_DIGEST_HISTORY:
+                requireModuleCaller("Only the module can read digest history");
+                return getDigestHistory();
+            case Config.METHOD_CLEAR_DIGEST_HISTORY:
+                requireModuleCaller("Only the module can clear digest history");
+                return clearDigestHistory();
             case Config.METHOD_GET_API_CONFIG:
                 requireModuleCaller("Only the module can read API settings");
                 return getApiConfig();
@@ -823,6 +829,13 @@ public final class InferenceProvider extends ContentProvider {
                 IdleSchedule.autoMaxWaitHours(idleLearning.windowHours));
         out.putInt(Config.KEY_BETA_IDLE_EFFECTIVE_BACKLOG, IdleSchedule.autoMaxBacklog(
                 idleLearning.samples, idleLearning.firstAt, System.currentTimeMillis()));
+        out.putString(Config.KEY_UPDATE_CHANNEL, prefs.contains(Config.KEY_UPDATE_CHANNEL)
+                ? Config.sanitizeUpdateChannel(prefs.getString(Config.KEY_UPDATE_CHANNEL, ""))
+                : Config.defaultUpdateChannel());
+        out.putBoolean(Config.KEY_UPDATE_AUTO_CHECK, prefs.getBoolean(
+                Config.KEY_UPDATE_AUTO_CHECK, Config.DEFAULT_UPDATE_AUTO_CHECK));
+        out.putLong(Config.KEY_QQ_GROUP_LAST_SHOWN_MS, prefs.getLong(
+                Config.KEY_QQ_GROUP_LAST_SHOWN_MS, 0L));
         out.putBoolean(Config.KEY_AI_GLOW_ENABLED, prefs.getBoolean(
                 Config.KEY_AI_GLOW_ENABLED, Config.DEFAULT_AI_GLOW_ENABLED));
         out.putBoolean(Config.KEY_DIGEST_ENABLED, prefs.getBoolean(
@@ -965,6 +978,24 @@ public final class InferenceProvider extends ContentProvider {
             editor.putBoolean(Config.KEY_AI_GLOW_ENABLED, newAiGlow);
             changed = true;
             notifySystem = true;
+        }
+        if (input.containsKey(Config.KEY_UPDATE_CHANNEL)) {
+            String channel = input.getString(Config.KEY_UPDATE_CHANNEL, "");
+            if (!Config.UPDATE_CHANNEL_STABLE.equals(channel) && !Config.UPDATE_CHANNEL_BETA.equals(channel)) {
+                return error("invalid update channel");
+            }
+            editor.putString(Config.KEY_UPDATE_CHANNEL, channel);
+            changed = true;
+        }
+        if (input.containsKey(Config.KEY_UPDATE_AUTO_CHECK)) {
+            editor.putBoolean(Config.KEY_UPDATE_AUTO_CHECK,
+                    input.getBoolean(Config.KEY_UPDATE_AUTO_CHECK, Config.DEFAULT_UPDATE_AUTO_CHECK));
+            changed = true;
+        }
+        if (input.containsKey(Config.KEY_QQ_GROUP_LAST_SHOWN_MS)) {
+            editor.putLong(Config.KEY_QQ_GROUP_LAST_SHOWN_MS,
+                    Math.max(0L, input.getLong(Config.KEY_QQ_GROUP_LAST_SHOWN_MS, 0L)));
+            changed = true;
         }
         if (input.containsKey(Config.KEY_DIGEST_ENABLED)) {
             editor.putBoolean(Config.KEY_DIGEST_ENABLED,
@@ -1470,6 +1501,11 @@ public final class InferenceProvider extends ContentProvider {
         sb.append("debug_build=").append(ModuleVersion.DEBUG)
                 .append(", module_version=").append(ModuleVersion.NAME)
                 .append(", module_code=").append(ModuleVersion.CODE)
+                .append(", update_channel=").append(cfg.getString(Config.KEY_UPDATE_CHANNEL, ""))
+                .append(", update_auto_check=").append(cfg.getBoolean(
+                        Config.KEY_UPDATE_AUTO_CHECK, Config.DEFAULT_UPDATE_AUTO_CHECK))
+                .append(", qq_group_last_shown_ms=").append(cfg.getLong(
+                        Config.KEY_QQ_GROUP_LAST_SHOWN_MS, 0L))
                 .append('\n');
 
         sb.append("\n[Backend Circuit Breaker]\n");
@@ -1914,7 +1950,8 @@ public final class InferenceProvider extends ContentProvider {
         boolean aiEnabled = prefs.getBoolean(Config.KEY_AI_GLOW_ENABLED, Config.DEFAULT_AI_GLOW_ENABLED);
         String modelFx = input.getString("fx", NotificationEffect.FX_DIGEST);
         String modelGlow = input.getString("glow", "");
-        NotificationEffect.Spec spec = NotificationEffect.resolve("digest", System.currentTimeMillis(),
+        long digestAt = System.currentTimeMillis();
+        NotificationEffect.Spec spec = NotificationEffect.resolve("digest", digestAt,
                 aiEnabled ? modelFx : NotificationEffect.FX_DIGEST,
                 aiEnabled ? modelGlow : "", true, false, true);
         DiagnosticLog.d(TAG, "postDigest titleLen=" + title.length() + " bodyLen=" + body.length()
@@ -1928,8 +1965,9 @@ public final class InferenceProvider extends ContentProvider {
         nm.createNotificationChannel(channel);
         int iconRes = context.getApplicationInfo() != null ? context.getApplicationInfo().icon : 0;
         if (iconRes == 0) iconRes = android.R.drawable.stat_notify_more;
-        Intent open = new Intent().setClassName(context, "io.github.an8andex.hyperdigest.MainActivity")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        Intent open = new Intent().setClassName(context, "io.github.an8andex.hyperdigest.DigestHistoryActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra(NotificationEffect.EXTRA_DIGEST_AT, digestAt);
         PendingIntent pending = PendingIntent.getActivity(context, 0x4c414e07, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Bundle extras = new Bundle();
@@ -1939,10 +1977,12 @@ public final class InferenceProvider extends ContentProvider {
         extras.putString(NotificationEffect.EXTRA_GLOW, NotificationEffect.encodeGlow(spec.palette(), spec.lights()));
         extras.putLong(NotificationEffect.EXTRA_FX_ID, SystemClock.elapsedRealtime());
         extras.putLong(NotificationEffect.EXTRA_FX_AT, SystemClock.elapsedRealtime());
+        extras.putLong(NotificationEffect.EXTRA_DIGEST_AT, digestAt);
         extras.putInt("localai.digest_count", input.getInt("count", 0));
+        String displayTitle = title.isEmpty() ? Messages.DIGEST_NOTIFICATION_TITLE.get() : title;
         Notification.Builder builder = new Notification.Builder(context, "localai_digest")
                 .setSmallIcon(iconRes)
-                .setContentTitle(title.isEmpty() ? Messages.DIGEST_NOTIFICATION_TITLE.get() : title)
+                .setContentTitle(displayTitle)
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setAutoCancel(true)
@@ -1967,14 +2007,86 @@ public final class InferenceProvider extends ContentProvider {
                 return error("could not post digest notification");
             }
         }
+        int digestCount = input.getInt("count", 0);
+        appendDigestHistory(prefs, displayTitle, body, digestCount, spec.fx(),
+                NotificationEffect.encodeGlow(spec.palette(), spec.lights()), digestAt);
         prefs.edit()
-                .putLong(Config.KEY_DIGEST_LAST_AT, System.currentTimeMillis())
-                .putInt(Config.KEY_DIGEST_LAST_COUNT, input.getInt("count", 0))
+                .putLong(Config.KEY_DIGEST_LAST_AT, digestAt)
+                .putInt(Config.KEY_DIGEST_LAST_COUNT, digestCount)
                 .apply();
         context.sendBroadcast(new Intent(Config.ACTION_CONFIG_CHANGED).setPackage("android"));
         Bundle out = new Bundle();
         out.putString(OUT_STATUS, STATUS_OK);
         return out;
+    }
+
+    private static final long DIGEST_HISTORY_KEEP_MS = 3L * 24L * 60L * 60L * 1000L;
+    private static final int DIGEST_HISTORY_MAX = 50;
+
+    private static org.json.JSONArray readDigestHistoryArray(SharedPreferences prefs) {
+        String raw = prefs.getString(Config.KEY_DIGEST_HISTORY, "");
+        if (raw == null || raw.isEmpty()) return new org.json.JSONArray();
+        try {
+            return new org.json.JSONArray(raw);
+        } catch (Throwable ignored) {
+            return new org.json.JSONArray();
+        }
+    }
+
+    private static org.json.JSONArray recentDigestHistory(SharedPreferences prefs, long now) {
+        org.json.JSONArray all = readDigestHistoryArray(prefs);
+        org.json.JSONArray out = new org.json.JSONArray();
+        long cutoff = now - DIGEST_HISTORY_KEEP_MS;
+        for (int i = 0; i < all.length(); i++) {
+            org.json.JSONObject entry = all.optJSONObject(i);
+            if (entry == null || entry.optLong("at", 0L) < cutoff) continue;
+            out.put(entry);
+        }
+        return out;
+    }
+
+    private synchronized Bundle getDigestHistory() {
+        SharedPreferences prefs = getContext().getSharedPreferences(
+                Config.PREFS_NAME, Context.MODE_PRIVATE);
+        org.json.JSONArray recent = recentDigestHistory(prefs, System.currentTimeMillis());
+        Bundle out = new Bundle();
+        out.putString(OUT_STATUS, STATUS_OK);
+        out.putString("history", recent.toString());
+        return out;
+    }
+
+    private synchronized Bundle clearDigestHistory() {
+        SharedPreferences prefs = getContext().getSharedPreferences(
+                Config.PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().remove(Config.KEY_DIGEST_HISTORY).commit();
+        Bundle out = new Bundle();
+        out.putString(OUT_STATUS, STATUS_OK);
+        return out;
+    }
+
+    private static void appendDigestHistory(SharedPreferences prefs, String title, String body,
+            int count, String fx, String glow, long at) {
+        try {
+            org.json.JSONArray old = readDigestHistoryArray(prefs);
+            org.json.JSONArray next = new org.json.JSONArray();
+            org.json.JSONObject entry = new org.json.JSONObject();
+            entry.put("at", at);
+            entry.put("title", title == null ? "" : title);
+            entry.put("body", body == null ? "" : body);
+            entry.put("count", count);
+            entry.put("fx", fx == null ? "" : fx);
+            entry.put("glow", glow == null ? "" : glow);
+            next.put(entry);
+            long cutoff = at - DIGEST_HISTORY_KEEP_MS;
+            for (int i = 0; i < old.length() && next.length() < DIGEST_HISTORY_MAX; i++) {
+                org.json.JSONObject existing = old.optJSONObject(i);
+                if (existing == null || existing.optLong("at", 0L) < cutoff) continue;
+                next.put(existing);
+            }
+            prefs.edit().putString(Config.KEY_DIGEST_HISTORY, next.toString()).apply();
+        } catch (Throwable t) {
+            DiagnosticLog.w(TAG, "Could not save digest history", t);
+        }
     }
 
     private Bundle summarizeRecap(Bundle input) {

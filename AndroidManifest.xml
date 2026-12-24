@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.an8andex.hyperdigest"
-    android:versionCode="64"
-    android:versionName="2.8.5beta3">
+    android:versionCode="65"
+    android:versionName="2.8.5beta4">
 
     <uses-sdk
         android:minSdkVersion="34"
@@ -81,6 +81,10 @@
 
         <activity
             android:name=".DigestSettingsActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".DigestHistoryActivity"
             android:exported="false" />
 
         <service

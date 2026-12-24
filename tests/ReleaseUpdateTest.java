@@ -9,6 +9,7 @@ final class ReleaseUpdateTest {
         malformedTagsAreIgnored();
         prereleaseInstallCanTakeStable();
         betaTagsWork();
+        channelsFilterAndRank();
         System.out.println("ReleaseUpdateTest passed");
     }
 
@@ -57,6 +58,31 @@ final class ReleaseUpdateTest {
                 "stable release replaces a beta of the same version");
         require(!ReleaseUpdate.isNewerTag("62-2.8.5beta1", "2.8.5"),
                 "beta is not newer than its stable release");
+    }
+
+    private static void channelsFilterAndRank() {
+        require(ReleaseUpdate.isStableTag("64-2.8.5"), "fork stable tag is stable");
+        require(ReleaseUpdate.isStableTag("v2.3.5"), "upstream stable tag is stable");
+        require(!ReleaseUpdate.isStableTag("64-2.8.5beta4"), "beta tag is not stable");
+        require(!ReleaseUpdate.isStableTag("v2.3.5-pre.3"), "pre tag is not stable");
+        require(ReleaseUpdate.allowsRelease("64-2.8.5", false, "stable"),
+                "stable channel accepts stable releases");
+        require(!ReleaseUpdate.allowsRelease("64-2.8.5beta4", true, "stable"),
+                "stable channel rejects beta releases");
+        require(!ReleaseUpdate.allowsRelease("64-2.8.5", true, "stable"),
+                "stable channel rejects prerelease flags");
+        require(ReleaseUpdate.allowsRelease("64-2.8.5beta4", true, "beta"),
+                "test channel accepts beta releases");
+        require(ReleaseUpdate.allowsRelease("65-2.8.6", false, "beta"),
+                "test channel also accepts newer stable releases");
+        require(ReleaseUpdate.compareTags("65-2.8.6", "64-2.8.5beta4") > 0,
+                "newer stable outranks older beta");
+        require(ReleaseUpdate.compareTags("64-2.8.5", "64-2.8.5beta4") > 0,
+                "stable outranks beta of the same version");
+        require(ReleaseUpdate.compareTags("64-2.8.5beta4", "64-2.8.5beta3") > 0,
+                "beta4 outranks beta3");
+        require(ReleaseUpdate.compareTags("64-2.8.5beta4", "64-2.8.5beta4") == 0,
+                "same tags compare equal");
     }
 
     private static void require(boolean condition, String message) {

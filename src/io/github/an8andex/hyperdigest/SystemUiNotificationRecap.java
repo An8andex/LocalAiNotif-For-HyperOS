@@ -224,6 +224,12 @@ final class SystemUiNotificationRecap {
         StatusBarNotification sbn = entry == null ? null : (StatusBarNotification) sbnField.get(entry);
         Notification notification = sbn == null ? null : sbn.getNotification();
         Bundle extras = notification == null ? null : notification.extras;
+        if (sbn != null && (Config.MODULE_PACKAGE.equals(sbn.getPackageName())
+                || (extras != null && extras.getBoolean(NotificationEffect.EXTRA_DIGEST, false)))) {
+            RowState ownState = rowStates.get(row);
+            if (ownState != null) ownState.clearAll();
+            return;
+        }
         String recap = extras == null ? null : extras.getString(NotificationRecap.EXTRA);
         String inFlightFp = extras == null ? null : extras.getString(NotificationRecap.EXTRA_IN_FLIGHT);
 

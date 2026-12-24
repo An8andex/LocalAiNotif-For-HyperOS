@@ -21,6 +21,7 @@ final class NotificationEffect {
     static final String EXTRA_FX_ID = "localai.fx_id";
     static final String EXTRA_FX_AT = "localai.fx_at";
     static final String EXTRA_DIGEST = "localai.digest";
+    static final String EXTRA_DIGEST_AT = "localai.digest_at";
 
     static final String FX_LIST = "localai_fx_list";
     static final String GLOW_LIST = "localai_glow_list";

@@ -72,6 +72,10 @@ public final class AboutActivity extends Activity {
     private HyperSettingsUi.SwitchRowParts mSystemEntryRow;
     private HyperSettingsUi.SwitchRowParts mHideIconRow;
     private HyperSettingsUi.NavRowParts mUpdateRow;
+    private HyperSettingsUi.NavRowParts mUpdateChannelRow;
+    private HyperSettingsUi.SwitchRowParts mAutoUpdateRow;
+    private boolean mUpdateChannelBusy;
+    private boolean mAutoUpdateBusy;
     private HyperSettingsUi.NavRowParts mModuleStatusRow;
     private HyperSettingsUi.NavRowParts mDeviceRow;
     private HyperSettingsUi.NavRowParts mModelStatusRow;
@@ -277,6 +281,20 @@ public final class AboutActivity extends Activity {
         HyperSettingsUi.setWrappingPathValue(this, repoRow, "An8andex/LocalAiNotif-For-HyperOS");
         repoRow.row.setOnClickListener(v -> openExternalUrl(REPO_URL));
         projectCard.addView(repoRow.row);
+        projectCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+
+        mUpdateChannelRow = HyperSettingsUi.createDropdownRow(
+                this, mPalette, Messages.UPDATE_CHANNEL.get(), Messages.UPDATE_CHANNEL_HINT.get(),
+                channelLabel(Config.defaultUpdateChannel()), false, false);
+        mUpdateChannelRow.row.setOnClickListener(v -> showUpdateChannelMenu());
+        projectCard.addView(mUpdateChannelRow.row);
+        projectCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+
+        mAutoUpdateRow = HyperSettingsUi.createSwitchRow(
+                this, mPalette, Messages.UPDATE_AUTO_CHECK.get(), Messages.UPDATE_AUTO_CHECK_HINT.get(),
+                Config.DEFAULT_UPDATE_AUTO_CHECK, false, false);
+        mAutoUpdateRow.row.setOnClickListener(v -> toggleAutoUpdate());
+        projectCard.addView(mAutoUpdateRow.row);
         projectCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
         mUpdateRow = HyperSettingsUi.createNavRow(
@@ -556,8 +574,82 @@ public final class AboutActivity extends Activity {
         if (mHideIconRow != null) {
             mHideIconRow.summary.setText(buildHideIconSubtitle(mShowInSystemSettings));
         }
+        if (mUpdateChannelRow != null && !mUpdateChannelBusy) {
+            mUpdateChannelRow.value.setText(channelLabel(currentUpdateChannel()));
+        }
+        if (mAutoUpdateRow != null && !mAutoUpdateBusy) {
+            mAutoUpdateRow.toggle.setChecked(config.getBoolean(
+                    Config.KEY_UPDATE_AUTO_CHECK, Config.DEFAULT_UPDATE_AUTO_CHECK), animate);
+        }
         renderModuleStatus();
         renderModelStatus();
+    }
+
+    private String currentUpdateChannel() {
+        if (mLastConfig == null) return Config.defaultUpdateChannel();
+        return Config.sanitizeUpdateChannel(mLastConfig.getString(
+                Config.KEY_UPDATE_CHANNEL, Config.defaultUpdateChannel()));
+    }
+
+    private static String channelLabel(String channel) {
+        return Config.UPDATE_CHANNEL_BETA.equals(Config.sanitizeUpdateChannel(channel))
+                ? Messages.UPDATE_CHANNEL_BETA.get() : Messages.UPDATE_CHANNEL_STABLE.get();
+    }
+
+    private void showUpdateChannelMenu() {
+        if (mUpdateChannelBusy || mUpdateChannelRow == null) return;
+        String current = currentUpdateChannel();
+        List<HyperSettingsUi.ChoiceItem> items = List.of(
+                new HyperSettingsUi.ChoiceItem(Messages.UPDATE_CHANNEL_STABLE.get(),
+                        Messages.UPDATE_CHANNEL_STABLE_HINT.get()),
+                new HyperSettingsUi.ChoiceItem(Messages.UPDATE_CHANNEL_BETA.get(),
+                        Messages.UPDATE_CHANNEL_BETA_HINT.get()));
+        int selected = Config.UPDATE_CHANNEL_BETA.equals(current) ? 1 : 0;
+        HyperSettingsUi.showChoiceMenu(this, mPalette, mUpdateChannelRow.row, items, selected, index -> {
+            String target = index == 1 ? Config.UPDATE_CHANNEL_BETA : Config.UPDATE_CHANNEL_STABLE;
+            if (target.equals(current)) return;
+            saveUpdateChannel(target);
+        });
+    }
+
+    private void saveUpdateChannel(String channel) {
+        mUpdateChannelBusy = true;
+        if (mUpdateChannelRow != null) mUpdateChannelRow.row.setClickable(false);
+        Bundle input = new Bundle();
+        input.putString(Config.KEY_UPDATE_CHANNEL, channel);
+        HyperSettingsUi.saveConfigAsync(this, null, "LocalAiNotif-save-update-channel", input,
+                result -> {
+                    mUpdateChannelBusy = false;
+                    if (mUpdateChannelRow != null) mUpdateChannelRow.row.setClickable(true);
+                    applyConfigBundle(result, true);
+                },
+                () -> {
+                    mUpdateChannelBusy = false;
+                    if (mUpdateChannelRow != null) mUpdateChannelRow.row.setClickable(true);
+                },
+                Messages.SAVE_UPDATE_SETTINGS_FAILED.get());
+    }
+
+    private void toggleAutoUpdate() {
+        if (mAutoUpdateBusy || mAutoUpdateRow == null) return;
+        boolean target = !mAutoUpdateRow.toggle.isChecked();
+        mAutoUpdateBusy = true;
+        mAutoUpdateRow.row.setClickable(false);
+        mAutoUpdateRow.toggle.setChecked(target, true);
+        Bundle input = new Bundle();
+        input.putBoolean(Config.KEY_UPDATE_AUTO_CHECK, target);
+        HyperSettingsUi.saveConfigAsync(this, null, "LocalAiNotif-save-auto-update", input,
+                result -> {
+                    mAutoUpdateBusy = false;
+                    mAutoUpdateRow.row.setClickable(true);
+                    applyConfigBundle(result, true);
+                },
+                () -> {
+                    mAutoUpdateBusy = false;
+                    mAutoUpdateRow.row.setClickable(true);
+                    mAutoUpdateRow.toggle.setChecked(!target, true);
+                },
+                Messages.SAVE_UPDATE_SETTINGS_FAILED.get());
     }
 
     private boolean isCurrentSystemHookVerified() {
@@ -709,7 +801,8 @@ public final class AboutActivity extends Activity {
             try {
                 PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
                 String installed = info.versionName != null ? info.versionName : Config.MODULE_VERSION_NAME;
-                ReleaseUpdate update = ReleaseUpdate.check(installed);
+                String channel = currentUpdateChannel();
+                ReleaseUpdate update = ReleaseUpdate.check(installed, channel);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     if (update == null) {
@@ -740,9 +833,10 @@ public final class AboutActivity extends Activity {
 
         Dialog dialog = HyperSettingsUi.createBottomSheetDialog(this);
         LinearLayout sheet = createDetailSheet(Messages.UPDATE_AVAILABLE.get(), update.tag);
-        TextView meta = HyperSettingsUi.createText(this, downloadable
+        String channelText = Messages.UPDATE_CHANNEL_USED.format(channelLabel(currentUpdateChannel()));
+        TextView meta = HyperSettingsUi.createText(this, channelText + "\n" + (downloadable
                 ? Messages.INSTALLED_APK.format(installedVersion, ModelCatalog.formatBytes(update.size))
-                : Messages.INSTALLED_NO_APK.format(installedVersion),
+                : Messages.INSTALLED_NO_APK.format(installedVersion)),
                 13.5f, 400, mPalette.textSecondary);
         meta.setLineSpacing(dp(2.5f), 1.0f);
         sheet.addView(meta, HyperSettingsUi.fullWidthParams(dp(8)));

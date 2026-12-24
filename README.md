@@ -17,7 +17,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 下载与安装
 
-当前测试版 **`2.8.5beta3`**（`versionCode 64`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.5`。提供正式测试包与 `2.8.5beta3-debug` 详细日志调试包。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
+当前测试版 **`2.8.5beta4`**（`versionCode 65`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.5`。提供正式测试包与 `2.8.5beta4-debug` 详细日志调试包。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
 
 1. 目标环境为 **HyperOS 4 / Android 17 / ARM64**，使用支持 `libxposed` API 102 的 LSPosed。其他版本兼容性待验证。
 2. 在 LSPosed 中启用模块，勾选系统框架、系统界面、通知管理、设置与模块自身作用域；使用 MiMo 时再勾选小米 AI 服务（`com.xiaomi.aiservice`）。 [作用域列表](META-INF/xposed/scope.list)
@@ -47,6 +47,11 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 近期更新
 
+- **2.8.5beta4**：
+  - 新增 APP 内更新渠道：正式版只接收正式版 Release；测试版接收所有最新版本（包括测试版和正式版），自动更新源为本仓库 GitHub Releases，不依赖 Xposed 仓库；「关于」页可选择渠道并开关自动检查更新；打开 APP 自动检查，发现新版本在 APP 内弹出提示；debug 包自动更新优先匹配 `-debug.apk`，普通包忽略 debug/unsigned 资产。
+  - 打开 APP 时显示 QQ 内测群邀请弹窗（群号 `760194073`），每 24 小时最多一次，点击群号尝试直接打开 QQ 群资料页，失败自动复制群号；不提供永久不再提示。
+  - 消息汇总优化：APP 内新增「历史汇总」页，只展示近 3 天汇总，支持查看详情和清空；汇总通知点击改为打开历史汇总详情页，不再进入空白页；已清除/划掉的通知从汇总缓存中移除，不再被汇总；修复汇总通知被再次 AI 概括的问题（模块自己的通知不进入分类/概括/汇总缓存）。
+  - 日志上传功能取消，仅保留本地「导出日志」保存/分享。
 - **2.8.5beta3 修复与 debug 包**：
   - 修复「AI 自适应光效」开关无法实时同步到 SystemUI：现在切换后通过定向广播通知 SystemUI，无需重启或热重载。
   - 开机时 GlowStyle 读取模块外观/语言配置失败后重试延长到 10 次 × 10 秒，并继续监听外观/语言广播。
@@ -93,7 +98,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 项目使用 Java 17、Android Framework 原生 View 与 C++ JNI。个人测试构建复用经校验的上游 `v2.3.5` APK 资源、原生库与 Xposed 元数据，并在编译前由 `tools/i18n.py` 与 `tools/generate_version.py` 生成文案与版本常量，需要 JDK 17+、Android API 36、R8/D8（已验证 `8.9.35`）、apksigner、zipalign、Python 3 与外部签名材料。 [构建说明](FORK_README.md) · [构建脚本](tools/personal-test/build-lite.sh) · [架构与开发指引](docs/design.md)
 
-源码修改通过 Java 全量编译、D8、七套离线回归测试与 `tests/test_i18n.py` 文案校验。反馈请附机型、HyperOS 与 Android 版本、所选引擎和复现步骤；提交前请遮住通知正文、密钥与账号。 [提交 Issue](https://github.com/An8andex/LocalAiNotif-For-HyperOS/issues)
+源码修改通过 Java 全量编译、D8、十套离线回归测试与 `tests/test_i18n.py` 文案校验。反馈请附机型、HyperOS 与 Android 版本、所选引擎和复现步骤；提交前请遮住通知正文、密钥与账号。 [提交 Issue](https://github.com/An8andex/LocalAiNotif-For-HyperOS/issues)
 
 ## 致谢
 

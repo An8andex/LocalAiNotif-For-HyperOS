@@ -35,7 +35,9 @@ public final class DigestSettingsActivity extends Activity {
     private HyperSettingsUi.NavRowParts mStatusRow;
     private HyperSettingsUi.NavRowParts mLastRow;
     private HyperSettingsUi.NavRowParts mPermissionRow;
+    private HyperSettingsUi.NavRowParts mHistoryRow;
     private HyperSettingsUi.NavRowParts mTestRow;
+    private int mHistoryCount = -1;
 
     private boolean mEnabled;
     private boolean mIncludePromotions;
@@ -56,6 +58,7 @@ public final class DigestSettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         loadConfig();
+        loadHistoryCount();
     }
 
     @Override
@@ -102,8 +105,15 @@ public final class DigestSettingsActivity extends Activity {
         statusCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
         mPermissionRow = staticRow(statusCard,
                 Messages.DIGEST_PERMISSION_TITLE.get(), Messages.DIGEST_PERMISSION_HINT.get(),
-                Messages.DIGEST_PERMISSION_OFF.get(), false, true);
+                Messages.DIGEST_PERMISSION_OFF.get(), false, false);
         mPermissionRow.row.setOnClickListener(v -> requestNotificationPermission());
+        statusCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
+        mHistoryRow = HyperSettingsUi.createNavRow(this, mPalette,
+                Messages.DIGEST_HISTORY_TITLE.get(), Messages.DIGEST_HISTORY_HINT.get(),
+                Messages.DIGEST_HISTORY_VIEW.get(), false, false, true);
+        mHistoryRow.row.setOnClickListener(v ->
+                startActivity(new Intent(this, DigestHistoryActivity.class)));
+        statusCard.addView(mHistoryRow.row);
         content.addView(statusCard);
 
         content.addView(HyperSettingsUi.createSmallTitle(
@@ -269,6 +279,27 @@ public final class DigestSettingsActivity extends Activity {
                 Messages.DIGEST_SAVE_FAILED.get());
     }
 
+    private void loadHistoryCount() {
+        HyperSettingsUi.FEATURE_IO.execute(() -> {
+            int count = 0;
+            try {
+                Bundle reply = getContentResolver().call(
+                        Uri.parse("content://" + Config.AUTHORITY),
+                        Config.METHOD_GET_DIGEST_HISTORY, null, null);
+                if (reply != null && "0".equals(reply.getString("status"))) {
+                    count = new org.json.JSONArray(reply.getString("history", "[]")).length();
+                }
+            } catch (RuntimeException | org.json.JSONException ignored) {
+            }
+            final int resolved = count;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                mHistoryCount = resolved;
+                render();
+            });
+        });
+    }
+
     private void loadConfig() {
         HyperSettingsUi.FEATURE_IO.execute(() -> {
             Bundle result = HyperSettingsUi.callGetConfig(this);
@@ -313,6 +344,11 @@ public final class DigestSettingsActivity extends Activity {
         mTestRow.row.setClickable(mEnabled);
         mTestRow.row.setAlpha(mEnabled ? 1f : 0.5f);
         HyperSettingsUi.setRowDimmed(mPromotionsRow.row, !mEnabled);
+        if (mHistoryRow != null) {
+            mHistoryRow.value.setText(mHistoryCount < 0
+                    ? Messages.DIGEST_HISTORY_VIEW.get()
+                    : Messages.DIGEST_HISTORY_COUNT.format(mHistoryCount));
+        }
     }
 
     private static String formatMillis(long millis) {
