@@ -413,8 +413,12 @@ public final class InferenceProvider extends ContentProvider {
     }
 
     private static int[] readIdleBuckets(SharedPreferences prefs) {
+        return readIdleBuckets(prefs, Config.KEY_BETA_IDLE_BUCKETS);
+    }
+
+    private static int[] readIdleBuckets(SharedPreferences prefs, String key) {
         int[] buckets = new int[IdleSchedule.BUCKETS];
-        String raw = prefs.getString(Config.KEY_BETA_IDLE_BUCKETS, "");
+        String raw = prefs.getString(key, "");
         if (raw == null || raw.isEmpty()) return buckets;
         String[] parts = raw.split(",");
         for (int i = 0; i < buckets.length && i < parts.length; i++) {
@@ -466,7 +470,16 @@ public final class InferenceProvider extends ContentProvider {
         out.putInt("window_start", idle.windowStart);
         out.putInt("window_hours", idle.windowHours);
         out.putInt("auto_max_wait_hours", IdleSchedule.autoMaxWaitHours(idle.windowHours));
-        out.putInt("auto_max_backlog", IdleSchedule.autoMaxBacklog(idle.samples, idle.firstAt, now));
+        int[] messageBuckets = readIdleBuckets(prefs, Config.KEY_BETA_IDLE_MESSAGE_BUCKETS);
+        int messageTotal = Math.max(0, prefs.getInt(Config.KEY_BETA_IDLE_MESSAGE_TOTAL, 0));
+        int promotionTotal = Math.max(0, prefs.getInt(Config.KEY_BETA_IDLE_PROMOTION_TOTAL, 0));
+        out.putInt("auto_max_backlog", IdleSchedule.adaptiveBacklogForDailyMessages(
+                IdleSchedule.dailyMessageRate(messageBuckets, messageTotal, idle.firstAt, now)));
+        out.putInt("message_total", messageTotal);
+        out.putInt("promotion_total", promotionTotal);
+        out.putInt("daily_messages", IdleSchedule.dailyMessageRate(
+                messageBuckets, messageTotal, idle.firstAt, now));
+        out.putIntArray("message_buckets", messageBuckets);
         out.putBoolean(Config.KEY_BETA_IDLE_ENABLED, prefs.getBoolean(
                 Config.KEY_BETA_IDLE_ENABLED, Config.DEFAULT_BETA_IDLE_ENABLED));
         out.putBoolean(Config.KEY_BETA_IDLE_CLASSIFY, prefs.getBoolean(
@@ -496,18 +509,28 @@ public final class InferenceProvider extends ContentProvider {
         long now = System.currentTimeMillis();
         IdleLearning before = readIdleLearning(prefs, now);
         int[] buckets = before.buckets.clone();
+        int[] messageBuckets = readIdleBuckets(prefs, Config.KEY_BETA_IDLE_MESSAGE_BUCKETS);
         int added = 0;
         for (int i = 0; i < buckets.length; i++) {
             int delta = Math.max(0, Math.min(1_000_000, deltas[i]));
             if (delta <= 0) continue;
             buckets[i] = Math.min(1_000_000, buckets[i] + delta);
+            messageBuckets[i] = Math.min(1_000_000, messageBuckets[i] + delta);
             added += delta;
         }
         if (added <= 0) return Bundle.EMPTY;
         int samples = Math.min(1_000_000, before.samples + added);
         long firstAt = before.firstAt > 0 ? before.firstAt : now;
+        int messageTotal = Math.min(1_000_000, Math.max(0,
+                prefs.getInt(Config.KEY_BETA_IDLE_MESSAGE_TOTAL, 0)) + added);
+        int promotionDelta = input.getInt("promotion_count", 0);
+        int promotionTotal = Math.min(1_000_000, Math.max(0,
+                prefs.getInt(Config.KEY_BETA_IDLE_PROMOTION_TOTAL, 0)) + Math.max(0, promotionDelta));
         prefs.edit()
                 .putString(Config.KEY_BETA_IDLE_BUCKETS, encodeIdleBuckets(buckets))
+                .putString(Config.KEY_BETA_IDLE_MESSAGE_BUCKETS, encodeIdleBuckets(messageBuckets))
+                .putInt(Config.KEY_BETA_IDLE_MESSAGE_TOTAL, messageTotal)
+                .putInt(Config.KEY_BETA_IDLE_PROMOTION_TOTAL, promotionTotal)
                 .putInt(Config.KEY_BETA_IDLE_SAMPLE_COUNT, samples)
                 .putLong(Config.KEY_BETA_IDLE_FIRST_AT, firstAt)
                 .apply();
@@ -551,6 +574,9 @@ public final class InferenceProvider extends ContentProvider {
                 Config.PREFS_NAME, Context.MODE_PRIVATE);
         prefs.edit()
                 .remove(Config.KEY_BETA_IDLE_BUCKETS)
+                .remove(Config.KEY_BETA_IDLE_MESSAGE_BUCKETS)
+                .remove(Config.KEY_BETA_IDLE_MESSAGE_TOTAL)
+                .remove(Config.KEY_BETA_IDLE_PROMOTION_TOTAL)
                 .remove(Config.KEY_BETA_IDLE_SAMPLE_COUNT)
                 .remove(Config.KEY_BETA_IDLE_FIRST_AT)
                 .putBoolean(Config.KEY_BETA_IDLE_ENABLED, Config.DEFAULT_BETA_IDLE_ENABLED)
@@ -824,6 +850,8 @@ public final class InferenceProvider extends ContentProvider {
                 prefs.getInt(Config.KEY_BETA_IDLE_MAX_WAIT_HOURS, Config.DEFAULT_BETA_IDLE_MAX_WAIT_HOURS)));
         out.putInt(Config.KEY_BETA_IDLE_MAX_BACKLOG, IdleSchedule.sanitizeMaxBacklog(
                 prefs.getInt(Config.KEY_BETA_IDLE_MAX_BACKLOG, Config.DEFAULT_BETA_IDLE_MAX_BACKLOG)));
+        out.putInt("message_total", Math.max(0, prefs.getInt(Config.KEY_BETA_IDLE_MESSAGE_TOTAL, 0)));
+        out.putInt("promotion_total", Math.max(0, prefs.getInt(Config.KEY_BETA_IDLE_PROMOTION_TOTAL, 0)));
         out.putBoolean(Config.KEY_BETA_IDLE_LEARNED, idleLearning.learned);
         out.putInt(Config.KEY_BETA_IDLE_WINDOW_START, idleLearning.learned ? idleLearning.windowStart : -1);
         out.putInt(Config.KEY_BETA_IDLE_WINDOW_HOURS, idleLearning.learned ? idleLearning.windowHours : 0);
@@ -831,8 +859,13 @@ public final class InferenceProvider extends ContentProvider {
         out.putInt(Config.KEY_BETA_IDLE_SAMPLE_COUNT, idleLearning.samples);
         out.putInt(Config.KEY_BETA_IDLE_EFFECTIVE_WAIT,
                 IdleSchedule.autoMaxWaitHours(idleLearning.windowHours));
-        out.putInt(Config.KEY_BETA_IDLE_EFFECTIVE_BACKLOG, IdleSchedule.autoMaxBacklog(
-                idleLearning.samples, idleLearning.firstAt, System.currentTimeMillis()));
+        // Adaptive threshold follows the learned message volume, not the raw activity samples.
+        int[] idleMessageBuckets = readIdleBuckets(prefs, Config.KEY_BETA_IDLE_MESSAGE_BUCKETS);
+        int idleMessageTotal = Math.max(0, prefs.getInt(Config.KEY_BETA_IDLE_MESSAGE_TOTAL, 0));
+        long nowMs = System.currentTimeMillis();
+        out.putInt(Config.KEY_BETA_IDLE_EFFECTIVE_BACKLOG, IdleSchedule.adaptiveBacklogForDailyMessages(
+                IdleSchedule.dailyMessageRate(idleMessageBuckets, idleMessageTotal,
+                        idleLearning.firstAt, nowMs)));
         out.putString(Config.KEY_UPDATE_CHANNEL, prefs.contains(Config.KEY_UPDATE_CHANNEL)
                 ? Config.sanitizeUpdateChannel(prefs.getString(Config.KEY_UPDATE_CHANNEL, ""))
                 : Config.defaultUpdateChannel());
@@ -1520,6 +1553,8 @@ public final class InferenceProvider extends ContentProvider {
                 .append(", beta_idle_max_backlog=").append(cfg.getInt(Config.KEY_BETA_IDLE_MAX_BACKLOG, 0))
                 .append(", beta_idle_effective_backlog=").append(cfg.getInt(
                         Config.KEY_BETA_IDLE_EFFECTIVE_BACKLOG, 0))
+                .append(", beta_idle_message_total=").append(cfg.getInt("message_total", 0))
+                .append(", beta_idle_promotion_total=").append(cfg.getInt("promotion_total", 0))
                 .append('\n');
         sb.append("debug_build=").append(ModuleVersion.DEBUG)
                 .append(", module_version=").append(ModuleVersion.NAME)

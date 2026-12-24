@@ -151,6 +151,9 @@ public final class Config {
     // Provider-only persisted learning state and IPC names.
     static final String KEY_BETA_IDLE_BUCKETS = "beta_idle_buckets";
     static final String KEY_BETA_IDLE_FIRST_AT = "beta_idle_first_at";
+    static final String KEY_BETA_IDLE_MESSAGE_BUCKETS = "beta_idle_message_buckets";
+    static final String KEY_BETA_IDLE_MESSAGE_TOTAL = "beta_idle_message_total";
+    static final String KEY_BETA_IDLE_PROMOTION_TOTAL = "beta_idle_promotion_total";
     public static final String METHOD_GET_IDLE_LEARNING = "get_idle_learning";
     public static final String METHOD_RESET_IDLE_LEARNING = "reset_idle_learning";
     public static final String METHOD_REPORT_IDLE_ACTIVITY = "report_idle_activity";
