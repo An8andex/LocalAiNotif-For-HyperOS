@@ -17,7 +17,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 下载与安装
 
-当前测试版 **`2.8.5beta4`**（`versionCode 65`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.5`。提供正式测试包与 `2.8.5beta4-debug` 详细日志调试包。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
+当前测试版 **`2.8.5beta5`**（`versionCode 66`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.5`。提供正式测试包与 `2.8.5beta5-debug` 详细日志调试包。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
 
 1. 目标环境为 **HyperOS 4 / Android 17 / ARM64**，使用支持 `libxposed` API 102 的 LSPosed。其他版本兼容性待验证。
 2. 在 LSPosed 中启用模块，勾选系统框架、系统界面、通知管理、设置与模块自身作用域；使用 MiMo 时再勾选小米 AI 服务（`com.xiaomi.aiservice`）。 [作用域列表](META-INF/xposed/scope.list)
@@ -47,6 +47,9 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 近期更新
 
+- **2.8.5beta5**：
+  - 修复 debug 包导出日志时 Binder 事务超过 1 MB 导致 `:inference`/Hook 进程日志为空的问题：跨进程快照限制为 40 KB、单进程日志上报限制 80 KB，`finish_log_export` 不再同时返回完整文件日志和内存 ring 日志；正常导出可恢复各进程日志。
+  - 普通通知不再显示常驻融合光效描边；AI 自适应一次性特效（alert/soft/sweep/pulse）仍会播放一次后消失，calm 无光效；重要通知、摘要、概括和消息汇总仍保留融合光效。
 - **2.8.5beta4**：
   - 新增 APP 内更新渠道：正式版只接收正式版 Release；测试版接收所有最新版本（包括测试版和正式版），自动更新源为本仓库 GitHub Releases，不依赖 Xposed 仓库；「关于」页可选择渠道并开关自动检查更新；打开 APP 自动检查，发现新版本在 APP 内弹出提示；debug 包自动更新优先匹配 `-debug.apk`，普通包忽略 debug/unsigned 资产。
   - 打开 APP 时显示 QQ 内测群邀请弹窗（群号 `760194073`），每 24 小时最多一次，点击群号尝试直接打开 QQ 群资料页，失败自动复制群号；不提供永久不再提示。

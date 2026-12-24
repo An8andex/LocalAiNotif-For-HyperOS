@@ -110,6 +110,12 @@ final class CardGlowRim {
             String fx = extras.getString(NotificationEffect.EXTRA_FX);
             if (!digest && (!GlowStyle.isAiGlowEnabled() || fx == null)) return null;
             if (!bg.isShown() || bg.getWidth() <= 0) return null;
+            // Ordinary notifications no longer keep a persistent fused rim. Only the one-shot
+            // model-inferred intro is drawn; calm or expired effects never create a rim.
+            NotificationEffect.Spec spec = NotificationEffect.resolve(sbn.getKey(), sbn.getPostTime(),
+                    fx, extras.getString(NotificationEffect.EXTRA_GLOW, ""),
+                    PriorityNotification.isMarked(sbn), PromotionNotification.isMarked(sbn), digest);
+            if (!effectIntroActive(spec, extras)) return null;
             if (PrioritySectionFrame.isSuppressedBackground(bg)
                     || PrioritySectionFrame.isForcedVisibleHostBackground(bg)
                     || PrioritySectionFrame.isNonHostDockedRow(row)) return null;
@@ -296,13 +302,14 @@ final class CardGlowRim {
         EffectInfo effect = readEffect(owner);
         if (effectOnly && effect == null) {
             // The adaptive switch was turned off or the row was recycled without an effect.
-            DiagnosticLog.d(TAG, "effect rim removed (no effect or AI glow off)");
-            ACTIVE.remove(bg);
-            stopAnimators();
-            bg.invalidate();
+            removeEffectRim(bg, "no effect or AI glow off");
             return;
         }
         updateEffectTrigger(effect);
+        if (effectOnly && fxStartUptime == Long.MIN_VALUE) {
+            removeEffectRim(bg, "intro finished or reduced motion");
+            return;
+        }
         Face face = readFace(owner, bg, true);
         if (face == null) {
             if (!effectOnly) setAnimating(false);
@@ -337,6 +344,11 @@ final class CardGlowRim {
             paint.setShader(new SweepGradient(sweepCenterX, sweepCenterY, colors, positions));
         }
         if (edge.isEmpty()) return;
+        if (effectOnly) {
+            // No persistent fused rim for ordinary notifications: flash once and disappear.
+            drawIntroOverlay(canvas, face, density);
+            return;
+        }
         if (paint.getShader() != null) {
             sweepMatrix.reset();
             // The head keeps its last angle while the rim is idle, so a card that comes back into
@@ -520,9 +532,8 @@ final class CardGlowRim {
         if (effect.fxId() == lastFxId) return;
         lastFxId = effect.fxId();
         long age = effect.fxAt() > 0 ? SystemClock.elapsedRealtime() - effect.fxAt() : Long.MAX_VALUE;
-        boolean fresh = age >= 0 && age < 5000L;
-        boolean animate = fresh && NotificationEffect.hasIntro(effect.spec())
-                && ValueAnimator.areAnimatorsEnabled();
+        boolean fresh = effectIntroActive(effect.spec(), effect.fxAt());
+        boolean animate = fresh && ValueAnimator.areAnimatorsEnabled();
         DiagnosticLog.d(TAG, "effect fx=" + effect.spec().fx() + " palette=" + effect.spec().palette()
                 + " lights=" + effect.spec().lights() + " animate=" + animate
                 + " fresh=" + fresh + " ageMs=" + age);
@@ -530,7 +541,8 @@ final class CardGlowRim {
             fxStartUptime = Long.MIN_VALUE;
             return;
         }
-        fxStartUptime = SystemClock.uptimeMillis();
+        long elapsed = Math.max(0L, Math.min(age, NotificationEffect.durationMs(effect.spec())));
+        fxStartUptime = SystemClock.uptimeMillis() - elapsed;
         cancelIntroAnimator();
         introAnimator = ValueAnimator.ofFloat(0f, 1f);
         introAnimator.setDuration(NotificationEffect.durationMs(effect.spec()));
@@ -547,6 +559,25 @@ final class CardGlowRim {
             }
         });
         introAnimator.start();
+    }
+
+    private static boolean effectIntroActive(NotificationEffect.Spec spec, Bundle extras) {
+        if (!NotificationEffect.hasIntro(spec)) return false;
+        long fxAt = extras.getLong(NotificationEffect.EXTRA_FX_AT, 0L);
+        return fxAt > 0 && effectIntroActive(spec, fxAt);
+    }
+
+    private static boolean effectIntroActive(NotificationEffect.Spec spec, long fxAt) {
+        if (!NotificationEffect.hasIntro(spec) || fxAt <= 0) return false;
+        long age = SystemClock.elapsedRealtime() - fxAt;
+        return age >= 0 && age < NotificationEffect.durationMs(spec);
+    }
+
+    private void removeEffectRim(View bg, String reason) {
+        DiagnosticLog.d(TAG, "effect rim removed (" + reason + ")");
+        ACTIVE.remove(bg);
+        stopAnimators();
+        bg.invalidate();
     }
 
     private void cancelIntroAnimator() {

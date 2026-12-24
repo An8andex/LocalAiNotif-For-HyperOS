@@ -203,7 +203,7 @@ public final class InferenceProvider extends ContentProvider {
     private volatile int mSystemHookVersionCode;
     private volatile String mSystemHookFramework = "";
     private static final long LOG_EXPORT_TTL_MS = 15_000L;
-    private static final int MAX_REPORTED_LOG_CHARS = 256 * 1024;
+    private static final int MAX_REPORTED_LOG_CHARS = 80 * 1024;
     private static final int MAX_EXPORT_PROCESSES = 8;
     private final Object mLogExportLock = new Object();
     private String mActiveLogExportId;
@@ -1379,13 +1379,16 @@ public final class InferenceProvider extends ContentProvider {
                 ? DiagnosticLog.readPersistedLogs(context, "inference.log", MAX_REPORTED_LOG_CHARS)
                 : "";
         DiagnosticLog.Snapshot ringSnap = DiagnosticLog.snapshot();
+        // Never return both a full file log and a full ring log in one Binder Bundle: the
+        // combined payload can exceed the 1 MB transaction limit on a debug build.
+        String ringLogs = fileLogs.isEmpty() ? ringSnap.text : "";
 
         Bundle out = new Bundle();
         out.putString(OUT_STATUS, STATUS_OK);
         out.putInt(Config.KEY_INFERENCE_PID, Process.myPid());
         out.putBundle(Config.KEY_PROCESS_LOG_BUNDLE, processReports);
         out.putString(Config.KEY_INFERENCE_FILE_LOGS, fileLogs);
-        out.putString(Config.KEY_INFERENCE_RING_LOGS, ringSnap.text);
+        out.putString(Config.KEY_INFERENCE_RING_LOGS, ringLogs);
         out.putInt(Config.KEY_LOG_ENTRIES, ringSnap.entryCount);
         out.putInt(Config.KEY_LOG_DROPPED, ringSnap.droppedCount);
         out.putString(Config.KEY_INFERENCE_DIAGNOSTICS, buildInferenceDiagnosticsSummary());

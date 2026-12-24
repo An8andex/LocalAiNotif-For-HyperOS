@@ -41,6 +41,8 @@ import io.github.libxposed.api.XposedModule;
  */
 final class DiagnosticLog {
     static final int MAX_RING_ENTRIES = ModuleVersion.DEBUG ? 2400 : 600;
+    /** Cross-process dumps must stay well below the Binder 1 MB transaction limit. */
+    private static final int MAX_SNAPSHOT_CHARS = 40 * 1024;
     private static final int MAX_LINE_CHARS = ModuleVersion.DEBUG ? 2048 : 1024;
     private static final int MAX_STACK_LINES = 24;
     private static final int MAX_STACK_CHARS = 2800;
@@ -227,7 +229,14 @@ final class DiagnosticLog {
                 sb.append(entry);
                 first = false;
             }
-            return new Snapshot(sProcessName, safePid(), sRing.size(), sDroppedCount, sb.toString());
+            String text = sb.toString();
+            if (text.length() > MAX_SNAPSHOT_CHARS) {
+                int offset = text.length() - MAX_SNAPSHOT_CHARS;
+                int newline = text.indexOf('\n', offset);
+                if (newline >= 0 && newline + 1 < text.length()) offset = newline + 1;
+                text = "... (truncated earlier logs) ...\n" + text.substring(offset);
+            }
+            return new Snapshot(sProcessName, safePid(), sRing.size(), sDroppedCount, text);
         }
     }
 
