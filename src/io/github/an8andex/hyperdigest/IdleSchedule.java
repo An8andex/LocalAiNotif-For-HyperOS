@@ -22,7 +22,10 @@ final class IdleSchedule {
     static final int[] MAX_WAIT_OPTIONS = {0, 2, 4, 6, 8, 12};
     static final int[] MAX_BACKLOG_OPTIONS = {0, 10, 20, 30, 50};
     static final int DEFAULT_AUTO_MAX_WAIT_HOURS = 6;
-    static final int DEFAULT_AUTO_MAX_BACKLOG = 20;
+    /** Bounds for the adaptive per-notification backlog threshold. */
+    static final int MIN_ADAPTIVE_BACKLOG = 10;
+    static final int MAX_ADAPTIVE_BACKLOG = 50;
+    static final int DEFAULT_ADAPTIVE_BACKLOG = 20;
 
     private IdleSchedule() {}
 
@@ -93,13 +96,38 @@ final class IdleSchedule {
         return Math.max(2, Math.min(8, windowHours));
     }
 
+    /**
+     * Adaptive backlog threshold in single notification entries. Before learning it is the
+     * documented default (20). After learning, busier users get a slightly higher threshold so
+     * a busy hour does not force a flush immediately, while quiet users flush sooner.
+     */
     static int autoMaxBacklog(int samples, long firstSampleAtMs, long nowMs) {
         if (samples <= 0 || firstSampleAtMs <= 0 || nowMs <= firstSampleAtMs) {
-            return DEFAULT_AUTO_MAX_BACKLOG;
+            return DEFAULT_ADAPTIVE_BACKLOG;
         }
         double days = Math.max(1.0, (nowMs - firstSampleAtMs) / 86_400_000.0);
         int perDay = (int) Math.round(samples / days);
-        return Math.max(10, Math.min(30, 10 + perDay / 25));
+        return adaptiveBacklogForDailyMessages(perDay);
+    }
+
+    static int dailyMessageRate(int[] messageBuckets, int messageTotal, long firstSampleAtMs, long nowMs) {
+        long total = Math.max(0, messageTotal);
+        if (messageBuckets != null) {
+            long bucketTotal = 0;
+            for (int value : messageBuckets) bucketTotal += Math.max(0, value);
+            total = Math.max(total, bucketTotal);
+        }
+        if (total <= 0 || firstSampleAtMs <= 0 || nowMs <= firstSampleAtMs) return 0;
+        double days = Math.max(1.0, (nowMs - firstSampleAtMs) / 86_400_000.0);
+        return (int) Math.round(total / days);
+    }
+
+    static int adaptiveBacklogForDailyMessages(int dailyMessages) {
+        if (dailyMessages <= 0) return DEFAULT_ADAPTIVE_BACKLOG;
+        // Roughly one backlog flush per ~20 minutes of a user's normal traffic, bounded to
+        // avoid both constant flushes and very long waits.
+        int target = (int) Math.round(dailyMessages / 48.0);
+        return Math.max(MIN_ADAPTIVE_BACKLOG, Math.min(MAX_ADAPTIVE_BACKLOG, target));
     }
 
     static int sanitizeMaxWaitHours(int hours) {

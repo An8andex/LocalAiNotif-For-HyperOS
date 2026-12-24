@@ -52,7 +52,8 @@ public final class IdleScheduleActivity extends Activity {
     private int mMaxWaitHours;
     private int mMaxBacklog;
     private int mAutoMaxWaitHours = IdleSchedule.DEFAULT_AUTO_MAX_WAIT_HOURS;
-    private int mAutoMaxBacklog = IdleSchedule.DEFAULT_AUTO_MAX_BACKLOG;
+    private int mAutoMaxBacklog = IdleSchedule.DEFAULT_ADAPTIVE_BACKLOG;
+    private int mDailyMessages;
     private int[] mBuckets = new int[IdleSchedule.BUCKETS];
 
     @Override
@@ -397,6 +398,7 @@ public final class IdleScheduleActivity extends Activity {
         }
         mAutoMaxWaitHours = idle.getInt("auto_max_wait_hours", mAutoMaxWaitHours);
         mAutoMaxBacklog = idle.getInt("auto_max_backlog", mAutoMaxBacklog);
+        mDailyMessages = idle.getInt("daily_messages", mDailyMessages);
         render();
     }
 
@@ -428,6 +430,10 @@ public final class IdleScheduleActivity extends Activity {
             mWindowRow.value.setText(windowLabel(mWindowStart, mWindowHours));
         } else {
             mWindowRow.value.setText(Messages.IDLE_WINDOW_NONE.get());
+        }
+        if (mLearned && mDailyMessages > 0) {
+            mStatusRow.summary.setText(Messages.IDLE_DAILY_MESSAGES.format(mDailyMessages)
+                    + " · " + Messages.IDLE_WINDOW_VALUE.format(windowLabel(mWindowStart, mWindowHours)));
         }
         mWaitRow.value.setText(limitLabel(true, mMaxWaitHours));
         mBacklogRow.value.setText(limitLabel(false, mMaxBacklog));
