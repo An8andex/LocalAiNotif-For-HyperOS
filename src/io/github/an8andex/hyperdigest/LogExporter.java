@@ -63,15 +63,15 @@ final class LogExporter {
             MiMoProtocol.AI_SERVICE_PACKAGE
     };
 
-    private static final long CROSS_PROCESS_WAIT_MS = 750L;
+    private static final long CROSS_PROCESS_WAIT_MS = ModuleVersion.DEBUG ? 1500L : 750L;
     private static final long LOGCAT_TIMEOUT_SECONDS = 4L;
-    private static final int MAIN_LOGCAT_FETCH_LINES = 3000;
-    private static final int MAIN_LOGCAT_MAX_BYTES = 512 * 1024;
-    private static final int MAIN_LOGCAT_KEEP_LINES = 2200;
+    private static final int MAIN_LOGCAT_FETCH_LINES = ModuleVersion.DEBUG ? 6000 : 3000;
+    private static final int MAIN_LOGCAT_MAX_BYTES = (ModuleVersion.DEBUG ? 1024 : 512) * 1024;
+    private static final int MAIN_LOGCAT_KEEP_LINES = ModuleVersion.DEBUG ? 4200 : 2200;
     private static final int UI_LOGCAT_TAIL_CONTEXT = 150;
     private static final int CRASH_LOGCAT_FETCH_LINES = 500;
     private static final int CRASH_LOGCAT_MAX_BYTES = 128 * 1024;
-    private static final int APP_FILE_LOG_MAX_BYTES = 64 * 1024;
+    private static final int APP_FILE_LOG_MAX_BYTES = (ModuleVersion.DEBUG ? 256 : 64) * 1024;
     private static final int MAX_CACHED_EXPORT_FILES = 3;
 
     private static final DateTimeFormatter FILE_TS_FMT =
@@ -242,6 +242,9 @@ final class LogExporter {
         report.append(Messages.REPORT_TITLE.get());
         report.append("================================================================================\n");
         report.append(Messages.REPORT_TIME.get()).append(exportTimeDisplay).append('\n');
+        report.append("build=").append(ModuleVersion.DEBUG ? "debug" : "release")
+                .append(" version=").append(ModuleVersion.NAME)
+                .append(" code=").append(ModuleVersion.CODE).append('\n');
         report.append(Messages.REPORT_PRIVACY.get());
 
         appendSectionHeader(report, Messages.REPORT_DEVICE.get());

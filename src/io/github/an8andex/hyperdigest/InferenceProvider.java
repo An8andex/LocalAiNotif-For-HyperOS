@@ -502,6 +502,9 @@ public final class InferenceProvider extends ContentProvider {
                 .putLong(Config.KEY_BETA_IDLE_FIRST_AT, firstAt)
                 .apply();
         IdleLearning after = readIdleLearning(prefs, now);
+        DiagnosticLog.d(TAG, "idle activity added=" + added + " samples=" + after.samples
+                + " progressHours=" + after.progressHours + " learned=" + after.learned
+                + " window=" + after.windowStart + "/" + after.windowHours);
         if (after.learned != before.learned || after.windowStart != before.windowStart
                 || after.windowHours != before.windowHours) {
             context.sendBroadcast(new Intent(Config.ACTION_CONFIG_CHANGED).setPackage("android"));
@@ -881,6 +884,7 @@ public final class InferenceProvider extends ContentProvider {
         boolean notifySystem = false;
         boolean alwaysLoadChanged = false;
         boolean newAlwaysLoad = mAlwaysLoadModel;
+        boolean aiGlowChanged = false;
         String currentBackend = Config.sanitizeInferenceEngine(prefs.getString(
                 Config.KEY_INFERENCE_ENGINE, Config.DEFAULT_INFERENCE_ENGINE));
         String newBackend = currentBackend;
@@ -953,8 +957,12 @@ public final class InferenceProvider extends ContentProvider {
             notifySystem = true;
         }
         if (input.containsKey(Config.KEY_AI_GLOW_ENABLED)) {
-            editor.putBoolean(Config.KEY_AI_GLOW_ENABLED,
-                    input.getBoolean(Config.KEY_AI_GLOW_ENABLED, Config.DEFAULT_AI_GLOW_ENABLED));
+            boolean oldAiGlow = prefs.getBoolean(Config.KEY_AI_GLOW_ENABLED,
+                    Config.DEFAULT_AI_GLOW_ENABLED);
+            boolean newAiGlow = input.getBoolean(Config.KEY_AI_GLOW_ENABLED,
+                    Config.DEFAULT_AI_GLOW_ENABLED);
+            aiGlowChanged = oldAiGlow != newAiGlow;
+            editor.putBoolean(Config.KEY_AI_GLOW_ENABLED, newAiGlow);
             changed = true;
             notifySystem = true;
         }
@@ -1113,10 +1121,15 @@ public final class InferenceProvider extends ContentProvider {
             return error("could not save settings");
         }
         if (backendChanged) signalMiMoWorker(false);
-        if (newGlowStyle != null) {
-            context.sendBroadcast(new Intent(Config.ACTION_GLOW_STYLE_CHANGED)
-                    .setPackage("com.android.systemui")
-                    .putExtra(Config.KEY_GLOW_STYLE, newGlowStyle));
+        if (newGlowStyle != null || aiGlowChanged) {
+            Intent glowIntent = new Intent(Config.ACTION_GLOW_STYLE_CHANGED)
+                    .setPackage("com.android.systemui");
+            if (newGlowStyle != null) {
+                glowIntent.putExtra(Config.KEY_GLOW_STYLE, newGlowStyle);
+            }
+            glowIntent.putExtra(Config.KEY_AI_GLOW_ENABLED,
+                    prefs.getBoolean(Config.KEY_AI_GLOW_ENABLED, Config.DEFAULT_AI_GLOW_ENABLED));
+            context.sendBroadcast(glowIntent);
         }
         if (hardwareBackend != null) {
             LlmEngine.onBackendPreferenceChanged(context, hardwareBackend);
@@ -1421,6 +1434,42 @@ public final class InferenceProvider extends ContentProvider {
                 .append(", show_in_system_settings=").append(cfg.getBoolean(Config.KEY_SHOW_IN_SYSTEM_SETTINGS))
                 .append(", download_source=").append(cfg.getString(Config.KEY_DOWNLOAD_SOURCE, ""))
                 .append(", wifi_only_download=").append(cfg.getBoolean(Config.KEY_WIFI_ONLY_DOWNLOAD))
+                .append('\n');
+        sb.append("ai_glow_enabled=").append(cfg.getBoolean(Config.KEY_AI_GLOW_ENABLED,
+                        Config.DEFAULT_AI_GLOW_ENABLED))
+                .append(", digest_enabled=").append(cfg.getBoolean(Config.KEY_DIGEST_ENABLED,
+                        Config.DEFAULT_DIGEST_ENABLED))
+                .append(", digest_times=").append(cfg.getString(Config.KEY_DIGEST_TIMES, "")
+                        .replace("\n", "|"))
+                .append(", digest_include_promotions=").append(cfg.getBoolean(
+                        Config.KEY_DIGEST_INCLUDE_PROMOTIONS, Config.DEFAULT_DIGEST_INCLUDE_PROMOTIONS))
+                .append(", digest_last_at=").append(cfg.getLong(Config.KEY_DIGEST_LAST_AT, 0L))
+                .append(", digest_last_count=").append(cfg.getInt(Config.KEY_DIGEST_LAST_COUNT, 0))
+                .append('\n');
+        sb.append("beta_idle_enabled=").append(cfg.getBoolean(Config.KEY_BETA_IDLE_ENABLED,
+                        Config.DEFAULT_BETA_IDLE_ENABLED))
+                .append(", beta_idle_learned=").append(cfg.getBoolean(Config.KEY_BETA_IDLE_LEARNED, false))
+                .append(", beta_idle_window_start=").append(cfg.getInt(Config.KEY_BETA_IDLE_WINDOW_START, -1))
+                .append(", beta_idle_window_hours=").append(cfg.getInt(Config.KEY_BETA_IDLE_WINDOW_HOURS, 0))
+                .append(", beta_idle_progress_hours=").append(cfg.getInt(Config.KEY_BETA_IDLE_PROGRESS_HOURS, 0))
+                .append(", beta_idle_samples=").append(cfg.getInt(Config.KEY_BETA_IDLE_SAMPLE_COUNT, 0))
+                .append('\n');
+        sb.append("beta_idle_classify=").append(cfg.getBoolean(Config.KEY_BETA_IDLE_CLASSIFY,
+                        Config.DEFAULT_BETA_IDLE_CLASSIFY))
+                .append(", beta_idle_keywords_enabled=").append(cfg.getBoolean(
+                        Config.KEY_BETA_IDLE_KEYWORDS_ENABLED, Config.DEFAULT_BETA_IDLE_KEYWORDS_ENABLED))
+                .append(", beta_idle_keywords_count=").append(IdleSchedule.parseKeywords(
+                        cfg.getString(Config.KEY_BETA_IDLE_KEYWORDS, "")).size())
+                .append(", beta_idle_max_wait=").append(cfg.getInt(Config.KEY_BETA_IDLE_MAX_WAIT_HOURS, 0))
+                .append(", beta_idle_effective_wait=").append(cfg.getInt(
+                        Config.KEY_BETA_IDLE_EFFECTIVE_WAIT, 0))
+                .append(", beta_idle_max_backlog=").append(cfg.getInt(Config.KEY_BETA_IDLE_MAX_BACKLOG, 0))
+                .append(", beta_idle_effective_backlog=").append(cfg.getInt(
+                        Config.KEY_BETA_IDLE_EFFECTIVE_BACKLOG, 0))
+                .append('\n');
+        sb.append("debug_build=").append(ModuleVersion.DEBUG)
+                .append(", module_version=").append(ModuleVersion.NAME)
+                .append(", module_code=").append(ModuleVersion.CODE)
                 .append('\n');
 
         sb.append("\n[Backend Circuit Breaker]\n");
@@ -1782,6 +1831,7 @@ public final class InferenceProvider extends ContentProvider {
         ArrayList<String> items = input.getStringArrayList("items");
         if (items == null || items.isEmpty()) return error("no messages");
         String backend = readInferenceEngine();
+        DiagnosticLog.d(TAG, "summarizeDigest items=" + items.size() + " backend=" + backend);
         if (Config.isRemoteBackend(backend)) {
             ApiRequest remote = readRemoteRequest();
             if (remote == null || !remote.hasEndpoint()) return error("api not configured");
@@ -1841,6 +1891,8 @@ public final class InferenceProvider extends ContentProvider {
             out.putString("digest_body", body);
             out.putString("digest_fx", fx == null ? NotificationEffect.FX_DIGEST : fx);
             out.putString("digest_glow", normalizedGlow);
+            DiagnosticLog.d(TAG, "summarizeDigest result titleLen=" + title.length()
+                    + " bodyLen=" + body.length() + " fx=" + fx + " glow=" + normalizedGlow);
             return out;
         } catch (Throwable t) {
             DiagnosticLog.w(TAG, "Could not parse digest answer", t);
@@ -1865,6 +1917,10 @@ public final class InferenceProvider extends ContentProvider {
         NotificationEffect.Spec spec = NotificationEffect.resolve("digest", System.currentTimeMillis(),
                 aiEnabled ? modelFx : NotificationEffect.FX_DIGEST,
                 aiEnabled ? modelGlow : "", true, false, true);
+        DiagnosticLog.d(TAG, "postDigest titleLen=" + title.length() + " bodyLen=" + body.length()
+                + " count=" + input.getInt("count", 0) + " fx=" + spec.fx()
+                + " palette=" + spec.palette() + " lights=" + spec.lights()
+                + " aiGlow=" + aiEnabled);
         NotificationChannel channel = new NotificationChannel("localai_digest",
                 Messages.DIGEST_CHANNEL_NAME.get(), NotificationManager.IMPORTANCE_DEFAULT);
         channel.setDescription(Messages.DIGEST_CHANNEL_DESC.get());
@@ -2169,7 +2225,9 @@ public final class InferenceProvider extends ContentProvider {
             errors.add(classified ? STATUS_OK : STATUS_ERROR);
             if (classified) {
                 DiagnosticLog.i(TAG, "classify " + i + ": class=" + prediction[0]
-                        + " vip=" + prediction[1] + " fx=" + (prediction.length > 2 ? prediction[2] : "-"));
+                        + " vip=" + prediction[1]
+                        + " fx=" + (prediction.length > 2 ? prediction[2] : "-")
+                        + " glow=" + (prediction.length > 3 ? prediction[3] : "-"));
             }
         }
         Bundle out = new Bundle();
@@ -2694,6 +2752,9 @@ public final class InferenceProvider extends ContentProvider {
         try {
             context.sendBroadcast(new Intent(Config.ACTION_ENGINE_STATE_CHANGED)
                     .setPackage(context.getPackageName()));
+            // Let system_server refresh engine_loaded so its keep-alive binding follows the
+            // model lifecycle without waiting for the next user-visible notification.
+            context.sendBroadcast(new Intent(Config.ACTION_CONFIG_CHANGED).setPackage("android"));
         } catch (Throwable ignored) {
         }
     }

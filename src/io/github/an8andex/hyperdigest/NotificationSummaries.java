@@ -266,7 +266,7 @@ final class NotificationSummaries {
                     reportHookActiveAsync();
                 } else if (Config.ACTION_DIGEST_NOW.equals(action)) {
                     NotificationSummaries.this.config.refresh();
-                    triggerDigestNow();
+                    triggerDigestNow("manual");
                 } else if (Config.ACTION_CONFIG_CHANGED.equals(action)
                         || Intent.ACTION_USER_UNLOCKED.equals(action)) {
                     NotificationSummaries.this.config.refresh();
@@ -817,8 +817,9 @@ final class NotificationSummaries {
         return settings != null
                 && Config.INFERENCE_BACKEND_MNN.equals(settings.getString(
                         Config.KEY_INFERENCE_ENGINE, Config.DEFAULT_INFERENCE_ENGINE))
-                && settings.getBoolean(Config.KEY_ALWAYS_LOAD_MODEL, Config.DEFAULT_ALWAYS_LOAD_MODEL)
-                && settings.getBoolean(Config.KEY_MODEL_READY, false);
+                && settings.getBoolean(Config.KEY_MODEL_READY, false)
+                && (settings.getBoolean(Config.KEY_ALWAYS_LOAD_MODEL, Config.DEFAULT_ALWAYS_LOAD_MODEL)
+                    || settings.getBoolean(Config.KEY_ENGINE_LOADED, false));
     }
 
     /**
@@ -1487,6 +1488,8 @@ final class NotificationSummaries {
         long now = SystemClock.elapsedRealtime();
         if (betaIdleLastFlushMs == 0L) betaIdleLastFlushMs = now;
         if (now - betaIdleLastFlushMs >= 600_000L) flushBetaIdleActivity();
+        DiagnosticLog.d(TAG, "beta idle activity hour=" + hour + " pending="
+                + betaIdlePendingActivity[hour] + " enabled=" + betaIdleEnabled);
     }
 
     private void flushBetaIdleActivity() {
@@ -1551,6 +1554,9 @@ final class NotificationSummaries {
         Bundle extras = notification.extras;
         NotificationEffect.Spec spec = NotificationEffect.resolve(sbn.getKey(), sbn.getPostTime(),
                 modelFx, modelGlow, important, promotion, false);
+        DiagnosticLog.d(TAG, "effect extras fx=" + spec.fx() + " palette=" + spec.palette()
+                + " lights=" + spec.lights() + " important=" + important
+                + " promotion=" + promotion + " modelFx=" + modelFx + " modelGlow=" + modelGlow);
         long now = SystemClock.elapsedRealtime();
         extras.putString(NotificationEffect.EXTRA_FX, spec.fx());
         extras.putString(NotificationEffect.EXTRA_GLOW,
@@ -1572,12 +1578,17 @@ final class NotificationSummaries {
         digestEnabled = enabled;
         digestIncludePromotions = includePromotions;
         digestTimes = times;
-        if (!enabled || times.isEmpty()) {
+        if (!enabled) {
             digestScheduler.cancel();
             digestItems.clear();
+        } else if (times.isEmpty()) {
+            // Manual-only mode: stop the timer but keep the in-memory cache accumulating.
+            digestScheduler.cancel();
         } else if (!wasEnabled || timesChanged) {
             scheduleNextDigest();
         }
+        DiagnosticLog.d(TAG, "digest config enabled=" + enabled + " times=" + times
+                + " includePromotions=" + includePromotions + " cached=" + digestItems.size());
     }
 
     private void scheduleNextDigest() {
@@ -1588,7 +1599,7 @@ final class NotificationSummaries {
 
     private void onDigestAlarm() {
         if (disposed || !digestEnabled) return;
-        triggerDigestNow();
+        triggerDigestNow("alarm");
         scheduleNextDigest();
         scheduler.refresh();
     }
@@ -1625,6 +1636,9 @@ final class NotificationSummaries {
             digestItems.remove(key);
             digestItems.put(key, new DigestItem(key, packageName, label, title, text,
                     postTime, important, promotion));
+            DiagnosticLog.d(TAG, "digest cache add package=" + packageName
+                    + " important=" + important + " promotion=" + promotion
+                    + " cached=" + digestItems.size());
             while (digestItems.size() > DIGEST_MAX_CACHE) {
                 var iterator = digestItems.entrySet().iterator();
                 if (!iterator.hasNext()) break;
@@ -1634,13 +1648,18 @@ final class NotificationSummaries {
         }
     }
 
-    private void triggerDigestNow() {
-        if (disposed || !digestEnabled || digestInFlight) return;
+    private void triggerDigestNow(String source) {
+        if (disposed || !digestEnabled || digestInFlight) {
+            DiagnosticLog.d(TAG, "Digest ignored source=" + source + " disposed=" + disposed
+                    + " enabled=" + digestEnabled + " inFlight=" + digestInFlight);
+            return;
+        }
         try {
             collect(settings());
         } catch (Exception e) {
             DiagnosticLog.w(TAG, "Digest collection failed", e);
         }
+        DiagnosticLog.d(TAG, "Digest trigger source=" + source + " cached=" + digestItems.size());
         if (digestItems.isEmpty()) {
             DiagnosticLog.i(TAG, "Digest skipped: no cached notifications");
             return;
@@ -1660,6 +1679,7 @@ final class NotificationSummaries {
         submitWork(() -> {
             Bundle reply = null;
             boolean posted = false;
+            String failure = "";
             try {
                 Bundle input = new Bundle();
                 input.putStringArrayList("items", lines);
@@ -1667,6 +1687,11 @@ final class NotificationSummaries {
                 reply = ModuleMain.callProvider(context, Config.METHOD_SUMMARIZE_DIGEST, input);
                 if (reply != null && "0".equals(reply.getString("status"))) {
                     String body = reply.getString("digest_body", "");
+                    DiagnosticLog.d(TAG, "digest generated items=" + included.size()
+                            + " titleLen=" + reply.getString("digest_title", "").length()
+                            + " bodyLen=" + body.length()
+                            + " fx=" + reply.getString("digest_fx", "")
+                            + " glow=" + reply.getString("digest_glow", ""));
                     if (!body.isBlank()) {
                         Bundle post = new Bundle();
                         post.putString("title", reply.getString("digest_title", ""));
@@ -1677,19 +1702,33 @@ final class NotificationSummaries {
                         Bundle postReply = ModuleMain.callProvider(context,
                                 Config.METHOD_POST_DIGEST, post);
                         posted = postReply != null && "0".equals(postReply.getString("status"));
+                        if (!posted) {
+                            failure = postReply == null ? "post reply null"
+                                    : "post status=" + postReply.getString("status")
+                                    + " reason=" + postReply.getString("reason", "");
+                        }
+                    } else {
+                        failure = "empty digest body";
                     }
+                } else {
+                    failure = reply == null ? "summarize reply null"
+                            : "summarize status=" + reply.getString("status")
+                            + " reason=" + reply.getString("reason", "");
                 }
             } catch (Throwable t) {
+                failure = "exception " + t;
                 DiagnosticLog.e(TAG, "Digest generation failed", t);
             }
             final boolean finalPosted = posted;
+            final String finalFailure = failure;
             postResult(() -> {
                 digestInFlight = false;
                 if (finalPosted) {
                     for (DigestItem item : included) digestItems.remove(item.key, item);
                     DiagnosticLog.i(TAG, "Digest posted: " + included.size() + " notification(s)");
                 } else {
-                    DiagnosticLog.w(TAG, "Digest was not posted; cached items kept for the next run");
+                    DiagnosticLog.w(TAG, "Digest was not posted (" + finalFailure
+                            + "); cached items kept for the next run");
                 }
             });
         });

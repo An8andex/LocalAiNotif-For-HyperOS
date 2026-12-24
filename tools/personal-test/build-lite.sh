@@ -4,8 +4,8 @@
 # Rationale: Google only ships an x86_64 aapt2, this host is aarch64 and has no
 # x86_64 runtime. resources/ and resources.arsc are therefore taken byte-for-byte
 # from the official upstream release, and only AndroidManifest.xml is patched at the
-# AXML level (versionCode 63, versionName 2.8.5beta2, allowBackup=false, plus one
-# unexported <activity>). Native libraries and the Xposed metadata are copied and
+# AXML level (versionCode 64, versionName 2.8.5beta3, allowBackup=false, plus three
+# unexported <activity> elements). Native libraries and the Xposed metadata are copied and
 # hash-verified against that same official APK.
 #
 # The UI translations and the module version constants are generated from i18n/*.json
@@ -23,7 +23,12 @@ APKSIGNER_JAR=${APKSIGNER_JAR:-}
 KEYSTORE=${KEYSTORE:-$HOME/.localai-personal-test/testkey.jks}
 KS_ALIAS=${KS_ALIAS:-localai}
 UNSIGNED_ONLY=${UNSIGNED_ONLY:-0}
-APK_NAME=${APK_NAME:-HyperDigest-v2.8.5beta2.apk}
+DEBUG_BUILD=${DEBUG_BUILD:-0}
+if [ "$DEBUG_BUILD" = 1 ]; then
+    APK_NAME=${APK_NAME:-HyperDigest-v2.8.5beta3-debug.apk}
+else
+    APK_NAME=${APK_NAME:-HyperDigest-v2.8.5beta3.apk}
+fi
 OUT_DIR=${OUT_DIR:-$ROOT/.personal-test-output}
 
 echo "[0/6] verify inputs"
@@ -49,7 +54,11 @@ mkdir "$BUILD/classes" "$BUILD/dex"
 
 echo "[1/6] javac"
 python3 "$ROOT/tools/i18n.py" "$BUILD/gen/Messages.java"
-python3 "$ROOT/tools/generate_version.py" "$BUILD/gen/ModuleVersion.java"
+if [ "$DEBUG_BUILD" = 1 ]; then
+    python3 "$ROOT/tools/generate_version.py" --debug "$BUILD/gen/ModuleVersion.java"
+else
+    python3 "$ROOT/tools/generate_version.py" "$BUILD/gen/ModuleVersion.java"
+fi
 find "$ROOT/src" -name '*.java' | LC_ALL=C sort > "$BUILD/sources.txt"
 printf '%s\n' "$BUILD/gen/Messages.java" "$BUILD/gen/ModuleVersion.java" >> "$BUILD/sources.txt"
 javac --release 17 -encoding UTF-8 -nowarn \
@@ -66,7 +75,11 @@ echo "[3/6] patch manifest and assemble aligned APK"
 mkdir -p "$BUILD/xposed"
 cp -- "$ROOT/META-INF/xposed/java_init.list" "$ROOT/META-INF/xposed/scope.list" \
       "$ROOT/META-INF/xposed/module.prop" "$BUILD/xposed/"
-python3 "$ROOT/tools/personal-test/patch-axml.py" "$OFFICIAL_APK" "$BUILD/patched.apk"
+if [ "$DEBUG_BUILD" = 1 ]; then
+    AXML_DEBUG=1 python3 "$ROOT/tools/personal-test/patch-axml.py" "$OFFICIAL_APK" "$BUILD/patched.apk"
+else
+    python3 "$ROOT/tools/personal-test/patch-axml.py" "$OFFICIAL_APK" "$BUILD/patched.apk"
+fi
 python3 - "$BUILD" "$BUILD/patched.apk" "$BUILD/assembled.apk" <<'PY'
 import os, struct, sys, zipfile
 build, patched, out = sys.argv[1:]

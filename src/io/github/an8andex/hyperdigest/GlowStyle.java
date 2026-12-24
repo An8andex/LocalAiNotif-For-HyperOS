@@ -340,7 +340,7 @@ final class GlowStyle {
     private static volatile boolean sDisposed;
     private static volatile boolean sAiGlowEnabled = Config.DEFAULT_AI_GLOW_ENABLED;
     /** Startup may run before the provider process exists; retry like the Reduce controller. */
-    private static final int APPEARANCE_RETRY_ATTEMPTS = 3;
+    private static final int APPEARANCE_RETRY_ATTEMPTS = 10;
     private static final long APPEARANCE_RETRY_DELAY_MS = 10_000L;
 
     private GlowStyle() {}
@@ -450,10 +450,21 @@ final class GlowStyle {
                         loadAppearance(receiverCtx, false);
                         return;
                     }
-                    String raw = intent.getStringExtra(Config.KEY_GLOW_STYLE);
-                    if (raw != null) {
-                        DiagnosticLog.i(TAG, "Live glow style switched to: " + raw);
-                        setCurrent(raw);
+                    if (Config.ACTION_GLOW_STYLE_CHANGED.equals(intent.getAction())) {
+                        String raw = intent.getStringExtra(Config.KEY_GLOW_STYLE);
+                        if (raw != null) {
+                            DiagnosticLog.i(TAG, "Live glow style switched to: " + raw);
+                            setCurrent(raw);
+                        }
+                        if (intent.hasExtra(Config.KEY_AI_GLOW_ENABLED)) {
+                            boolean ai = intent.getBooleanExtra(Config.KEY_AI_GLOW_ENABLED,
+                                    sAiGlowEnabled);
+                            DiagnosticLog.d(TAG, "Live AI adaptive glow switch: " + ai);
+                            if (ai != sAiGlowEnabled) {
+                                sAiGlowEnabled = ai;
+                                notifyListenersOnMain();
+                            }
+                        }
                     }
                 }
             };
@@ -481,6 +492,8 @@ final class GlowStyle {
                     DiagnosticLog.w(TAG, "Failed to load module appearance", t);
                 }
                 if (sDisposed) return;
+                DiagnosticLog.d(TAG, "loadAppearance attempt=" + (attempt + 1)
+                        + " initial=" + initial + " ok=" + (cfg != null));
                 if (cfg == null) {
                     // SystemUI starts before :inference; without a retry the host language and
                     // glow style would stay stale until the next broadcast or hot reload.
@@ -511,6 +524,8 @@ final class GlowStyle {
                         changed |= ai != sAiGlowEnabled;
                         sAiGlowEnabled = ai;
                     }
+                    DiagnosticLog.d(TAG, "appearance applied aiGlow=" + sAiGlowEnabled
+                            + " changed=" + changed + " attempt=" + (attempt + 1));
                     if (changed) notifyListenersOnMain();
                 });
             });

@@ -1195,6 +1195,7 @@ public final class AboutActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         sb.append(Messages.DIAGNOSTICS_HEADER.get());
         sb.append(Messages.DIAGNOSTICS_VERSION.get()).append(resolveFullVersionLabel()).append('\n');
+        sb.append("build=").append(ModuleVersion.DEBUG ? "debug" : "release").append('\n');
         sb.append(Messages.DIAGNOSTICS_FRAMEWORK.get()).append(resolveFrameworkDisplay()).append('\n');
         sb.append(Messages.DIAGNOSTICS_HOOK.get())
                 .append(ModuleStatus.isSelfHooked() ? Messages.HOOK_ACTIVE.get() : Messages.HOOK_INACTIVE.get()).append('\n');

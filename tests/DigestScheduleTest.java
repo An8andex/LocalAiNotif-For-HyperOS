@@ -24,6 +24,10 @@ final class DigestScheduleTest {
         require("08:30\n21:00".equals(DigestSchedule.normalizeTimes("21:00\n8:30\n21:00")),
                 "normalizes to HH:mm lines");
         require(DigestSchedule.normalizeTimes("").isEmpty(), "empty stays empty");
+        require(DigestSchedule.countValidTimes("01:00\n02:00\n03:00\n04:00\n05:00") == 5,
+                "counts valid times before the four-time cap");
+        require(DigestSchedule.countValidTimes("bad\n21:00") == 1,
+                "ignores invalid lines when counting");
     }
 
     private static void computesNextTrigger() {

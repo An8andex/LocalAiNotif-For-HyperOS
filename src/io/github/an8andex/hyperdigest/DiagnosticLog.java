@@ -40,11 +40,11 @@ import io.github.libxposed.api.XposedModule;
  * or {@code :inference}.
  */
 final class DiagnosticLog {
-    static final int MAX_RING_ENTRIES = 600;
-    private static final int MAX_LINE_CHARS = 1024;
+    static final int MAX_RING_ENTRIES = ModuleVersion.DEBUG ? 2400 : 600;
+    private static final int MAX_LINE_CHARS = ModuleVersion.DEBUG ? 2048 : 1024;
     private static final int MAX_STACK_LINES = 24;
     private static final int MAX_STACK_CHARS = 2800;
-    static final long MAX_LOG_FILE_BYTES = 256L * 1024L;
+    static final long MAX_LOG_FILE_BYTES = ModuleVersion.DEBUG ? 1024L * 1024L : 256L * 1024L;
     private static final long DUMP_COOLDOWN_MS = 1500L;
     private static final long FILE_FLUSH_TIMEOUT_MS = 600L;
 
@@ -140,6 +140,18 @@ final class DiagnosticLog {
                     null);
             sFileExecutor.execute(() -> appendToFileLocked(logDir, fileName, banner));
         }
+    }
+
+    static void d(String tag, String msg) {
+        if (!ModuleVersion.DEBUG) return;
+        try { Log.d(tag, safeMsg(msg)); } catch (Throwable ignored) {}
+        record(Log.DEBUG, tag, msg, null);
+    }
+
+    static void d(String tag, String msg, Throwable t) {
+        if (!ModuleVersion.DEBUG) return;
+        try { Log.d(tag, safeMsg(msg), t); } catch (Throwable ignored) {}
+        record(Log.DEBUG, tag, msg, t);
     }
 
     static void i(String tag, String msg) {

@@ -115,6 +115,12 @@ final class NotificationEffect {
         if (fx == null) fx = digest ? FX_DIGEST : fallbackFx(important, promotion);
         if (FX_DIGEST.equals(fx) && !digest) fx = important ? FX_ALERT : FX_CALM;
         if (digest && !FX_DIGEST.equals(fx)) fx = FX_DIGEST;
+        if (!digest) {
+            // Keep the user-facing contract: promotions always use the weak flash, and an
+            // important notification never degrades to an invisible effect.
+            if (promotion) fx = FX_SOFT;
+            else if (important && (FX_CALM.equals(fx) || FX_SOFT.equals(fx))) fx = FX_ALERT;
+        }
         String palette = null;
         int lights = 0;
         String[] parts = splitGlow(modelGlow);

@@ -32,6 +32,12 @@ final class NotificationEffectTest {
         require("soft".equals(promo.fx()), "promotion falls back to soft");
         NotificationEffect.Spec normal = NotificationEffect.resolve("k3", 100L, null, null, false, false, false);
         require("calm".equals(normal.fx()), "normal falls back to calm");
+        NotificationEffect.Spec promoPulse = NotificationEffect.resolve("k4", 100L, "pulse", "rose-2", false, true, false);
+        require("soft".equals(promoPulse.fx()), "promotion is clamped to the weak flash");
+        require("rose".equals(promoPulse.palette()) && promoPulse.lights() == 2,
+                "promotion keeps the model palette and light count");
+        NotificationEffect.Spec importantCalm = NotificationEffect.resolve("k5", 100L, "calm", "cyan-3", true, false, false);
+        require("alert".equals(importantCalm.fx()), "important is not allowed to become invisible");
 
         NotificationEffect.Spec a = NotificationEffect.resolve("keyA", 100L, "sweep", "rose-2", false, false, false);
         NotificationEffect.Spec b = NotificationEffect.resolve("keyB", 100L, "sweep", "rose-2", false, false, false);

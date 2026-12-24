@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Patch the binary AndroidManifest.xml of the official LocalAiNotif APK in place.
 
-Only three manifest facts change (versionCode, versionName, allowBackup) plus one
-new unexported <activity> element (the fork-only API settings page). resources.arsc and res/ are untouched, so no
+Only three manifest facts change (versionCode, versionName, allowBackup) plus three
+new unexported <activity> elements (API, idle batching and digest settings pages). resources.arsc and res/ are untouched, so no
 aapt2 is required on this ARM64 host.
 
 Usage: patch-axml.py <in.apk> <out.apk>
 """
+import os
 import struct
 import sys
 import zipfile
@@ -22,8 +23,10 @@ TYPE_STRING = 0x03
 TYPE_INT_DEC = 0x10
 TYPE_INT_BOOLEAN = 0x12
 
-NEW_VERSION_CODE = 63
-NEW_VERSION_NAME = "2.8.5beta2"
+NEW_VERSION_CODE = 64
+NEW_VERSION_NAME = "2.8.5beta3"
+if os.environ.get("AXML_DEBUG") == "1":
+    NEW_VERSION_NAME += "-debug"
 NEW_ACTIVITY_NAME = ".ApiSettingsActivity"
 # The build reuses the official resources.arsc byte-for-byte (no aapt2 on this host), so
 # @string/app_name still resolves to the upstream label. Write the new name as a literal.

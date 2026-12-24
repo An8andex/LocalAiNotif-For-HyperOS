@@ -34,6 +34,16 @@ final class DigestSchedule {
         return String.format(Locale.ROOT, "%02d:%02d", normalized / 60, normalized % 60);
     }
 
+    /** Number of valid HH:mm lines, including entries beyond the four-time cap. */
+    static int countValidTimes(String raw) {
+        if (raw == null) return 0;
+        int count = 0;
+        for (String line : raw.split("\\r?\\n")) {
+            if (parseTime(line) >= 0) count++;
+        }
+        return count;
+    }
+
     /** One time per line, deduplicated, sorted and capped at four entries. */
     static List<Integer> parseTimes(String raw) {
         ArrayList<Integer> out = new ArrayList<>();

@@ -17,7 +17,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 下载与安装
 
-当前测试版 **`2.8.5beta2`**（`versionCode 63`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.5`。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
+当前测试版 **`2.8.5beta3`**（`versionCode 64`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.5`。提供正式测试包与 `2.8.5beta3-debug` 详细日志调试包。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
 
 1. 目标环境为 **HyperOS 4 / Android 17 / ARM64**，使用支持 `libxposed` API 102 的 LSPosed。其他版本兼容性待验证。
 2. 在 LSPosed 中启用模块，勾选系统框架、系统界面、通知管理、设置与模块自身作用域；使用 MiMo 时再勾选小米 AI 服务（`com.xiaomi.aiservice`）。 [作用域列表](META-INF/xposed/scope.list)
@@ -47,6 +47,14 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 近期更新
 
+- **2.8.5beta3 修复与 debug 包**：
+  - 修复「AI 自适应光效」开关无法实时同步到 SystemUI：现在切换后通过定向广播通知 SystemUI，无需重启或热重载。
+  - 开机时 GlowStyle 读取模块外观/语言配置失败后重试延长到 10 次 × 10 秒，并继续监听外观/语言广播。
+  - 修复「消息汇总」在推送时间为空（仅手动模式）时每次刷新都会清空缓存的问题；修复每日时间超过 4 个时未正确提示上限的问题。
+  - 本地模型加载期间由 system_server 绑定保活服务，减少 `:inference` 进程在 180 秒空闲卸载前被系统回收导致的重复冷启动。
+  - 模型光效规则补充：推广/营销通知强制使用 `soft` 弱闪，重要通知不会被降级为无闪动的 `calm`；分类日志增加 `glow=` 输出。
+  - 诊断报告 `[Config]` 增加 AI 光效、消息汇总、空闲批处理、debug 构建等字段；汇总触发来源、缓存增删、生成失败原因、光效解析和渲染触发均写入日志。
+  - 新增 **debug 构建**：`DEBUG_BUILD=1` 生成 `HyperDigest-v2.8.5beta3-debug.apk`，版本名 `2.8.5beta3-debug`，同签名、同 versionCode；内存日志环 2400 条、单行 2048 字、文件日志 1 MB、导出 logcat 上限提高，并开启 `DiagnosticLog.d` 详细日志（光效触发、汇总流程、空闲学习、配置重试等）。
 - **2.8.5beta2 AI 自适应光效（默认开启）**：本地模型在分类时为每条通知推理 `fx`（alert / soft / sweep / pulse / calm）与 `glow`（颜色与白光数量）。颜色可选 crimson、amber、rose、cyan、violet、emerald，普通通知 1～3 个白色光头，汇总通知 4～6 个；渲染器按模型选择加通知唯一种子动态生成渐变与扫光，不再使用固定模板。重要通知可先闪红光、推广通知弱光一闪，随后转为正常融合光效；普通通知只播放一次性特效后保留静态融合描边。开关在「更多设置 → 通用 → AI 自适应光效」。
 - **2.8.5beta2 消息汇总（Beta）**：入口「更多设置 → 通用 → 消息汇总（Beta）」。在内存缓存通知（最近 200 条、每条 300 字），按每日固定时间（默认 21:00，最多 4 个 HH:mm）用本地模型生成一条汇总，由模块发出通知，带专属华丽光效（多白光、宽外晕、起始闪光）并进入重要通知区。可开关包含推广消息（默认关），支持「立即生成一次」、通知权限提示与状态显示。普通通知级渠道（不悬浮）。
 - **2.8.5beta1 空闲时段批处理（Beta）**：在「更多设置 → 通用 → 空闲时段批处理（Beta）」新增测试功能。开启后按小时统计通知数量自动学习安静时段（满 48 小时且样本 ≥ 100 条后自动启用），学习进度与 24 小时活跃度柱状图可直接查看；启用后窗口外的摘要/概括（及可选的分类）延后到窗口内集中处理，减少模型冷启动。

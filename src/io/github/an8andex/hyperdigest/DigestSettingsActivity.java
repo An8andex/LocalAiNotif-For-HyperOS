@@ -212,7 +212,7 @@ public final class DigestSettingsActivity extends Activity {
                 Toast.makeText(this, Messages.DIGEST_INVALID_TIME.get(), Toast.LENGTH_SHORT).show();
                 return;
             }
-            if (parsed.size() > DigestSchedule.MAX_TIMES) {
+            if (DigestSchedule.countValidTimes(raw) > DigestSchedule.MAX_TIMES) {
                 Toast.makeText(this, Messages.DIGEST_TOO_MANY_TIMES.get(), Toast.LENGTH_SHORT).show();
                 return;
             }

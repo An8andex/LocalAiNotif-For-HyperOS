@@ -115,6 +115,7 @@ final class CardGlowRim {
                     || PrioritySectionFrame.isNonHostDockedRow(row)) return null;
             CardGlowRim rim = new CardGlowRim(row, bg);
             ACTIVE.put(bg, rim);
+            DiagnosticLog.d(TAG, "effect rim created fx=" + fx + " digest=" + digest);
             return rim;
         } catch (Throwable ignored) {
             return null;
@@ -295,6 +296,7 @@ final class CardGlowRim {
         EffectInfo effect = readEffect(owner);
         if (effectOnly && effect == null) {
             // The adaptive switch was turned off or the row was recycled without an effect.
+            DiagnosticLog.d(TAG, "effect rim removed (no effect or AI glow off)");
             ACTIVE.remove(bg);
             stopAnimators();
             bg.invalidate();
@@ -521,6 +523,9 @@ final class CardGlowRim {
         boolean fresh = age >= 0 && age < 5000L;
         boolean animate = fresh && NotificationEffect.hasIntro(effect.spec())
                 && ValueAnimator.areAnimatorsEnabled();
+        DiagnosticLog.d(TAG, "effect fx=" + effect.spec().fx() + " palette=" + effect.spec().palette()
+                + " lights=" + effect.spec().lights() + " animate=" + animate
+                + " fresh=" + fresh + " ageMs=" + age);
         if (!animate) {
             fxStartUptime = Long.MIN_VALUE;
             return;
