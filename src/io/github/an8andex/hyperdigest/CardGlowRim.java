@@ -329,7 +329,7 @@ final class CardGlowRim {
         if (!effectOnly && !animating && ValueAnimator.areAnimatorsEnabled()) setAnimating(true);
 
         float density = face.density;
-        float outerMax = OUTER_DP * (effectOnly ? 1f : 1f) * density;
+        float outerMax = OUTER_DP * density;
         float midMax = MID_DP * density;
         float coreMax = CORE_DP * density;
         float peakMax = PEAK_DP * density;

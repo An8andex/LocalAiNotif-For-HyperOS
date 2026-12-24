@@ -1644,6 +1644,16 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
         }
     }
 
+    private static void pruneDetachedViews() {
+        sMergedBgHeightOverrides.keySet().removeIf(v -> !v.isAttachedToWindow());
+        sMergedBgRadii.keySet().removeIf(v -> !v.isAttachedToWindow());
+        sDockedSuperTransZOverrides.keySet().removeIf(v -> !v.isAttachedToWindow());
+        sSuppressedBgs.removeIf(v -> !v.isAttachedToWindow());
+        sForcedVisibleHostBgs.removeIf(v -> !v.isAttachedToWindow());
+        sNonHostDockedRows.removeIf(v -> !v.isAttachedToWindow());
+        sHostRowClips.keySet().removeIf(v -> !v.isAttachedToWindow());
+    }
+
     private void releaseActiveHostBackdrop() {
         View oldBg = activeHostBg;
         View oldRow = activeHostRow;
@@ -1688,6 +1698,7 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
             vg.setClipChildren(activeHostClipChildren);
             vg.setClipToPadding(activeHostClipToPadding);
         }
+        pruneDetachedViews();
     }
 
     private void restoreAllManagedBackgrounds() {

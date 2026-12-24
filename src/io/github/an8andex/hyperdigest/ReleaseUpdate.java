@@ -51,6 +51,7 @@ final class ReleaseUpdate {
     private static final String INSTALL_SECTION_FOOTER =
             "两者功能、包名和正式签名相同，选择一个安装即可。";
     private static final int MAX_NOTES_LENGTH = 16_384;
+    private static final int MAX_RELEASE_JSON_BYTES = 2 * 1024 * 1024;
 
     enum NoteBlockType { HEADING, BULLET, QUOTE, PARAGRAPH, DIVIDER }
 
@@ -100,7 +101,7 @@ final class ReleaseUpdate {
             connection.setRequestProperty("Accept", "application/vnd.github+json");
             connection.setRequestProperty("User-Agent", "HyperDigest/" + installedVersion);
             try (InputStream input = connection.getInputStream()) {
-                String json = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+                String json = new String(readBounded(input, MAX_RELEASE_JSON_BYTES), StandardCharsets.UTF_8);
                 JSONArray releases = new JSONArray(json);
                 String selected = Config.sanitizeUpdateChannel(channel);
                 ReleaseUpdate newest = null;
@@ -135,7 +136,7 @@ final class ReleaseUpdate {
             connection.setRequestProperty("User-Agent", "HyperDigest/" + installedVersion);
             String xml;
             try (InputStream input = connection.getInputStream()) {
-                xml = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+                xml = new String(readBounded(input, MAX_RELEASE_JSON_BYTES), StandardCharsets.UTF_8);
             }
             String selected = Config.sanitizeUpdateChannel(channel);
             ReleaseUpdate newest = null;
@@ -166,6 +167,17 @@ final class ReleaseUpdate {
         } finally {
             connection.disconnect();
         }
+    }
+
+    static byte[] readBounded(InputStream in, int cap) throws IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) != -1) {
+            if (out.size() + n > cap) throw new IOException("release metadata too large");
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
     }
 
     private static String firstGroup(Pattern pattern, String input, String fallback) {

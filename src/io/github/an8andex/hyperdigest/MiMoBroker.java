@@ -60,6 +60,7 @@ public final class MiMoBroker {
     private final ConcurrentHashMap<String, WaitSlot> waiters = new ConcurrentHashMap<>();
     private final Semaphore synchronousWaiters = new Semaphore(MAX_SYNCHRONOUS_WAITERS, true);
     private final WorkerSession session = new WorkerSession();
+    private volatile int mAiServiceUid = -2; // -2 = unresolved, -1 = unavailable
 
     public MiMoBroker(Context value) {
         if (value == null) throw new IllegalArgumentException("context == null");
@@ -441,14 +442,18 @@ public final class MiMoBroker {
     }
 
     private int resolveAiServiceUid() {
+        int cached = mAiServiceUid;
+        if (cached != -2) return cached;
+        int resolved = -1;
         try {
             ApplicationInfo info = context.getPackageManager().getApplicationInfo(
                     MiMoProtocol.AI_SERVICE_PACKAGE, 0);
-            return (info.flags & ApplicationInfo.FLAG_SYSTEM) != 0 ? info.uid : -1;
+            if ((info.flags & ApplicationInfo.FLAG_SYSTEM) != 0) resolved = info.uid;
         } catch (PackageManager.NameNotFoundException | RuntimeException exception) {
             Log.w(TAG, "Xiaomi AIService UID is unavailable");
-            return -1;
         }
+        mAiServiceUid = resolved;
+        return resolved;
     }
 
     private void maintain(SQLiteDatabase db, long now) {

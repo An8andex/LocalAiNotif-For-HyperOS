@@ -43,6 +43,9 @@ final class ModelDownloadManager {
     private static final int CONNECT_TIMEOUT_MS = 20_000;
     private static final int READ_TIMEOUT_MS = 30_000;
     private static final int MAX_REDIRECTS = 8;
+    private static final int MAX_METADATA_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_TREE_DEPTH = 4;
+    private static final int MAX_REMOTE_FILES = 512;
     private static final long STORAGE_HEADROOM_BYTES = 200L * 1024L * 1024L;
 
     enum State {
@@ -716,7 +719,7 @@ final class ModelDownloadManager {
             return fetchModelScopeTree(spec);
         }
         List<RemoteFile> out = new ArrayList<>();
-        fetchHuggingFaceTree(source, spec, "", out);
+        fetchHuggingFaceTree(source, spec, "", out, 0);
         return out;
     }
 
@@ -732,7 +735,7 @@ final class ModelDownloadManager {
             throw new DownloadException(Messages.MODELSCOPE_NO_FILES);
         }
         List<RemoteFile> result = new ArrayList<>();
-        for (int i = 0; i < files.length(); i++) {
+        for (int i = 0; i < files.length() && result.size() < MAX_REMOTE_FILES; i++) {
             JSONObject item = files.optJSONObject(i);
             if (item == null) continue;
             if (!"blob".equals(item.optString("Type", ""))) continue;
@@ -747,18 +750,19 @@ final class ModelDownloadManager {
     }
 
     private void fetchHuggingFaceTree(
-            String source, ModelCatalog.ModelSpec spec, String subDir, List<RemoteFile> out)
+            String source, ModelCatalog.ModelSpec spec, String subDir, List<RemoteFile> out, int depth)
             throws Exception {
         checkInterrupted();
+        if (depth > MAX_TREE_DEPTH) return;
         String body = httpGetString(ModelCatalog.huggingFaceTreeUrl(source, spec, subDir));
         JSONArray array = new JSONArray(body);
-        for (int i = 0; i < array.length(); i++) {
+        for (int i = 0; i < array.length() && out.size() < MAX_REMOTE_FILES; i++) {
             JSONObject item = array.optJSONObject(i);
             if (item == null) continue;
             String type = item.optString("type", "");
             String path = item.optString("path", "");
             if ("directory".equals(type) && !path.isEmpty() && !path.startsWith(".")) {
-                fetchHuggingFaceTree(source, spec, path, out);
+                fetchHuggingFaceTree(source, spec, path, out, depth + 1);
                 continue;
             }
             if (!"file".equals(type) || !ModelCatalog.shouldDownloadFile(path)) continue;
@@ -782,8 +786,13 @@ final class ModelDownloadManager {
                  ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                 byte[] buf = new byte[8192];
                 int read;
+                int total = 0;
                 while ((read = in.read(buf)) != -1) {
                     checkInterrupted();
+                    total += read;
+                    if (total > MAX_METADATA_BYTES) {
+                        throw new DownloadException(Messages.CONNECTION_FAILED);
+                    }
                     out.write(buf, 0, read);
                 }
                 return out.toString(StandardCharsets.UTF_8.name());
@@ -821,6 +830,10 @@ final class ModelDownloadManager {
                 String location = conn.getHeaderField("Location");
                 conn.disconnect();
                 if (location == null || location.isEmpty()) {
+                    throw new DownloadException(Messages.DOWNLOAD_REDIRECT_INVALID);
+                }
+                if (!DownloadRedirectPolicy.isAllowed(url, location)) {
+                    DiagnosticLog.w(TAG, "Blocked redirect to " + new URL(url, location).getHost());
                     throw new DownloadException(Messages.DOWNLOAD_REDIRECT_INVALID);
                 }
                 currentUrl = new URL(url, location).toString();

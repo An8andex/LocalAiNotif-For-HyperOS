@@ -43,7 +43,7 @@ final class NotificationEffect {
         }
     }
 
-    static String sanitizeFx(String raw, boolean normalizeCalm) {
+    static String sanitizeFx(String raw) {
         if (raw == null) return null;
         String value = raw.trim().toLowerCase(Locale.ROOT);
         for (String candidate : FX_VALUES) {
@@ -112,7 +112,7 @@ final class NotificationEffect {
 
     static Spec resolve(String key, long postTime, String modelFx, String modelGlow,
             boolean important, boolean promotion, boolean digest) {
-        String fx = sanitizeFx(modelFx, true);
+        String fx = sanitizeFx(modelFx);
         if (fx == null) fx = digest ? FX_DIGEST : fallbackFx(important, promotion);
         if (FX_DIGEST.equals(fx) && !digest) fx = important ? FX_ALERT : FX_CALM;
         if (digest && !FX_DIGEST.equals(fx)) fx = FX_DIGEST;
@@ -274,7 +274,7 @@ final class NotificationEffect {
         int[] colors = new int[3 * heads + 1];
         int idx = 0;
         for (int i = 0; i < heads; i++) {
-            colors[idx++] = i == 0 ? headColor : headColor;
+            colors[idx++] = headColor;
             colors[idx++] = withAlpha(swap ? secondary : primary, bandAlpha);
             colors[idx++] = withAlpha(swap ? primary : tertiary, subAlpha);
             if (i == heads - 1) {

@@ -176,7 +176,7 @@ final class Classifier {
             boolean vip = CLASS_IMPORTANT.equals(cls) && item.optBoolean("vip", false);
             result[idx][0] = cls;
             result[idx][1] = vip ? "true" : "false";
-            String fx = NotificationEffect.sanitizeFx(item.optString("fx", ""), true);
+            String fx = NotificationEffect.sanitizeFx(item.optString("fx", ""));
             if (fx != null && !NotificationEffect.FX_DIGEST.equals(fx)) result[idx][2] = fx;
             String[] glow = NotificationEffect.splitGlow(item.optString("glow", ""));
             if (glow != null) {

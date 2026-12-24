@@ -132,12 +132,12 @@ Authority：`content://io.github.an8andex.hyperdigest.provider`（独立 `:infer
 | 方法 | 允许调用方（ACL） | 职责 |
 |---|---|---|
 | `classify` / `summarize` / `summarize_group` / `summarize_recap` | `SYSTEM_UID`、本应用 UID、`FLAG_DEBUGGABLE` 下 `SHELL_UID` | 执行端侧分类、摘要与单条概括 |
-| `get_config` | 同上，及带系统签名的 `com.android.systemui` / `com.android.settings` | 读取全部配置、模型状态、生效后端与 Hook 状态 |
+| `get_config` | 同上，及包名为 `com.android.systemui` / `com.android.settings` 且 `FLAG_SYSTEM`、UID 与调用方一致的读取者 | 读取全部配置、模型状态、生效后端与 Hook 状态 |
 | `set_config` / `set_model_path` | 仅本应用 UID | 写入配置或切换模型目录（校验路径位于应用模型根目录内），广播 `ACTION_CONFIG_CHANGED` / `ACTION_GLOW_STYLE_CHANGED` |
 | `sync_reduce_state` | 本应用 UID、`SYSTEM_UID` | 同步外部勿扰状态变化，避免回环广播 |
 | `set_reduce_volume_shortcut` / `report_hook_active` | 仅 `SYSTEM_UID` | 更新音量面板快捷开关、上报 `system_server` Hook 版本与存活状态 |
 | `reset_engine` | 本应用 UID、`SHELL_UID`、`ROOT_UID` | 重载引擎、可选清除熔断记录或触发 MiMo Worker 重置 |
-| `begin_log_export` / `finish_log_export` | 仅本应用 UID | 启动/汇总跨进程日志导出会话（TTL `15s`，上限 8 进程、单进程 `256 KiB`） |
+| `begin_log_export` / `finish_log_export` | 仅本应用 UID | 启动/汇总跨进程日志导出会话（TTL `15s`，上限 8 进程、单进程 16K UTF-16 单元 ≈32 KB、进程报告总计 80K UTF-16 单元 ≈160 KB） |
 | `report_process_logs` | `SYSTEM_UID`、本应用 UID、带系统签名的目标作用域包 | 各进程回传内存环形日志缓冲区 |
 | `claim` / `renew` / `complete` / `fail` / `release` / `mimoWorkerStatus` | 带系统签名的 `com.xiaomi.aiservice` | `MiMoBroker` 私有 Worker 队列协议 |
 
@@ -210,3 +210,8 @@ Authority：`content://io.github.an8andex.hyperdigest.provider`（独立 `:infer
   - 本地构建见 `build.sh`（兼容 Windows Git Bash 与 Linux，强制外部 JSON 签名配置 + APK v3 轮换）。
   - 宿主机合约测试：`bash tests/run_mimo_contract_test.sh`（覆盖 `MiMoBroker`、`MiMoWorker`、玄戒与小米 18 系列机型判定、`F1CreationClient`）。
   - Fork 本地发版：`tools/personal-test/build-lite.sh` 复用上游 `v2.3.5` 官方 APK 资源并签名，本地校验后推送 GitHub 标签；LSPosed 镜像仓库由维护者手动上传（上游自动发版工作流与 Xposed 同步脚本已移除）。
+
+
+## 7. 消息汇总（Digest）
+
+「消息汇总（Beta）」在 `NotificationSummaries` 中缓存最近 200 条通知（每条 300 字），按 `digest_times` 配置的每日固定时间（最多 4 个 `HH:mm`，`DigestSchedule` 校验与归一化）通过 `:inference` 生成一条摘要并发出 `localai_digest` 通知；支持手动「立即生成一次」（`ACTION_DIGEST_NOW`）、历史记录（近 3 天，最多 50 条）与清空。`digest_times` 超过上限时 `set_config` 返回 `too many digest times`，不再静默截断。汇总通知保留融合光效与一次性特效，不参与再次概括。

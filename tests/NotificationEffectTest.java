@@ -13,8 +13,8 @@ final class NotificationEffectTest {
     }
 
     private static void parsesFxAndGlow() {
-        require("alert".equals(NotificationEffect.sanitizeFx(" ALERT ", true)), "fx is case-insensitive");
-        require(NotificationEffect.sanitizeFx("unknown", true) == null, "unknown fx is rejected");
+        require("alert".equals(NotificationEffect.sanitizeFx(" ALERT ")), "fx is case-insensitive");
+        require(NotificationEffect.sanitizeFx("unknown") == null, "unknown fx is rejected");
         require("crimson".equals(NotificationEffect.sanitizePalette("Crimson")), "palette validated");
         require(NotificationEffect.sanitizePalette("neon") == null, "unknown palette rejected");
         String[] parts = NotificationEffect.splitGlow("rose-2");

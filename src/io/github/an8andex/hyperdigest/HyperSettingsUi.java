@@ -62,8 +62,13 @@ import java.util.function.Consumer;
  * Pure-View Xiaomi HyperOS design system helpers shared by LocalAiNotif settings pages.
  */
 final class HyperSettingsUi {
-    // A quick return from a feature page must read the configuration after its pending save.
-    static final Executor FEATURE_IO = Executors.newSingleThreadExecutor();
+    // A quick return from a feature page must read the configuration after its pending save;
+    // two workers keep long IPC calls from blocking every settings page.
+    static final Executor FEATURE_IO = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "LocalAiNotif-settings-io");
+        t.setDaemon(true);
+        return t;
+    });
     static final Uri PROVIDER = Uri.parse("content://" + Config.AUTHORITY);
     private static final PathInterpolator HYPER_EASE = new PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f);
     private static final PathInterpolator MENU_EXIT_EASE = new PathInterpolator(0.4f, 0f, 1f, 1f);
