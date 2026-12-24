@@ -63,8 +63,6 @@ public final class AboutActivity extends Activity {
     private static final long HOOK_PROBE_TIMEOUT_MS = 750L;
     private static final int REQUEST_CODE_SAVE_LOG_AS = 1042;
     private static final String STATE_PENDING_LOG_PATH = "state_pending_log_path";
-    private static final UiText EXPORT = Messages.EXPORT;
-    private static final UiText DEFAULT_EXPORT_LOG_SUMMARY = Messages.EXPORT_LOGS_HINT;
 
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
     private HyperSettingsUi.Palette mPalette;
@@ -79,7 +77,7 @@ public final class AboutActivity extends Activity {
     private HyperSettingsUi.NavRowParts mModuleStatusRow;
     private HyperSettingsUi.NavRowParts mDeviceRow;
     private HyperSettingsUi.NavRowParts mModelStatusRow;
-    private HyperSettingsUi.NavRowParts mExportLogRow;
+    private HyperSettingsUi.NavRowParts mDiagnosticsRow;
 
     private boolean mShowInSystemSettings = Config.DEFAULT_SHOW_IN_SYSTEM_SETTINGS;
     private boolean mSystemEntryBusy;
@@ -91,7 +89,7 @@ public final class AboutActivity extends Activity {
     private Bundle mLastConfig;
     private ModelCatalog.ActiveSize mActiveSize;
     private Dialog mUpdateDialog;
-    private Dialog mExportDialog;
+    private Dialog mDiagnosticsDialog;
     private String mPendingSaveLogPath;
 
     private boolean mReceiversRegistered;
@@ -189,20 +187,20 @@ public final class AboutActivity extends Activity {
         }
         Uri destination = data.getData();
         File source = new File(cachedPath);
-        setExportLogStatus(Messages.SAVING_LOGS.get(), Messages.SAVING.get(), true);
+        setExportLogStatus(Messages.SAVING_LOGS.get(), true);
         new Thread(() -> {
             try {
                 LogExporter.copyToUri(getApplicationContext(), source, destination);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    setExportLogStatus(Messages.LOGS_SAVED_TO_LOCATION.get(), EXPORT.get(), false);
+                    setExportLogStatus(Messages.LOGS_SAVED_TO_LOCATION.get(), false);
                     Toast.makeText(this, Messages.LOGS_SAVED.get(), Toast.LENGTH_SHORT).show();
                 });
             } catch (IOException | RuntimeException e) {
                 DiagnosticLog.w("LocalAiNotif", "Failed to save log via SAF", e);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    setExportLogStatus(Messages.SAVE_FAILED_RETRY.get(), EXPORT.get(), false);
+                    setExportLogStatus(Messages.SAVE_FAILED_RETRY.get(), false);
                     Toast.makeText(this, Messages.SAVE_LOGS_FAILED.get(), Toast.LENGTH_SHORT).show();
                 });
             }
@@ -215,10 +213,10 @@ public final class AboutActivity extends Activity {
             mUpdateDialog.dismiss();
         }
         mUpdateDialog = null;
-        if (mExportDialog != null && mExportDialog.isShowing()) {
-            mExportDialog.dismiss();
+        if (mDiagnosticsDialog != null && mDiagnosticsDialog.isShowing()) {
+            mDiagnosticsDialog.dismiss();
         }
-        mExportDialog = null;
+        mDiagnosticsDialog = null;
         super.onDestroy();
     }
 
@@ -338,24 +336,12 @@ public final class AboutActivity extends Activity {
         envCard.addView(mModelStatusRow.row);
         envCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
 
-        HyperSettingsUi.NavRowParts copyDiagRow = HyperSettingsUi.createNavRow(
-                this, mPalette, Messages.COPY_DIAGNOSTICS.get(), Messages.COPY_DIAGNOSTICS_HINT.get(),
-                Messages.COPY.get(), false, false, false);
-        copyDiagRow.value.setTextColor(mPalette.accent);
-        copyDiagRow.row.setOnClickListener(v -> {
-            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            copyToClipboard(Messages.DIAGNOSTICS_TITLE.get(), buildDiagnosticsText(), Messages.DIAGNOSTICS_COPIED.get());
-        });
-        envCard.addView(copyDiagRow.row);
-        envCard.addView(HyperSettingsUi.createInsetDivider(this, mPalette));
-
-        mExportLogRow = HyperSettingsUi.createNavRow(
-                this, mPalette, Messages.EXPORT_LOGS.get(), DEFAULT_EXPORT_LOG_SUMMARY.get(),
-                EXPORT.get(), false, false, true);
-        mExportLogRow.value.setTextColor(mPalette.accent);
-        mExportLogRow.summary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        mExportLogRow.row.setOnClickListener(v -> onExportLogClicked());
-        envCard.addView(mExportLogRow.row);
+        mDiagnosticsRow = HyperSettingsUi.createNavRow(
+                this, mPalette, Messages.DIAGNOSTICS_AND_LOGS.get(), Messages.DIAGNOSTICS_HINT.get(),
+                null, false, false, true);
+        mDiagnosticsRow.summary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        mDiagnosticsRow.row.setOnClickListener(this::showDiagnostics);
+        envCard.addView(mDiagnosticsRow.row);
         content.addView(envCard);
 
         // Footer: Privacy & offline commitment
@@ -1113,11 +1099,31 @@ public final class AboutActivity extends Activity {
         }
     }
 
-    private void onExportLogClicked() {
-        if (mLogExportBusy || mExportLogRow == null) return;
-        mExportLogRow.row.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-        setExportLogStatus(Messages.GATHERING_LOGS.get(), Messages.COLLECTING.get(), true);
-        String uiDiagnostics = buildDiagnosticsText();
+    private void showDiagnostics(View view) {
+        if (mLogExportBusy || (mDiagnosticsDialog != null && mDiagnosticsDialog.isShowing())) return;
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        String title = Messages.DIAGNOSTICS_TITLE.get();
+        String details = buildDiagnosticsDetails();
+        String diagnostics = title + "\n" + details;
+
+        Dialog dialog = HyperSettingsUi.createBottomSheetDialog(this);
+        LinearLayout sheet = HyperSettingsUi.createDetailSheet(this, mPalette, title, null);
+        LinearLayout preview = HyperSettingsUi.createSheetInfoBox(this, mPalette);
+        TextView text = HyperSettingsUi.createText(this, details, 13.5f, 400, mPalette.textPrimary);
+        text.setLineSpacing(dp(3), 1f);
+        preview.addView(text);
+        sheet.addView(preview);
+        addSheetHint(sheet, dialog, Messages.EXPORT_LOGS_HINT.get(), 10, null, 0, null);
+        sheet.addView(HyperSettingsUi.createSheetButtons(this, mPalette, dialog, Messages.COPY_DIAGNOSTICS.get(),
+                () -> copyToClipboard(title, diagnostics, Messages.DIAGNOSTICS_COPIED.get()),
+                Messages.EXPORT_LOGS.get(), HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE,
+                () -> exportLogs(diagnostics)), HyperSettingsUi.fullWidthParams(dp(16)));
+        showDiagnosticsSheet(dialog, sheet);
+    }
+
+    private void exportLogs(String uiDiagnostics) {
+        if (mLogExportBusy) return;
+        setExportLogStatus(Messages.GATHERING_LOGS.get(), true);
         new Thread(() -> {
             try {
                 LogExporter.ExportResult result =
@@ -1125,32 +1131,28 @@ public final class AboutActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     mPendingSaveLogPath = result.file.getAbsolutePath();
-                    setExportLogStatus(DEFAULT_EXPORT_LOG_SUMMARY.get(), EXPORT.get(), false);
+                    setExportLogStatus(Messages.DIAGNOSTICS_HINT.get(), false);
                     showExportLogDialog(result);
                 });
             } catch (IOException | RuntimeException e) {
                 DiagnosticLog.e("LocalAiNotif", "Failed to collect diagnostic logs", e);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    setExportLogStatus(Messages.COLLECT_FAILED.get(), EXPORT.get(), false);
+                    setExportLogStatus(Messages.COLLECT_FAILED.get(), false);
                     Toast.makeText(this, Messages.EXPORT_FAILED.get(), Toast.LENGTH_SHORT).show();
                 });
             }
         }, "LocalAiNotif-export-log").start();
     }
 
-    private void setExportLogStatus(String summaryText, String valueText, boolean busy) {
+    private void setExportLogStatus(String summaryText, boolean busy) {
         mLogExportBusy = busy;
-        if (mExportLogRow == null) return;
-        mExportLogRow.row.setEnabled(!busy);
-        mExportLogRow.summary.setText(summaryText);
-        mExportLogRow.value.setText(valueText);
+        if (mDiagnosticsRow == null) return;
+        mDiagnosticsRow.row.setEnabled(!busy);
+        mDiagnosticsRow.summary.setText(summaryText);
     }
 
     private void showExportLogDialog(LogExporter.ExportResult result) {
-        if (mExportDialog != null && mExportDialog.isShowing()) {
-            mExportDialog.dismiss();
-        }
         Dialog dialog = HyperSettingsUi.createBottomSheetDialog(this);
         LinearLayout sheet = createDetailSheet(Messages.EXPORT_DIALOG.get(), ModelCatalog.formatBytes(result.sizeBytes));
         TextView fileMeta = HyperSettingsUi.createText(this, null, 13f, 400, mPalette.textSecondary);
@@ -1209,12 +1211,16 @@ public final class AboutActivity extends Activity {
                 () -> shareExportedLog(result), Messages.SAVE_DOWNLOADS.get(), HyperSettingsUi.CapsuleStyle.PRIMARY_BLUE,
                 () -> saveExportedLogToDownloads(result)), HyperSettingsUi.fullWidthParams(dp(16)));
 
+        showDiagnosticsSheet(dialog, sheet);
+    }
+
+    private void showDiagnosticsSheet(Dialog dialog, LinearLayout sheet) {
         dialog.setOnDismissListener(d -> {
-            if (mExportDialog == dialog) {
-                mExportDialog = null;
+            if (mDiagnosticsDialog == dialog) {
+                mDiagnosticsDialog = null;
             }
         });
-        mExportDialog = dialog;
+        mDiagnosticsDialog = dialog;
         ScrollView scroll = new ScrollView(this);
         scroll.addView(sheet);
         HyperSettingsUi.attachBottomSheetContent(this, dialog, scroll);
@@ -1247,21 +1253,21 @@ public final class AboutActivity extends Activity {
     }
 
     private void saveExportedLogToDownloads(LogExporter.ExportResult result) {
-        setExportLogStatus(Messages.SAVING_DOWNLOADS.get(), Messages.SAVING.get(), true);
+        setExportLogStatus(Messages.SAVING_DOWNLOADS.get(), true);
         new Thread(() -> {
             try {
                 String savedPath = LogExporter.saveToDownloads(
                         getApplicationContext(), result.file, result.fileName);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    setExportLogStatus(Messages.SAVED_TO.get() + savedPath, EXPORT.get(), false);
+                    setExportLogStatus(Messages.SAVED_TO.get() + savedPath, false);
                     Toast.makeText(this, Messages.SAVED_DOWNLOADS.get(), Toast.LENGTH_LONG).show();
                 });
             } catch (IOException | RuntimeException e) {
                 DiagnosticLog.e("LocalAiNotif", "Failed to save log to Downloads", e);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    setExportLogStatus(Messages.SAVE_FAILED_RETRY.get(), EXPORT.get(), false);
+                    setExportLogStatus(Messages.SAVE_FAILED_RETRY.get(), false);
                     Toast.makeText(this, Messages.SAVE_DOWNLOADS_FAILED.get(), Toast.LENGTH_SHORT).show();
                 });
             }
@@ -1291,9 +1297,8 @@ public final class AboutActivity extends Activity {
         }
     }
 
-    private String buildDiagnosticsText() {
+    private String buildDiagnosticsDetails() {
         StringBuilder sb = new StringBuilder();
-        sb.append(Messages.DIAGNOSTICS_HEADER.get());
         sb.append(Messages.DIAGNOSTICS_VERSION.get()).append(resolveFullVersionLabel()).append('\n');
         sb.append("build=").append(ModuleVersion.DEBUG ? "debug" : "release").append('\n');
         sb.append(Messages.DIAGNOSTICS_FRAMEWORK.get()).append(resolveFrameworkDisplay()).append('\n');
