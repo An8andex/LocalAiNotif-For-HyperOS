@@ -87,7 +87,16 @@ final class SummaryScheduler implements AlarmManager.OnAlarmListener {
     // Serialize registration with teardown, keeping notification collection outside the lock.
     private synchronized void armAlarm(long due) {
         if (disposed) return;
-        alarms.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, due, "LocalAiNotif", this, handler);
+        try {
+            alarms.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, due, "LocalAiNotif", this, handler);
+        } catch (Throwable exactFailure) {
+            try {
+                alarms.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, due, "LocalAiNotif", this, handler);
+            } catch (Throwable ignored) {
+                DiagnosticLog.w("LocalAiNotif", "Could not schedule summary alarm", exactFailure);
+                return;
+            }
+        }
         alarmArmed = true;
     }
 }

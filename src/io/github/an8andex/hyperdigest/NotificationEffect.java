@@ -157,6 +157,16 @@ final class NotificationEffect {
         };
     }
 
+    /**
+     * Whether the one-shot intro for {@code spec} is still within its {@link #durationMs(Spec)}
+     * window. Shared by the card rim and priority section renderers so both use one freshness rule.
+     */
+    static boolean introActive(Spec spec, long fxAt, long nowElapsed) {
+        if (!hasIntro(spec) || fxAt <= 0) return false;
+        long age = nowElapsed - fxAt;
+        return age >= 0 && age < durationMs(spec);
+    }
+
     static int pulseCount(Spec spec) {
         if (spec == null) return 0;
         return switch (spec.fx()) {

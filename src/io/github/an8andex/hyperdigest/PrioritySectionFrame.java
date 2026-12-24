@@ -2443,9 +2443,10 @@ final class PrioritySectionFrame implements ViewTreeObserver.OnPreDrawListener {
         effectFxId = bestId;
         DiagnosticLog.d(TAG, "priority effect fx=" + best.fx() + " palette=" + best.palette()
                 + " lights=" + best.lights() + " digest=" + best.digest());
-        long age = bestAt > 0 ? SystemClock.elapsedRealtime() - bestAt : Long.MAX_VALUE;
-        boolean fresh = age >= 0 && age < 5000L;
-        if (fresh && NotificationEffect.hasIntro(best) && ValueAnimator.areAnimatorsEnabled()) {
+        long now = SystemClock.elapsedRealtime();
+        long age = bestAt > 0 ? now - bestAt : Long.MAX_VALUE;
+        boolean fresh = NotificationEffect.introActive(best, bestAt, now);
+        if (fresh && ValueAnimator.areAnimatorsEnabled()) {
             startEffectAnimator(best);
         } else {
             effectStartUptime = Long.MIN_VALUE;

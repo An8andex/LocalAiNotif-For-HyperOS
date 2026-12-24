@@ -9,6 +9,9 @@ public final class Config {
     public static final String AUTHORITY = "io.github.an8andex.hyperdigest.provider";
     public static final String LOG_PROVIDER_AUTHORITY = "io.github.an8andex.hyperdigest.logprovider";
     public static final String PREFS_NAME = "localai_notif_prefs";
+    /** Signature permission held by this module; guards its broadcast receivers against other apps. */
+    public static final String PERMISSION_INTERNAL_BROADCAST =
+            "io.github.an8andex.hyperdigest.permission.INTERNAL_BROADCAST";
 
     public static final String KEY_SUMMARIZE_SCREEN_ON = "summarize_screen_on";
     public static final String KEY_NOTIFICATION_THRESHOLD = "notification_threshold";

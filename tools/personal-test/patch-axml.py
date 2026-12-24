@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Patch the binary AndroidManifest.xml of the official LocalAiNotif APK in place.
 
-Only three manifest facts change (versionCode, versionName, allowBackup) plus three
-new unexported <activity> elements (API, idle batching and digest settings pages). resources.arsc and res/ are untouched, so no
-aapt2 is required on this ARM64 host.
+Manifest facts change (versionCode, versionName, allowBackup), new unexported <activity>
+elements (API, idle batching and digest settings pages), a signature INTERNAL_BROADCAST
+permission with its uses-permission entries, and SCHEDULE_EXACT_ALARM. resources.arsc and
+res/ are untouched, so no aapt2 is required on this ARM64 host.
 
 Usage: patch-axml.py <in.apk> <out.apk>
 """
@@ -36,6 +37,13 @@ NEW_LABEL = "HyperDigest"
 OLD_PACKAGE = "io.github.internetbugs.localainotif"
 NEW_PACKAGE = "io.github.an8andex.hyperdigest"
 LABEL_ELEMENTS = ("application", "activity", "activity-alias")
+NEW_PERMISSION_NAME = NEW_PACKAGE + ".permission.INTERNAL_BROADCAST"
+# Android's BasePermission protectionLevel flag for "signature".
+PROTECTION_SIGNATURE = 2
+NEW_USES_PERMISSIONS = (
+    "android.permission.SCHEDULE_EXACT_ALARM",
+    NEW_PERMISSION_NAME,
+)
 
 
 def parse_pool(data, off):
@@ -142,13 +150,19 @@ def main():
     idx_digest_activity = intern(".DigestSettingsActivity")
     idx_digest_history_activity = intern(".DigestHistoryActivity")
     idx_new_label = intern(NEW_LABEL)
+    idx_permission_element = intern("permission")
+    idx_uses_permission_element = intern("uses-permission")
+    idx_protection_level = intern("protectionLevel")
+    idx_new_permission_name = intern(NEW_PERMISSION_NAME)
+    idx_new_uses_permissions = [intern(name) for name in NEW_USES_PERMISSIONS]
 
     # Resource map tells us which attribute-name strings carry android: ids.
     resmap = []
-    off = 8 + pool["size"]
+    resmap_chunk_size = 0
     for off, ctype, hsz, size in walk_nodes(data, 8 + pool["size"], total):
         if ctype == RES_XML_RESOURCE_MAP_TYPE:
             resmap = list(struct.unpack_from("<%dI" % ((size - hsz) // 4), data, off + hsz))
+            resmap_chunk_size = size
             break
 
     def android_id(attr):
@@ -158,9 +172,14 @@ def main():
     ID_VERSION_CODE = 0x0101021b
     ID_VERSION_NAME = 0x0101021c
     ID_ALLOW_BACKUP = 0x01010280
+    ID_PROTECTION_LEVEL = 0x01010009
+    if len(resmap) <= idx_protection_level:
+        resmap.extend([0] * (idx_protection_level + 1 - len(resmap)))
+    resmap[idx_protection_level] = ID_PROTECTION_LEVEL
 
     nodes = list(walk_nodes(data, 8 + pool["size"], total))
     depth = 0
+    app_start_pos = None
     app_end_pos = None
     app_depth = None
 
@@ -187,6 +206,8 @@ def main():
                     struct.pack_into("<I", data, a["pos"] + 16, idx_new_label)
 
             if name == "application":
+                if app_start_pos is None:
+                    app_start_pos = off
                 app_depth = depth + 1
                 for a in element["attrs"]:
                     if android_id(a) == ID_ALLOW_BACKUP:
@@ -199,8 +220,8 @@ def main():
                 app_end_pos = off
             depth -= 1
 
-    if app_end_pos is None:
-        raise SystemExit("could not locate </application>")
+    if app_start_pos is None or app_end_pos is None:
+        raise SystemExit("could not locate <application>")
 
     def start_element(line, ns, name_idx, attrs):
         ext = struct.pack("<IIHHHHHH", ns, name_idx, 20, 20, len(attrs), 0, 0, 0)
@@ -223,11 +244,36 @@ def main():
     new_element = (activity_element(idx_activity) + activity_element(idx_idle_activity)
             + activity_element(idx_digest_activity) + activity_element(idx_digest_history_activity))
 
+    def simple_parent_element(name_idx, attr_list):
+        element = start_element(0, 0xFFFFFFFF, name_idx, attr_list)
+        element += struct.pack("<HHI", RES_XML_END_ELEMENT_TYPE, 16, 24) + \
+            struct.pack("<II", 0, 0xFFFFFFFF) + struct.pack("<II", 0xFFFFFFFF, name_idx)
+        return element
+
+    def permission_element():
+        return simple_parent_element(idx_permission_element, [
+            attr(idx_name, TYPE_STRING, idx_new_permission_name),
+            attr(idx_protection_level, TYPE_INT_DEC, PROTECTION_SIGNATURE),
+        ])
+
+    manifest_children = permission_element()
+    for name_idx in idx_new_uses_permissions:
+        manifest_children += simple_parent_element(
+            idx_uses_permission_element, [attr(idx_name, TYPE_STRING, name_idx)])
+
+    def resource_map_chunk(ids):
+        return struct.pack("<HHI", RES_XML_RESOURCE_MAP_TYPE, 8, 8 + 4 * len(ids)) + \
+            struct.pack("<%dI" % len(ids), *ids)
+
+    old_resmap_end = 8 + pool["size"] + resmap_chunk_size
     prefix = bytes(data[:8 + pool["size"]])
-    middle = bytes(data[8 + pool["size"]:app_end_pos])
+    before_app = bytes(data[old_resmap_end:app_start_pos])
+    app_and_more = bytes(data[app_start_pos:app_end_pos])
     suffix = bytes(data[app_end_pos:])
     new_pool = build_pool(strings, style_count=pool["style_count"])
-    patched = bytearray(prefix[:8] + new_pool + middle + new_element + suffix)
+    new_resmap = resource_map_chunk(resmap)
+    patched = bytearray(prefix[:8] + new_pool + new_resmap + before_app
+            + manifest_children + app_and_more + new_element + suffix)
     struct.pack_into("<I", patched, 4, len(patched))
 
     zout = zipfile.ZipFile(dst, "w")

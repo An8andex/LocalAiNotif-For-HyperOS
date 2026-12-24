@@ -14,6 +14,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="com.xiaomi.aiservice.permission.AI_ABILITY" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="io.github.an8andex.hyperdigest.permission.INTERNAL_BROADCAST" />
+
+    <permission
+        android:name="io.github.an8andex.hyperdigest.permission.INTERNAL_BROADCAST"
+        android:protectionLevel="signature" />
 
     <queries>
         <package android:name="com.android.systemui" />

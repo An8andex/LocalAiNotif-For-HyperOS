@@ -203,7 +203,10 @@ public final class InferenceProvider extends ContentProvider {
     private volatile int mSystemHookVersionCode;
     private volatile String mSystemHookFramework = "";
     private static final long LOG_EXPORT_TTL_MS = 15_000L;
-    private static final int MAX_REPORTED_LOG_CHARS = 80 * 1024;
+    /** Per-process text cap in UTF-16 units; Parcel sends 2 bytes per unit (~32 KB on the wire). */
+    private static final int MAX_REPORTED_LOG_CHARS = 16 * 1024;
+    /** Total UTF-16 budget for all process reports in one finish_log_export Bundle (~160 KB). */
+    private static final int MAX_TOTAL_REPORTED_CHARS = 80 * 1024;
     private static final int MAX_EXPORT_PROCESSES = 8;
     private final Object mLogExportLock = new Object();
     private String mActiveLogExportId;
@@ -1009,7 +1012,7 @@ public final class InferenceProvider extends ContentProvider {
             if (!rawTimes.trim().isEmpty() && normalized.isEmpty()) {
                 return error("invalid digest times");
             }
-            if (DigestSchedule.parseTimes(normalized).size() > DigestSchedule.MAX_TIMES) {
+            if (DigestSchedule.exceedsMaxTimes(rawTimes)) {
                 return error("too many digest times");
             }
             editor.putString(Config.KEY_DIGEST_TIMES, normalized);
@@ -1364,9 +1367,25 @@ public final class InferenceProvider extends ContentProvider {
     private Bundle finishLogExport(String requestId) {
         requireModuleCaller("Only the module can finish log export");
         Bundle processReports = new Bundle();
+        int keptReports = 0;
         synchronized (mLogExportLock) {
             if (requestId != null && requestId.equals(mActiveLogExportId)) {
-                for (Map.Entry<String, Bundle> entry : mExportedProcessLogs.entrySet()) {
+                // Bound the aggregated payload: each report is already capped per process, but
+                // several processes together could still approach the 1 MB Binder transaction limit.
+                // Keep the most recent reports that fit the total budget.
+                List<Map.Entry<String, Bundle>> entries = new ArrayList<>(mExportedProcessLogs.entrySet());
+                int totalChars = 0;
+                for (int i = entries.size() - 1; i >= 0; i--) {
+                    Map.Entry<String, Bundle> entry = entries.get(i);
+                    String text = entry.getValue().getString(Config.KEY_LOG_TEXT, "");
+                    int length = text != null ? text.length() : 0;
+                    if (keptReports > 0 && totalChars + length > MAX_TOTAL_REPORTED_CHARS) {
+                        DiagnosticLog.w(TAG, "Log export dropped process report " + entry.getKey()
+                                + " to stay below the Binder limit");
+                        continue;
+                    }
+                    totalChars += length;
+                    keptReports++;
                     processReports.putBundle(entry.getKey(), entry.getValue());
                 }
                 mActiveLogExportId = null;

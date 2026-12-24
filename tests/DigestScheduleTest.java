@@ -28,6 +28,12 @@ final class DigestScheduleTest {
                 "counts valid times before the four-time cap");
         require(DigestSchedule.countValidTimes("bad\n21:00") == 1,
                 "ignores invalid lines when counting");
+        require(DigestSchedule.exceedsMaxTimes("01:00\n02:00\n03:00\n04:00\n05:00"),
+                "five valid times exceed the cap");
+        require(!DigestSchedule.exceedsMaxTimes("01:00\n02:00\n03:00\n04:00\nbad"),
+                "four valid times plus an invalid line are accepted");
+        require(!DigestSchedule.exceedsMaxTimes(""), "empty input is accepted");
+        require(!DigestSchedule.exceedsMaxTimes("bad"), "all-invalid input is not a too-many-times error");
     }
 
     private static void computesNextTrigger() {

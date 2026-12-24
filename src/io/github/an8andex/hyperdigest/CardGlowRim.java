@@ -107,15 +107,21 @@ final class CardGlowRim {
             Bundle extras = sbn.getNotification().extras;
             if (extras == null) return null;
             boolean digest = extras.getBoolean(NotificationEffect.EXTRA_DIGEST, false);
+            boolean adaptive = GlowStyle.isAiGlowEnabled();
             String fx = extras.getString(NotificationEffect.EXTRA_FX);
-            if (!digest && (!GlowStyle.isAiGlowEnabled() || fx == null)) return null;
+            if (!digest && (!adaptive || fx == null)) return null;
+            String glow = extras.getString(NotificationEffect.EXTRA_GLOW, "");
+            if (digest && !adaptive) {
+                fx = NotificationEffect.FX_DIGEST;
+                glow = "";
+            }
             if (!bg.isShown() || bg.getWidth() <= 0) return null;
             // Ordinary notifications no longer keep a persistent fused rim. Only the one-shot
             // model-inferred intro is drawn; calm or expired effects never create a rim.
+            // Digest notifications are exempt: they keep their fused rim like summaries/recaps.
             NotificationEffect.Spec spec = NotificationEffect.resolve(sbn.getKey(), sbn.getPostTime(),
-                    fx, extras.getString(NotificationEffect.EXTRA_GLOW, ""),
-                    PriorityNotification.isMarked(sbn), PromotionNotification.isMarked(sbn), digest);
-            if (!effectIntroActive(spec, extras)) return null;
+                    fx, glow, PriorityNotification.isMarked(sbn), PromotionNotification.isMarked(sbn), digest);
+            if (!digest && !effectIntroActive(spec, extras)) return null;
             if (PrioritySectionFrame.isSuppressedBackground(bg)
                     || PrioritySectionFrame.isForcedVisibleHostBackground(bg)
                     || PrioritySectionFrame.isNonHostDockedRow(row)) return null;
@@ -298,8 +304,11 @@ final class CardGlowRim {
         View owner = row.get();
         View bg = card.get();
         if (owner == null || bg == null) return;
-        boolean effectOnly = group == null && recap == null;
         EffectInfo effect = readEffect(owner);
+        // Digest notifications keep their persistent fused rim (like summaries/recaps), so they
+        // are not "effectOnly" even when no Binding claimed the card.
+        boolean effectOnly = group == null && recap == null
+                && (effect == null || !effect.spec().digest());
         if (effectOnly && effect == null) {
             // The adaptive switch was turned off or the row was recycled without an effect.
             removeEffectRim(bg, "no effect or AI glow off");
@@ -315,8 +324,8 @@ final class CardGlowRim {
             if (!effectOnly) setAnimating(false);
             return;
         }
-        // Summary/recap rims keep their continuous sweep. Ordinary notification rims only run a
-        // finite one-shot intro and then rest as a static adaptive rim to avoid idle animators.
+        // Summary/recap/digest rims keep their continuous sweep. Ordinary notification rims only
+        // run a finite one-shot intro and then disappear to avoid idle animators.
         if (!effectOnly && !animating && ValueAnimator.areAnimatorsEnabled()) setAnimating(true);
 
         float density = face.density;
@@ -568,9 +577,7 @@ final class CardGlowRim {
     }
 
     private static boolean effectIntroActive(NotificationEffect.Spec spec, long fxAt) {
-        if (!NotificationEffect.hasIntro(spec) || fxAt <= 0) return false;
-        long age = SystemClock.elapsedRealtime() - fxAt;
-        return age >= 0 && age < NotificationEffect.durationMs(spec);
+        return NotificationEffect.introActive(spec, fxAt, SystemClock.elapsedRealtime());
     }
 
     private void removeEffectRim(View bg, String reason) {

@@ -8,6 +8,7 @@ final class NotificationEffectTest {
         digestAlwaysHasRichGlow();
         gradientMatchesLightCountAndCloses();
         flashEnvelopeIsFiniteAndBounded();
+        introActiveUsesDurationWindow();
         System.out.println("NotificationEffectTest passed");
     }
 
@@ -97,6 +98,24 @@ final class NotificationEffectTest {
                 NotificationEffect.FX_CALM, "cyan", 1, 1L, false);
         require(!NotificationEffect.hasIntro(calm), "calm has no intro");
         require(NotificationEffect.flashEnvelope(calm, 100) == 0f, "calm envelope is zero");
+    }
+
+    private static void introActiveUsesDurationWindow() {
+        NotificationEffect.Spec alert = new NotificationEffect.Spec(
+                NotificationEffect.FX_ALERT, "crimson", 1, 1L, false);
+        require(NotificationEffect.introActive(alert, 1000L, 1000L), "age 0 is active");
+        require(NotificationEffect.introActive(alert, 1000L, 1000L + 899L), "age duration-1 is active");
+        require(!NotificationEffect.introActive(alert, 1000L, 1000L + 900L), "age duration expires");
+        require(!NotificationEffect.introActive(alert, 0L, 1000L), "fxAt 0 is inactive");
+        NotificationEffect.Spec calm = new NotificationEffect.Spec(
+                NotificationEffect.FX_CALM, "crimson", 1, 1L, false);
+        require(!NotificationEffect.introActive(calm, 1000L, 1000L), "calm has no intro");
+        NotificationEffect.Spec digest = new NotificationEffect.Spec(
+                NotificationEffect.FX_DIGEST, "gold", 4, 1L, true);
+        require(NotificationEffect.introActive(digest, 1000L, 1000L + 1199L),
+                "digest window is 1200ms");
+        require(!NotificationEffect.introActive(digest, 1000L, 1000L + 1200L),
+                "digest expires at 1200ms");
     }
 
     private static void require(boolean condition, String message) {

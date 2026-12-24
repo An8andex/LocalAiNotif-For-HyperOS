@@ -196,6 +196,7 @@ final class LogExporter {
         String inferenceRingLogs = "";
         int inferenceRingEntries = 0;
         int inferenceRingDropped = 0;
+        int inferencePid = 0;
         Bundle processBundle = null;
 
         try {
@@ -208,6 +209,7 @@ final class LogExporter {
                 inferenceRingLogs = nonNull(finish.getString(Config.KEY_INFERENCE_RING_LOGS));
                 inferenceRingEntries = finish.getInt(Config.KEY_LOG_ENTRIES, 0);
                 inferenceRingDropped = finish.getInt(Config.KEY_LOG_DROPPED, 0);
+                inferencePid = finish.getInt(Config.KEY_INFERENCE_PID, 0);
                 processBundle = finish.getBundle(Config.KEY_PROCESS_LOG_BUNDLE);
             }
         } catch (Throwable t) {
@@ -230,8 +232,10 @@ final class LogExporter {
             }
         }
 
-        List<String> filteredMainLogcat = filterAppAndInferenceLogcat(rawMainLogcat, Process.myPid());
-        List<String> sanitizedCrashLogcat = sanitizeLines(rawCrashLogcat);
+        List<String> filteredMainLogcat =
+                filterAppAndInferenceLogcat(rawMainLogcat, Process.myPid(), inferencePid);
+        List<String> sanitizedCrashLogcat =
+                filterCrashLogcat(rawCrashLogcat, Process.myPid(), inferencePid);
 
         String inferenceHistoryText = !inferenceFileLogs.isEmpty() ? inferenceFileLogs : inferenceRingLogs;
         int inferenceHistoryLines = countNonEmptyLines(inferenceHistoryText);
@@ -423,11 +427,12 @@ final class LogExporter {
     }
 
     /**
-     * Filters UID-scoped main logcat: keeps all lines from {@code :inference} (and any prior
-     * restarted non-UI PIDs), keeps warnings/errors/module lines from the UI PID, and retains
-     * a short tail of recent UI lines for context.
+     * Filters UID-scoped main logcat: keeps lines from the UI PID (warnings/errors/module lines plus
+     * a short tail for context), keeps lines from the {@code :inference} PID, and keeps lines from
+     * any other PID only when the tag/message is module-relevant. The last rule matters when the
+     * app holds READ_LOGS: {@code logcat -d} then returns the whole device, not just our UID.
      */
-    private static List<String> filterAppAndInferenceLogcat(List<String> rawLines, int uiPid) {
+    static List<String> filterAppAndInferenceLogcat(List<String> rawLines, int uiPid, int inferencePid) {
         if (rawLines == null || rawLines.isEmpty()) return List.of();
         List<String> sanitized = new ArrayList<>(rawLines.size());
         for (String line : rawLines) {
@@ -470,8 +475,9 @@ final class LogExporter {
                     recentUiIndices.addLast(i);
                 }
             } else {
-                // Keep all lines from :inference (current or prior restarted PIDs).
-                shouldKeep = true;
+                // Only :inference (including its restarted PIDs via our tag/message filter) and
+                // module-relevant lines; never unconditionally keep every non-UI process.
+                shouldKeep = pid == inferencePid || isRelevantTagOrMessage(tag, msg);
             }
             keep[i] = shouldKeep;
             lastLineKept = shouldKeep;
@@ -494,6 +500,41 @@ final class LogExporter {
         return filtered;
     }
 
+    /**
+     * Filters the crash buffer the same way as main: only our UI PID, our inference PID, or
+     * module-relevant lines survive; continuation lines follow the previous decision.
+     */
+    static List<String> filterCrashLogcat(List<String> rawLines, int uiPid, int inferencePid) {
+        if (rawLines == null || rawLines.isEmpty()) return List.of();
+        List<String> out = new ArrayList<>(rawLines.size());
+        boolean lastKept = false;
+        for (String line : rawLines) {
+            if (line == null) continue;
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("--------- beginning of ")) {
+                lastKept = false;
+                continue;
+            }
+            Matcher m = THREADTIME_PATTERN.matcher(line);
+            if (!m.matches()) {
+                if (lastKept) out.add(DiagnosticLog.sanitizeLine(line));
+                continue;
+            }
+            int pid;
+            try {
+                pid = Integer.parseInt(m.group(1));
+            } catch (NumberFormatException ignored) {
+                pid = -1;
+            }
+            String tag = m.group(3).trim();
+            String msg = m.group(4);
+            boolean keep = pid == uiPid || pid == inferencePid || isRelevantTagOrMessage(tag, msg);
+            if (keep) out.add(DiagnosticLog.sanitizeLine(line));
+            lastKept = keep;
+        }
+        return out;
+    }
+
     private static boolean isRelevantTagOrMessage(String tag, String msg) {
         if (tag.startsWith("LocalAi") || tag.contains("MNN") || tag.contains("Hexagon")
                 || tag.contains("FastRPC") || tag.contains("adsprpc") || tag.contains("cdsprpc")
@@ -502,20 +543,6 @@ final class LogExporter {
         }
         return msg.contains("LocalAi") || msg.contains("MNN") || msg.contains("Exception")
                 || msg.contains("FATAL");
-    }
-
-    private static List<String> sanitizeLines(List<String> rawLines) {
-        if (rawLines == null || rawLines.isEmpty()) return List.of();
-        List<String> out = new ArrayList<>(rawLines.size());
-        for (String line : rawLines) {
-            if (line == null) continue;
-            String trimmed = line.trim();
-            if (trimmed.isEmpty() || trimmed.startsWith("--------- beginning of ")) {
-                continue;
-            }
-            out.add(DiagnosticLog.sanitizeLine(line));
-        }
-        return out;
     }
 
     private static List<String> captureLogcat(String buffer, int maxLines, int maxBytes) {

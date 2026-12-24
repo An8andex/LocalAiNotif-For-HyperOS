@@ -44,6 +44,11 @@ final class DigestSchedule {
         return count;
     }
 
+    /** Whether the raw input lists more valid HH:mm entries than the four-time cap. */
+    static boolean exceedsMaxTimes(String raw) {
+        return countValidTimes(raw) > MAX_TIMES;
+    }
+
     /** One time per line, deduplicated, sorted and capped at four entries. */
     static List<Integer> parseTimes(String raw) {
         ArrayList<Integer> out = new ArrayList<>();

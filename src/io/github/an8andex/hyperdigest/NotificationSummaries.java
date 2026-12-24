@@ -279,7 +279,8 @@ final class NotificationSummaries {
             }
         };
         receivers.add(systemReceiver);
-        context.registerReceiver(systemReceiver, filter, null, handler, Context.RECEIVER_EXPORTED);
+        context.registerReceiver(systemReceiver, filter, Config.PERMISSION_INTERNAL_BROADCAST,
+                handler, Context.RECEIVER_EXPORTED);
         BroadcastReceiver presentedReceiver = new BroadcastReceiver() {
             @Override public void onReceive(Context ignored, Intent intent) {
                 if (disposed) return;

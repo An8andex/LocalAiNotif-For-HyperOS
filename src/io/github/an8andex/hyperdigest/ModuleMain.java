@@ -338,75 +338,125 @@ public final class ModuleMain extends XposedModule {
         }
     }
 
-    private void hookSystemServer(ClassLoader cl) {
+    /**
+     * Installs one hook, logging (and isolating) its failure so a missing symbol in one HyperOS
+     * version never prevents the remaining system_server hooks from being installed.
+     */
+    private void hookSafe(String label, Class<?> cls, String methodName, Class<?>[] params,
+            io.github.libxposed.api.XposedInterface.Hooker hooker) {
         try {
-            Class<?> hyper = cl.loadClass("com.android.server.notification.HyperNotificationManagerService");
-            Class<?> nms = cl.loadClass("com.android.server.notification.NotificationManagerService");
-            Class<?> record = cl.loadClass("com.android.server.notification.NotificationRecord");
-            Class<?> impl = cl.loadClass("com.android.server.notification.NotificationManagerServiceImpl");
-            Class<?> listeners = cl.loadClass("com.android.server.notification.NotificationManagerService$NotificationListeners");
+            Method method = findMethod(cls, methodName, params);
+            if (method == null) {
+                throw new IllegalStateException("Missing method " + cls.getName() + "#" + methodName);
+            }
+            hook(method).intercept(hooker);
+        } catch (Throwable t) {
+            DiagnosticLog.xposed(this, Log.ERROR, TAG, "Hook failed: " + label, t);
+        }
+    }
 
-            hook(findMethod(hyper, "isHighPowerDevices")).intercept(chain -> Boolean.TRUE);
-            // 不改 Settings 的 ai_notification_setting: 运行时改写 mNotificationEnabled 即可,
-            // 模块停用/卸载后系统设置不留残留。
-            hook(findMethod(hyper, "init", Context.class)).intercept(chain -> {
-                Object result = chain.proceed();
-                sHyperNotifService = chain.getThisObject();
-                Field enabled = findField(hyper, "mNotificationEnabled");
-                if (enabled != null) enabled.setBoolean(sHyperNotifService, true);
-                DiagnosticLog.installDumpReceiverOnce((Context) chain.getArg(0), "system_server");
-                startSummaries(cl);
-                return result;
-            });
-            // Capture the NMS instance once it starts; the controller reads its committed list.
-            hook(findMethod(nms, "onStart")).intercept(chain -> {
-                Object result = chain.proceed();
-                sNotificationService = chain.getThisObject();
-                startSummaries(cl);
-                return result;
-            });
-            // The controller reads the committed NMS list, including already summarized children.
-            // Keep the native AI queue idle; native writeback is reused by the controller.
-            hook(findMethod(hyper, "updateNotificationInternal", record, boolean.class)).intercept(chain -> null);
-            hook(findMethod(impl, "replaceNotification", record, boolean.class)).intercept(chain -> null);
-            for (Method method : listeners.getDeclaredMethods()) {
-                if (!method.getName().equals("notifyPostedLocked")
-                        && !method.getName().equals("prepareNotifyPostedLocked")
-                        && !method.getName().equals("notifyRemovedLocked")
-                        && !method.getName().equals("notifyRankingUpdateLocked")) continue;
-                method.setAccessible(true);
-                boolean posted = (method.getName().equals("notifyPostedLocked")
-                        || method.getName().equals("prepareNotifyPostedLocked"))
-                        && method.getParameterCount() > 0 && method.getParameterTypes()[0] == record;
+    private void hookSystemServer(ClassLoader cl) {
+        Class<?> hyper;
+        Class<?> nms;
+        Class<?> record;
+        Class<?> impl;
+        Class<?> listeners;
+        try {
+            hyper = cl.loadClass("com.android.server.notification.HyperNotificationManagerService");
+            nms = cl.loadClass("com.android.server.notification.NotificationManagerService");
+            record = cl.loadClass("com.android.server.notification.NotificationRecord");
+            impl = cl.loadClass("com.android.server.notification.NotificationManagerServiceImpl");
+            listeners = cl.loadClass("com.android.server.notification.NotificationManagerService$NotificationListeners");
+        } catch (Throwable t) {
+            DiagnosticLog.xposed(this, Log.ERROR, TAG, "Failed to load system_server hook classes", t);
+            return;
+        }
+
+        hookSafe("HyperNotificationManagerService.isHighPowerDevices", hyper, "isHighPowerDevices",
+                new Class<?>[0], chain -> Boolean.TRUE);
+        // 不改 Settings 的 ai_notification_setting: 运行时改写 mNotificationEnabled 即可,
+        // 模块停用/卸载后系统设置不留残留。
+        hookSafe("HyperNotificationManagerService.init", hyper, "init", new Class<?>[]{Context.class},
+                chain -> {
+                    Object result = chain.proceed();
+                    sHyperNotifService = chain.getThisObject();
+                    Field enabled = findField(hyper, "mNotificationEnabled");
+                    if (enabled != null) enabled.setBoolean(sHyperNotifService, true);
+                    DiagnosticLog.installDumpReceiverOnce((Context) chain.getArg(0), "system_server");
+                    startSummaries(cl);
+                    return result;
+                });
+        // Capture the NMS instance once it starts; the controller reads its committed list.
+        hookSafe("NotificationManagerService.onStart", nms, "onStart", new Class<?>[0], chain -> {
+            Object result = chain.proceed();
+            sNotificationService = chain.getThisObject();
+            startSummaries(cl);
+            return result;
+        });
+        // The controller reads the committed NMS list, including already summarized children.
+        // Keep the native AI queue idle; native writeback is reused by the controller.
+        hookSafe("HyperNotificationManagerService.updateNotificationInternal", hyper,
+                "updateNotificationInternal", new Class<?>[]{record, boolean.class}, chain -> null);
+        hookSafe("NotificationManagerServiceImpl.replaceNotification", impl,
+                "replaceNotification", new Class<?>[]{record, boolean.class}, chain -> null);
+        for (Method method : listeners.getDeclaredMethods()) {
+            if (!method.getName().equals("notifyPostedLocked")
+                    && !method.getName().equals("prepareNotifyPostedLocked")
+                    && !method.getName().equals("notifyRemovedLocked")
+                    && !method.getName().equals("notifyRankingUpdateLocked")) continue;
+            method.setAccessible(true);
+            boolean posted = (method.getName().equals("notifyPostedLocked")
+                    || method.getName().equals("prepareNotifyPostedLocked"))
+                    && method.getParameterCount() > 0 && method.getParameterTypes()[0] == record;
+            try {
                 hook(method).intercept(chain -> {
                     Object result = chain.proceed();
                     if (!posted || !PriorityNotification.isPublishing(chain.getArg(0))) refreshSummaries();
                     return result;
                 });
+            } catch (Throwable t) {
+                DiagnosticLog.xposed(this, Log.ERROR, TAG,
+                        "Hook failed: NotificationListeners." + method.getName(), t);
             }
-
-            Class<?> receiver = cl.loadClass("com.android.server.notification.HyperNotificationManagerService$1");
-            hook(findMethod(receiver, "onReceive", Context.class, Intent.class)).intercept(chain -> {
-                String action = ((Intent) chain.getArg(1)).getAction();
-                if (Intent.ACTION_SCREEN_OFF.equals(action) || Intent.ACTION_USER_PRESENT.equals(action)
-                        || "ai.HyperNotification.alarm.TIMER".equals(action)) {
-                    refreshSummaries();
-                    return null;
-                }
-                return chain.proceed();
-            });
-            Class<?> worker = cl.loadClass("com.android.server.notification.HyperNotificationManagerService$WorkerHandler");
-            hook(findMethod(worker, "handleMessage", Message.class)).intercept(chain -> {
-                if (((Message) chain.getArg(0)).what == 1) {
-                    refreshSummaries();
-                    return null;
-                }
-                return chain.proceed();
-            });
-            DiagnosticLog.xposed(this, Log.INFO, TAG, "Hooked live notification grouping and native summary writeback");
-        } catch (Throwable t) {
-            DiagnosticLog.xposed(this, Log.ERROR, TAG, "Failed to hook system_server", t);
         }
+
+        Class<?> receiver;
+        try {
+            receiver = cl.loadClass("com.android.server.notification.HyperNotificationManagerService$1");
+        } catch (Throwable t) {
+            DiagnosticLog.xposed(this, Log.ERROR, TAG, "Hook failed: HyperNotificationManagerService$1", t);
+            receiver = null;
+        }
+        if (receiver != null) {
+            hookSafe("HyperNotificationManagerService$1.onReceive", receiver, "onReceive",
+                    new Class<?>[]{Context.class, Intent.class}, chain -> {
+                        String action = ((Intent) chain.getArg(1)).getAction();
+                        if (Intent.ACTION_SCREEN_OFF.equals(action) || Intent.ACTION_USER_PRESENT.equals(action)
+                                || "ai.HyperNotification.alarm.TIMER".equals(action)) {
+                            refreshSummaries();
+                            return null;
+                        }
+                        return chain.proceed();
+                    });
+        }
+        Class<?> worker;
+        try {
+            worker = cl.loadClass("com.android.server.notification.HyperNotificationManagerService$WorkerHandler");
+        } catch (Throwable t) {
+            DiagnosticLog.xposed(this, Log.ERROR, TAG, "Hook failed: HyperNotificationManagerService$WorkerHandler", t);
+            worker = null;
+        }
+        if (worker != null) {
+            hookSafe("HyperNotificationManagerService$WorkerHandler.handleMessage", worker, "handleMessage",
+                    new Class<?>[]{Message.class}, chain -> {
+                        if (((Message) chain.getArg(0)).what == 1) {
+                            refreshSummaries();
+                            return null;
+                        }
+                        return chain.proceed();
+                    });
+        }
+        DiagnosticLog.xposed(this, Log.INFO, TAG, "Hooked live notification grouping and native summary writeback");
     }
 
     private synchronized void startSummaries(ClassLoader cl) {

@@ -469,7 +469,8 @@ final class GlowStyle {
                 }
             };
             sReceiver = receiver;
-            receiverCtx.registerReceiver(receiver, filter, null, sMainHandler, Context.RECEIVER_EXPORTED);
+            receiverCtx.registerReceiver(receiver, filter, Config.PERMISSION_INTERNAL_BROADCAST,
+                    sMainHandler, Context.RECEIVER_EXPORTED);
         } catch (Throwable t) {
             DiagnosticLog.w(TAG, "Failed to register glow style receiver", t);
         }

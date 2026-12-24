@@ -41,8 +41,13 @@ import io.github.libxposed.api.XposedModule;
  */
 final class DiagnosticLog {
     static final int MAX_RING_ENTRIES = ModuleVersion.DEBUG ? 2400 : 600;
-    /** Cross-process dumps must stay well below the Binder 1 MB transaction limit. */
-    private static final int MAX_SNAPSHOT_CHARS = 40 * 1024;
+    /**
+     * Cross-process dumps must stay well below the Binder 1 MB transaction limit.
+     * {@link String#length()} counts UTF-16 code units, and Parcel writes two bytes per unit,
+     * so 16K units is roughly 32 KB on the wire (the previous 40K limit was ~80 KB).
+     */
+    private static final int MAX_SNAPSHOT_CHARS = 16 * 1024;
+    private static final String SNAPSHOT_TRUNCATED_PREFIX = "... (truncated earlier logs) ...\n";
     private static final int MAX_LINE_CHARS = ModuleVersion.DEBUG ? 2048 : 1024;
     private static final int MAX_STACK_LINES = 24;
     private static final int MAX_STACK_CHARS = 2800;
@@ -222,21 +227,30 @@ final class DiagnosticLog {
 
     static Snapshot snapshot() {
         synchronized (RING_LOCK) {
-            StringBuilder sb = new StringBuilder(Math.min(64 * 1024, sRing.size() * 96));
+            // Walk newest-first and stop at the cap instead of flattening the whole ring (up to
+            // ~5 MB in a debug build) under RING_LOCK. Keep complete lines whenever possible.
+            ArrayDeque<String> tail = new ArrayDeque<>();
+            int tailChars = 0;
+            boolean truncated = false;
+            for (java.util.Iterator<String> it = sRing.descendingIterator(); it.hasNext(); ) {
+                String entry = it.next();
+                int cost = entry.length() + (tail.isEmpty() ? 0 : 1);
+                if (tailChars + cost > MAX_SNAPSHOT_CHARS) {
+                    truncated = true;
+                    break;
+                }
+                tail.addFirst(entry);
+                tailChars += cost;
+            }
+            StringBuilder sb = new StringBuilder(tailChars + 48);
+            if (truncated) sb.append(SNAPSHOT_TRUNCATED_PREFIX);
             boolean first = true;
-            for (String entry : sRing) {
+            for (String entry : tail) {
                 if (!first) sb.append('\n');
                 sb.append(entry);
                 first = false;
             }
-            String text = sb.toString();
-            if (text.length() > MAX_SNAPSHOT_CHARS) {
-                int offset = text.length() - MAX_SNAPSHOT_CHARS;
-                int newline = text.indexOf('\n', offset);
-                if (newline >= 0 && newline + 1 < text.length()) offset = newline + 1;
-                text = "... (truncated earlier logs) ...\n" + text.substring(offset);
-            }
-            return new Snapshot(sProcessName, safePid(), sRing.size(), sDroppedCount, text);
+            return new Snapshot(sProcessName, safePid(), sRing.size(), sDroppedCount, sb.toString());
         }
     }
 
@@ -299,7 +313,8 @@ final class DiagnosticLog {
                         handleDumpBroadcast(receiverCtx, intent, processLabel);
                     }
                 };
-                receiverCtx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+                receiverCtx.registerReceiver(receiver, filter,
+                        Config.PERMISSION_INTERNAL_BROADCAST, null, Context.RECEIVER_EXPORTED);
                 sDumpReceiver = receiver;
                 sDumpReceiverCtx = receiverCtx;
                 sDumpReceiverInstalled = true;
