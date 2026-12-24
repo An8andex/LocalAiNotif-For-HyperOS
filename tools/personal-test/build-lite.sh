@@ -4,7 +4,7 @@
 # Rationale: Google only ships an x86_64 aapt2, this host is aarch64 and has no
 # x86_64 runtime. resources/ and resources.arsc are therefore taken byte-for-byte
 # from the official upstream release, and only AndroidManifest.xml is patched at the
-# AXML level (versionCode 68, versionName 2.8.5beta7, allowBackup=false, plus four
+# AXML level (versionCode 69, versionName 2.8.5beta8, allowBackup=false, plus four
 # unexported <activity> elements). Native libraries and the Xposed metadata are copied and
 # hash-verified against that same official APK.
 #
@@ -25,9 +25,9 @@ KS_ALIAS=${KS_ALIAS:-localai}
 UNSIGNED_ONLY=${UNSIGNED_ONLY:-0}
 DEBUG_BUILD=${DEBUG_BUILD:-0}
 if [ "$DEBUG_BUILD" = 1 ]; then
-    APK_NAME=${APK_NAME:-HyperDigest-v2.8.5beta7-debug.apk}
+    APK_NAME=${APK_NAME:-HyperDigest-v2.8.5beta8-debug.apk}
 else
-    APK_NAME=${APK_NAME:-HyperDigest-v2.8.5beta7.apk}
+    APK_NAME=${APK_NAME:-HyperDigest-v2.8.5beta8.apk}
 fi
 OUT_DIR=${OUT_DIR:-$ROOT/.personal-test-output}
 

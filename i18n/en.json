@@ -735,7 +735,7 @@
   "update_channel_used": "Update channel: %s",
   "qq_invite_title": "Join the HyperDigest beta group",
   "qq_invite_body": "Get beta builds, report issues and share feedback. Tap the group number below to open QQ:",
-  "qq_invite_hint": "Group 760194073 · shown at most once every 6 hours",
+  "qq_invite_hint": "Group 760194073 · shown at most once every 4 hours",
   "qq_open_failed": "QQ is unavailable. Copied the group number 760194073.",
   "digest_history_title": "Digest history",
   "digest_history_hint": "View digests from the last 3 days",

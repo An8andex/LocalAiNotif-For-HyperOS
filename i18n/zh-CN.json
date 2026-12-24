@@ -735,7 +735,7 @@
   "update_channel_used": "更新渠道：%s",
   "qq_invite_title": "加入 HyperDigest 内测群",
   "qq_invite_body": "获取测试版、反馈问题、交流使用体验。点击下方群号直接打开 QQ 加群：",
-  "qq_invite_hint": "群号 760194073 · 每 6 小时最多提示一次",
+  "qq_invite_hint": "群号 760194073 · 每 4 小时最多提示一次",
   "qq_open_failed": "未找到 QQ 或无法打开，已复制群号 760194073",
   "digest_history_title": "历史汇总",
   "digest_history_hint": "查看最近 3 天的消息汇总",

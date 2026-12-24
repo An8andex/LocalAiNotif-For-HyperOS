@@ -164,7 +164,7 @@ public final class Config {
     public static final boolean DEFAULT_UPDATE_AUTO_CHECK = true;
     public static final String KEY_QQ_GROUP_LAST_SHOWN_MS = "qq_group_last_shown_ms";
     public static final String QQ_GROUP_NUMBER = "760194073";
-    public static final long QQ_GROUP_INVITE_INTERVAL_MS = 6L * 60L * 60L * 1000L;
+    public static final long QQ_GROUP_INVITE_INTERVAL_MS = 4L * 60L * 60L * 1000L;
     public static final String METHOD_GET_DIGEST_HISTORY = "get_digest_history";
     public static final String METHOD_CLEAR_DIGEST_HISTORY = "clear_digest_history";
     public static final String KEY_DIGEST_HISTORY = "digest_history";
