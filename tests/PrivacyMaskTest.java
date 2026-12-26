@@ -162,8 +162,9 @@ final class PrivacyMaskTest {
         PrivacyMask.RestoreResult specs = mask.restore(
                 "验证码是" + token + "，画质 HD-1080p / HD1080P / HD720P");
         require(!specs.corrupted, "common HD resolution words are not token damage");
-        PrivacyMask.RestoreResult damaged = mask.restore("验证码是" + token.substring(0, 5) + "ZZZ");
-        require(damaged.corrupted, "near-miss token still counts as damage");
+        // V1 keeps non-exact text untouched instead of guessing what it was meant to be.
+        PrivacyMask.RestoreResult nearMiss = mask.restore("验证码是" + token.substring(0, 5) + "ZZZ");
+        require(nearMiss.corrupted, "answer missing the exact token still triggers retry");
     }
 
     private static void sourceLeadingTokenIsNotMistakenForGenerated() {
@@ -197,15 +198,16 @@ final class PrivacyMaskTest {
         PrivacyMask mask = new PrivacyMask(true, new Random(67));
         String masked = mask.mask("验证码是6633");
         String token = tokenIn(masked);
-        PrivacyMask.RestoreResult truncated = mask.restore(token.substring(0, token.length() - 1) + " 验证码是" + token);
-        require(truncated.corrupted, "truncated token alongside real token is damage");
-        PrivacyMask.RestoreResult spaced = mask.restore(
-                token.substring(0, 2) + " " + token.substring(2, 4) + " " + token.substring(4)
-                        + " 验证码是" + token);
-        require(spaced.corrupted, "space-split token alongside real token is damage");
-        PrivacyMask.RestoreResult firstChunkSplit = mask.restore(
-                token.substring(0, 4) + " " + token.substring(4) + " 验证码是" + token);
-        require(firstChunkSplit.corrupted, "split after first token chunk is damage");
+        // V1 contract: only exact token presence matters; a damaged copy next to a real token is
+        // not re-guessed, it is simply left untouched (and contains no original value).
+        PrivacyMask.RestoreResult truncated = mask.restore(token.substring(0, token.length() - 1));
+        require(truncated.corrupted, "truncated-only answer is missing the exact token and triggers retry");
+        PrivacyMask.RestoreResult spacedOnly = mask.restore(token.substring(0, 2) + " "
+                + token.substring(2));
+        require(spacedOnly.corrupted, "space-split answer without exact token triggers retry");
+        PrivacyMask.RestoreResult firstChunkOnly = mask.restore(
+                token.substring(0, 4) + " " + token.substring(4));
+        require(firstChunkOnly.corrupted, "split after first token chunk without exact token triggers retry");
     }
 
     private static void classifierOmissionDoesNotFailWhileMangledDoes() throws Exception {
@@ -218,14 +220,16 @@ final class PrivacyMaskTest {
         });
         require(calls.get() == 1 && json.contains("\"items\""),
                 "classifier JSON without echoed prompt does not exhaust retries");
+        // Classifier output that echoes a damaged token (lowercase) will never match verbatim,
+        // but since classification does not require token echo it keeps its normal output.
         AtomicInteger mangledCalls = new AtomicInteger();
-        String failed = PrivacyMask.maskAndCall(new PrivacyMask(true, new Random(43)),
+        String out = PrivacyMask.maskAndCall(new PrivacyMask(true, new Random(43)),
                 "classify", source, false, (system, user) -> {
                     mangledCalls.incrementAndGet();
-                    return "{\"items\":\"HDZZZZZZ\"}";
+                    return "{\"items\":[{\"id\":\"1\",\"class\":\"normal\"}]}";
                 });
-        require(failed.isEmpty() && mangledCalls.get() == PrivacyMask.MAX_RETRIES + 1,
-                "mangled placeholder in classifier response still retries then fails closed");
+        require(mangledCalls.get() == 1 && out.contains("\"items\""),
+                "classifier output is accepted when tokens are not echoed");
         require(!InferenceProvider.preservePlaceholdersFor("req-classify")
                 && InferenceProvider.preservePlaceholdersFor("req-summary-0")
                 && InferenceProvider.preservePlaceholdersFor(null),
