@@ -1,6 +1,8 @@
 # HyperDigest
 
-HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS](https://github.com/InternetBugs/LocalAiNotif-For-HyperOS) 主线维护，当前同步至 `v2.3.5`。
+简体中文 · [English](README.en.md)
+
+HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS](https://github.com/InternetBugs/LocalAiNotif-For-HyperOS) 主线维护，当前同步至 `v2.3.6`。
 
 ## 分支介绍
 
@@ -17,7 +19,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 下载与安装
 
-当前测试版 **`2.8.5beta9`**（`versionCode 70`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.5`。提供正式测试包与 `2.8.5beta9-debug` 详细日志调试包。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
+当前测试版 **`2.8.5beta10`**（`versionCode 71`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.6`。提供正式测试包与 `2.8.5beta10-debug` 详细日志调试包。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
 
 1. 目标环境为 **HyperOS 4 / Android 17 / ARM64**，使用支持 `libxposed` API 102 的 LSPosed。其他版本兼容性待验证。
 2. 在 LSPosed 中启用模块，勾选系统框架、系统界面、通知管理、设置与模块自身作用域；使用 MiMo 时再勾选小米 AI 服务（`com.xiaomi.aiservice`）。 [作用域列表](META-INF/xposed/scope.list)
@@ -47,6 +49,9 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 近期更新
 
+- **2.8.5beta10**：
+  - 修复 HyperOS 上重要通知分类完成后重复响铃：模块自身刷新通知时仅临时标记 `localai.silent_update`，SystemUI 跳过该次提示音与横幅调度，应用原生通知仍正常响铃。
+  - 同步上游 `v2.3.6`：修复控制中心切回通知栏偶发通知行隐藏（含空闲超时兜底）、优化 HyperOS 锁屏 HyperMusicCover 月亮刷新，并新增英文 README。
 - **2.8.5beta9**：
   - 「关于」页的「诊断与日志」合并为一行入口：点开即可预览并复制诊断信息，或直接导出运行日志。
   - 空闲时段批处理改为按单条通知计数，同组多条消息一起生成摘要；积压达到阈值时立即处理，不再死等安静窗口或最长等待时间。
@@ -96,12 +101,13 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 - 融合光效动效顺滑化：卡片描边的流光在顶边放慢、底边加快，循环首尾无缝；卡片重新出现时从静止姿态缓入，不再跳到最亮；停止后保留相位，恢复时接着转。
 - 重要通知流光被再次触发时沿当前角度续播，不再整圈瞬间弹回静止角。
 - 超级岛「减少干扰」文字流光的渐变改为连续推进，修复每次循环结束时整体颜色跳变。
+- 同步上游 `v2.3.6`：修复控制中心切回通知栏偶发通知行隐藏（含空闲超时兜底）；优化 HyperOS 锁屏 HyperMusicCover 月亮刷新；新增英文 README 与语言切换入口。
 - 同步上游 `v2.3.5`：AI 摘要与概括按通知原文语言输出（外语不再被翻译）；日语、韩语使用专用提示词并校验日期、时间与金额；新增物流/快递事实一致性校验，校验失败自动重试一次后保留原文。
 - 全新国际化：界面支持简体中文 / 繁體中文 / English / 日本語 / 한국어，「更多设置 → 通用 → 模块语言」可单独切换，默认跟随系统；系统设置入口、控制中心开关与通知标签同步适配。
 - 设置页重构：首页只保留模块状态与功能入口，摘要、概括、重要通知、推广收纳、减少干扰、更多设置与推理设置各自独立成页。
 - 保留上游 `v2.3.5-pre.3` 起的全部修复：LSPosed 热重载、NPU 超时自动恢复、Qwen3-4B 预设、小米 18 系列系统 MiMo、锁屏布局避让与「关闭锁屏修改」开关、模型下载原子替换与断点续传校验。
 - Fork 特性：第三方 API（OpenAI 兼容）与重要通知分类、自定义提示词、真实通知自检；入口在「更多设置 → 第三方 API」，引擎在「更多设置 → 推理设置 → 推理引擎」中选择；融合小爱流光与星云极光的卡片光圈、旋转扫光、亮度呼吸与待播光浪；摘要行数上限 9 行；更名 HyperDigest、应用内更新指向本仓库且稳定版忽略预发布；API 密钥清除、HTTPS 地址补全、配置加载重试与开机拉起推理进程。
-- 构建基线改为上游 `v2.3.5` 官方 APK 的资源、原生库与 Xposed 元数据（包含 `localeConfig` 与新增组件），APK 原生库按 16 KiB ZIP 对齐。
+- 构建基线改为上游 `v2.3.6` 官方 APK 的资源、原生库与 Xposed 元数据（包含 `localeConfig` 与新增组件），APK 原生库按 16 KiB ZIP 对齐。
 
 ## 已知问题
 
@@ -111,7 +117,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 构建与反馈
 
-项目使用 Java 17、Android Framework 原生 View 与 C++ JNI。个人测试构建复用经校验的上游 `v2.3.5` APK 资源、原生库与 Xposed 元数据，并在编译前由 `tools/i18n.py` 与 `tools/generate_version.py` 生成文案与版本常量，需要 JDK 17+、Android API 36、R8/D8（已验证 `8.9.35`）、apksigner、zipalign、Python 3 与外部签名材料。 [构建说明](FORK_README.md) · [构建脚本](tools/personal-test/build-lite.sh) · [架构与开发指引](docs/design.md)
+项目使用 Java 17、Android Framework 原生 View 与 C++ JNI。个人测试构建复用经校验的上游 `v2.3.6` APK 资源、原生库与 Xposed 元数据，并在编译前由 `tools/i18n.py` 与 `tools/generate_version.py` 生成文案与版本常量，需要 JDK 17+、Android API 36、R8/D8（已验证 `8.9.35`）、apksigner、zipalign、Python 3 与外部签名材料。 [构建说明](FORK_README.md) · [构建脚本](tools/personal-test/build-lite.sh) · [架构与开发指引](docs/design.md)
 
 源码修改通过 Java 全量编译、D8、十套离线回归测试与 `tests/test_i18n.py` 文案校验。反馈请附机型、HyperOS 与 Android 版本、所选引擎和复现步骤；提交前请遮住通知正文、密钥与账号。 [提交 Issue](https://github.com/An8andex/LocalAiNotif-For-HyperOS/issues)
 
@@ -123,7 +129,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 上游主线原版说明
 
-以下为上游主线 `v2.3.5` 对应的项目说明。其中的纯本地推理、硬件实测和官方发版说明适用于上游版本。本 Fork 的第三方 API 行为与下载入口见上文。 [上游原文](https://github.com/InternetBugs/LocalAiNotif-For-HyperOS/blob/v2.3.5/README.md)
+以下为上游主线 `v2.3.6` 对应的项目说明。其中的纯本地推理、硬件实测和官方发版说明适用于上游版本。本 Fork 的第三方 API 行为与下载入口见上文。 [上游原文](https://github.com/InternetBugs/LocalAiNotif-For-HyperOS/blob/v2.3.6/README.md)
 
 <p align="center">
   <img src="docs/images/banner-overview.png" alt="LocalAiNotif For HyperOS — 本地端侧大模型驱动的 HyperOS 智能通知模块" width="100%">
