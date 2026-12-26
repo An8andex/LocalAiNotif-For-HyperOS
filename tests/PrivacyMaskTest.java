@@ -159,6 +159,9 @@ final class PrivacyMaskTest {
         require(!hd2.corrupted, "HD2 is not token damage");
         PrivacyMask.RestoreResult normal = mask.restore("验证码是" + token + "，HD 视频");
         require(!normal.corrupted, "HD word is not token damage");
+        PrivacyMask.RestoreResult specs = mask.restore(
+                "验证码是" + token + "，画质 HD-1080p / HD1080P / HD720P");
+        require(!specs.corrupted, "common HD resolution words are not token damage");
         PrivacyMask.RestoreResult damaged = mask.restore("验证码是" + token.substring(0, 5) + "ZZZ");
         require(damaged.corrupted, "near-miss token still counts as damage");
     }
@@ -200,6 +203,9 @@ final class PrivacyMaskTest {
                 token.substring(0, 2) + " " + token.substring(2, 4) + " " + token.substring(4)
                         + " 验证码是" + token);
         require(spaced.corrupted, "space-split token alongside real token is damage");
+        PrivacyMask.RestoreResult firstChunkSplit = mask.restore(
+                token.substring(0, 4) + " " + token.substring(4) + " 验证码是" + token);
+        require(firstChunkSplit.corrupted, "split after first token chunk is damage");
     }
 
     private static void classifierOmissionDoesNotFailWhileMangledDoes() throws Exception {

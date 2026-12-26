@@ -49,9 +49,12 @@ final class PrivacyMask {
     /** Any contiguous HD-prefixed word, including hyphenated or truncated variants. */
     private static final Pattern HD_WORD = Pattern.compile(
             "(?i)(?<![A-Za-z0-9])HD[A-Z0-9-]*[A-Z0-9](?![A-Za-z0-9])");
-    /** Spaced token fragment: "HD Z R3 PV" / "HDZR 3PVU" style runs with at least 2 groups. */
+    /** Spaced token fragment: "HD ZR3PVU" / "HDZR 3PVU" style runs with at least one space. */
     private static final Pattern HD_SPACED = Pattern.compile(
-            "(?i)(?<![A-Za-z0-9])HD(?:[ \\t][A-Z0-9]{1,4}){1,7}(?![A-Za-z0-9])");
+            "(?i)(?<![A-Za-z0-9])HD[A-Z0-9]{0,2}(?:[ \\t][A-Z0-9]{1,6}){1,7}(?![A-Za-z0-9])");
+    /** Common display-resolution words such as HD-1080p or HD720P. */
+    private static final Pattern HD_SPEC = Pattern.compile(
+            "(?i)^HD-?(?:480|576|720|1080|1440|2160|4320)[PI]?$");
 
     private final boolean enabled;
     private final Random random;
@@ -245,12 +248,15 @@ final class PrivacyMask {
     private static boolean looksLikeDamagedToken(String candidate, List<String> tokens) {
         String normalized = normalize(candidate);
         if (!normalized.startsWith(TOKEN_PREFIX) || !isUpperAlnum(normalized)) return false;
-        if (normalized.length() >= TOKEN_LENGTH - 2 && normalized.length() <= TOKEN_LENGTH) {
-            // Truncated, separator/case variant or full-shape unknown token.
+        if (HD_SPEC.matcher(normalized).matches()) return false;
+        if (normalized.length() >= TOKEN_LENGTH - 2 && normalized.length() <= TOKEN_LENGTH
+                && allTokenAlphabet(normalized)) {
+            // Truncated, separator/case variant or full-shape unknown placeholder.
             return true;
         }
         for (String token : tokens) {
             if (editDistanceAtMost(normalized, token, 2)) return true;
+            if (normalized.length() >= 5 && token.startsWith(normalized)) return true;
         }
         return false;
     }
@@ -259,6 +265,13 @@ final class PrivacyMask {
         for (int i = 0; i < text.length(); i++) {
             char ch = text.charAt(i);
             if (!((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9'))) return false;
+        }
+        return true;
+    }
+
+    private static boolean allTokenAlphabet(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (TOKEN_ALPHABET.indexOf(text.charAt(i)) < 0) return false;
         }
         return true;
     }
