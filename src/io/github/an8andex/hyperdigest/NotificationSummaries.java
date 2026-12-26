@@ -1655,13 +1655,19 @@ final class NotificationSummaries {
         Bundle extras = notification.extras;
         NotificationEffect.Spec spec = NotificationEffect.resolve(sbn.getKey(), sbn.getPostTime(),
                 modelFx, modelGlow, important, promotion, false);
-        DiagnosticLog.d(TAG, "effect extras fx=" + spec.fx() + " palette=" + spec.palette()
+        String nextFx = spec.fx();
+        String nextGlow = NotificationEffect.encodeGlow(spec.palette(), spec.lights());
+        DiagnosticLog.d(TAG, "effect extras fx=" + nextFx + " palette=" + spec.palette()
                 + " lights=" + spec.lights() + " important=" + important
                 + " promotion=" + promotion + " modelFx=" + modelFx + " modelGlow=" + modelGlow);
+        String previousFx = extras.getString(NotificationEffect.EXTRA_FX);
+        String previousGlow = extras.getString(NotificationEffect.EXTRA_GLOW);
+        if (!NotificationEffect.effectChanged(previousFx, previousGlow, nextFx, nextGlow)) {
+            return false;
+        }
         long now = SystemClock.elapsedRealtime();
-        extras.putString(NotificationEffect.EXTRA_FX, spec.fx());
-        extras.putString(NotificationEffect.EXTRA_GLOW,
-                NotificationEffect.encodeGlow(spec.palette(), spec.lights()));
+        extras.putString(NotificationEffect.EXTRA_FX, nextFx);
+        extras.putString(NotificationEffect.EXTRA_GLOW, nextGlow);
         extras.putLong(NotificationEffect.EXTRA_FX_ID, now);
         extras.putLong(NotificationEffect.EXTRA_FX_AT, now);
         return true;
@@ -2102,26 +2108,31 @@ final class NotificationSummaries {
                                     sbn.getNotification().getChannelId());
 
                     if (itemClassified && sameContent) {
-                        retriedTransientPromotions.remove(key);
+                        PriorityDecision existingDecision = priorityDecisions.get(key);
+                        boolean duplicateDecision = existingDecision != null
+                                && existingDecision.matches(requested.fingerprint, requested.channelId);
                         boolean promotion = Classifier.CLASS_NOISE.equals(classes.get(index));
-                        priorityDecisions.put(key, new PriorityDecision(
-                                requested.fingerprint,
-                                requested.channelId,
-                                vip, promotion));
                         submittedItems.put(key, requested.fingerprint);
                         attempted.put("s:" + key, GroupSummaryData.fingerprintParts(
                                 new ArrayList<>(List.of(key + ":" + requested.fingerprint))));
-                        boolean important = priorityEnabled && vip && isPriorityEligible(sbn, settings());
-                        boolean changed = PriorityNotification.setMarked(sbn, important);
-                        changed |= PromotionNotification.setMarked(sbn, promotionEnabled && promotion
-                                && PromotionNotification.isCandidate(sbn.getNotification()));
-                        changed |= applyEffectExtras(sbn,
-                                listAt(fxs, index), listAt(glows, index),
-                                Classifier.CLASS_IMPORTANT.equals(classes.get(index)), promotion);
-                        boolean breakthroughPending = vip && reduceController != null
-                                && reduceController.isPending(key, requested.fingerprint);
-                        if (changed && !breakthroughPending) {
-                            PriorityNotification.notifyUpdated(listeners, notifyPosted, record, sbn);
+                        if (!duplicateDecision) {
+                            retriedTransientPromotions.remove(key);
+                            priorityDecisions.put(key, new PriorityDecision(
+                                    requested.fingerprint,
+                                    requested.channelId,
+                                    vip, promotion));
+                            boolean important = priorityEnabled && vip && isPriorityEligible(sbn, settings());
+                            boolean changed = PriorityNotification.setMarked(sbn, important);
+                            changed |= PromotionNotification.setMarked(sbn, promotionEnabled && promotion
+                                    && PromotionNotification.isCandidate(sbn.getNotification()));
+                            changed |= applyEffectExtras(sbn,
+                                    listAt(fxs, index), listAt(glows, index),
+                                    Classifier.CLASS_IMPORTANT.equals(classes.get(index)), promotion);
+                            boolean breakthroughPending = vip && reduceController != null
+                                    && reduceController.isPending(key, requested.fingerprint);
+                            if (changed && !breakthroughPending) {
+                                PriorityNotification.notifyUpdated(listeners, notifyPosted, record, sbn);
+                            }
                         }
                     } else if (transientFailure && sameContent) {
                         long postTime = requested.sbn.getPostTime();

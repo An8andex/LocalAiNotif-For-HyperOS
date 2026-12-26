@@ -780,6 +780,11 @@ final class SystemUiReduceInterruptions {
                         alertViewBoundListener = chain.getThisObject();
                         Object entry = chain.getArg(0);
                         StatusBarNotification sbn = entrySbn(entry);
+                        // Module-initiated refreshes only update the card; never replay the
+                        // native alert sound / screen wake for the same notification.
+                        if (PriorityNotification.isSilentUpdate(sbn)) {
+                            return null;
+                        }
                         if (reduceActive && sbn != null) {
                             long seq = ReduceInterruptions.alertSeq(sbn);
                             if (seq > 0L && ReduceInterruptions.isBreakthrough(sbn)) {
@@ -817,6 +822,11 @@ final class SystemUiReduceInterruptions {
                 module.hook(onEntryUpdated).intercept(chain -> {
                     Object entry = chain.getArg(0);
                     StatusBarNotification sbn = entrySbn(entry);
+                    if (!disposed && PriorityNotification.isSilentUpdate(sbn)) {
+                        // Skip only HeadsUpCoordinator's own scheduling; other collection
+                        // listeners still receive the update so app updates stay intact.
+                        return null;
+                    }
                     if (disposed || !reduceActive || sbn == null) {
                         return chain.proceed();
                     }

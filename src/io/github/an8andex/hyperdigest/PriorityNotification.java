@@ -9,6 +9,8 @@ import java.lang.reflect.Method;
 final class PriorityNotification {
     static final String EXTRA_PRIORITY = "localai.priority";
     static final String EXTRA_GROUP_SUMMARY = "localai.priority_group_summary";
+    /** Transient marker set only for the parcel of a module-initiated update refresh. */
+    static final String EXTRA_SILENT_UPDATE = "localai.silent_update";
     static final int SUMMARY_ID = 0x4c414e03;
     private static final String GROUP_NAME = "io.github.internetbugs.localainotif.priority";
     static final String CLASS_LIST = "localai_class_list";
@@ -25,6 +27,12 @@ final class PriorityNotification {
     static boolean isMarked(StatusBarNotification sbn) {
         return sbn != null && sbn.getNotification().extras != null
                 && sbn.getNotification().extras.getBoolean(EXTRA_PRIORITY);
+    }
+
+    static boolean isSilentUpdate(StatusBarNotification sbn) {
+        return sbn != null && sbn.getNotification() != null
+                && sbn.getNotification().extras != null
+                && sbn.getNotification().extras.getBoolean(EXTRA_SILENT_UPDATE, false);
     }
 
     static boolean isGroupSummary(StatusBarNotification sbn) {
@@ -85,12 +93,26 @@ final class PriorityNotification {
 
     static void notifyUpdated(Object listeners, Method notifyPosted, Object record, StatusBarNotification sbn)
             throws ReflectiveOperationException {
-        sbn.getNotification().flags |= Notification.FLAG_ONLY_ALERT_ONCE;
+        Notification notification = sbn.getNotification();
+        notification.flags |= Notification.FLAG_ONLY_ALERT_ONCE;
+        Bundle extras = notification.extras;
+        boolean createdExtras = false;
+        if (extras == null) {
+            extras = new Bundle();
+            notification.extras = extras;
+            createdExtras = true;
+        }
+        // HyperOS SystemUI still plays the alert sound for listener refreshes even with
+        // FLAG_ONLY_ALERT_ONCE. Mark only this parcel so SystemUI can skip alert/headsup
+        // for module-initiated updates, then restore the live notification object.
+        extras.putBoolean(EXTRA_SILENT_UPDATE, true);
         Object previous = publishingRecord.get();
         publishingRecord.set(record);
         try {
             notifyPosted.invoke(listeners, record, record);
         } finally {
+            extras.remove(EXTRA_SILENT_UPDATE);
+            if (createdExtras && extras.isEmpty()) notification.extras = null;
             if (previous == null) publishingRecord.remove();
             else publishingRecord.set(previous);
         }

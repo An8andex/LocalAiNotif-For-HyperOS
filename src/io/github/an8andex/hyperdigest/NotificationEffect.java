@@ -100,6 +100,12 @@ final class NotificationEffect {
         return palette + "-" + lights;
     }
 
+    /** True when writing the resolved effect would change the extras already on the card. */
+    static boolean effectChanged(String previousFx, String previousGlow, String nextFx, String nextGlow) {
+        return !java.util.Objects.equals(previousFx, nextFx)
+                || !java.util.Objects.equals(previousGlow, nextGlow);
+    }
+
     static long seedFor(String key, long postTime, String fx, String palette, int lights) {
         long h = 0xcbf29ce484222325L;
         String input = (key == null ? "" : key) + "@" + postTime + "#" + fx + "/" + palette + "/" + lights;
