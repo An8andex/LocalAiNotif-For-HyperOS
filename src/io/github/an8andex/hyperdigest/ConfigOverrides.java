@@ -9,7 +9,7 @@ final class ConfigOverrides {
     private final Map<String, Long> tokens = new HashMap<>();
 
     /** Returns true when this mirror became the active value for the key. */
-    boolean apply(String key, boolean value, long token) {
+    synchronized boolean apply(String key, boolean value, long token) {
         Long current = tokens.get(key);
         if (current != null && current > token) return false;
         values.put(key, value);
@@ -18,7 +18,7 @@ final class ConfigOverrides {
     }
 
     /** Returns true when the mirrored value was released; a newer mirror wins. */
-    boolean release(String key, long token) {
+    synchronized boolean release(String key, long token) {
         Long current = tokens.get(key);
         if (current == null || current != token) return false;
         tokens.remove(key);
@@ -26,15 +26,15 @@ final class ConfigOverrides {
         return true;
     }
 
-    boolean has(String key) {
+    synchronized boolean has(String key) {
         return values.containsKey(key);
     }
 
-    Boolean get(String key) {
+    synchronized Boolean get(String key) {
         return values.get(key);
     }
 
-    Map<String, Boolean> snapshot() {
+    synchronized Map<String, Boolean> snapshot() {
         return new HashMap<>(values);
     }
 }

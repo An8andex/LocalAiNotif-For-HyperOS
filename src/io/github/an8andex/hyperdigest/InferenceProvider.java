@@ -1846,6 +1846,11 @@ public final class InferenceProvider extends ContentProvider {
                 : userPrompt.replace(NO_THINK, "");
     }
 
+    /** Classifier JSON never echoes input text, so dropped placeholders there are not damage. */
+    static boolean preservePlaceholdersFor(String requestId) {
+        return requestId == null || !requestId.endsWith("-classify");
+    }
+
     private record ApiRequest(SummaryApiClient.Settings settings, String encryptedKey, long revision) {
         boolean hasEndpoint() {
             if (settings.model.isBlank()) return false;
@@ -1906,7 +1911,7 @@ public final class InferenceProvider extends ContentProvider {
                     String customPrompt = request.settings().prompt.trim();
                     SummaryApiClient.Settings tuned = request.settings().withMaxTokens(
                             Math.max(request.settings().maxTokens, maxTokens));
-                    boolean preserveTokens = !requestId.endsWith("-classify");
+                    boolean preserveTokens = preservePlaceholdersFor(requestId);
                     return SummaryApiClient.summarize(tuned, key,
                             customPrompt.isEmpty() ? systemPrompt : customPrompt, stripNoThink(userPrompt),
                             preserveTokens);

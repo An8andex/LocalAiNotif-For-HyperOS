@@ -147,8 +147,12 @@ final class PrivacyMask {
      *        as damage; structured responses that never echo input text (classification) pass false.
      */
     RestoreResult restore(String answer, boolean requireAllTokens) {
-        if (!enabled || tokenToValue.isEmpty() || answer == null || answer.isEmpty()) {
+        if (!enabled || tokenToValue.isEmpty()) {
             return new RestoreResult(answer == null ? "" : answer, false);
+        }
+        if (answer == null || answer.isEmpty()) {
+            // A blank answer is the worst case of a dropped placeholder.
+            return new RestoreResult("", requireAllTokens);
         }
         String source = original.toString();
         List<String> tokens = new ArrayList<>(tokenToValue.keySet());
@@ -161,8 +165,6 @@ final class PrivacyMask {
             int start = shape.start();
             int end = shape.end();
             if (start < cursor) continue;
-            String raw = shape.group();
-            // Trim harmless sentence spacing around the shape before exact matching.
             int tokenStart = start;
             int tokenEnd = end;
             while (tokenStart < tokenEnd && answer.charAt(tokenStart) == ' ') tokenStart++;
@@ -183,9 +185,7 @@ final class PrivacyMask {
                 cursor = tokenEnd;
                 continue;
             }
-            // Any other HD-prefixed token-like run is either a damaged placeholder or an unmapped
-            // identifier; retrying is safer than showing it or leaking it as a token.
-            corrupted = true;
+            if (looksLikeDamagedToken(candidate, tokens)) corrupted = true;
             out.append(answer, cursor, tokenEnd);
             cursor = tokenEnd;
         }
@@ -199,6 +199,58 @@ final class PrivacyMask {
             }
         }
         return new RestoreResult(out.toString(), corrupted);
+    }
+
+    private static boolean looksLikeDamagedToken(String candidate, List<String> tokens) {
+        String normalized = normalize(candidate);
+        // Exact 8-char token shape (case/separator variant after normalization), or a
+        // separator/hyphen/spacing variant that still has the token character count.
+        if (normalized.length() == TOKEN_LENGTH && normalized.startsWith(TOKEN_PREFIX)
+                && allTokenChars(normalized)) {
+            return true;
+        }
+        // A copy of the token with one changed/repeated/dropped character (e.g. HDXXXXXX, HDZZZZZZ).
+        String upper = candidate.toUpperCase(Locale.ROOT);
+        for (String token : tokens) {
+            if (upper.length() == TOKEN_LENGTH && upper.startsWith(TOKEN_PREFIX)
+                    && sharedPrefixLength(upper, token) >= 5) {
+                return true;
+            }
+            if (upper.length() == TOKEN_LENGTH && upper.startsWith("HD")
+                    && levenshteinAtMost(upper, token, 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int sharedPrefixLength(String a, String b) {
+        int limit = Math.min(a.length(), b.length());
+        int i = 0;
+        while (i < limit && a.charAt(i) == b.charAt(i)) i++;
+        return i;
+    }
+
+    private static boolean levenshteinAtMost(String a, String b, int limit) {
+        if (Math.abs(a.length() - b.length()) > limit) return false;
+        int[] previous = new int[b.length() + 1];
+        int[] current = new int[b.length() + 1];
+        for (int j = 0; j <= b.length(); j++) previous[j] = j;
+        for (int i = 1; i <= a.length(); i++) {
+            current[0] = i;
+            int rowMin = current[0];
+            for (int j = 1; j <= b.length(); j++) {
+                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                current[j] = Math.min(Math.min(current[j - 1] + 1, previous[j] + 1),
+                        previous[j - 1] + cost);
+                rowMin = Math.min(rowMin, current[j]);
+            }
+            if (rowMin > limit) return false;
+            int[] swap = previous;
+            previous = current;
+            current = swap;
+        }
+        return previous[b.length()] <= limit;
     }
 
     private static int indexOf(List<String> tokens, String token) {

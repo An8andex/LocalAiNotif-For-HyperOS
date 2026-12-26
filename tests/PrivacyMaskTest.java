@@ -14,6 +14,9 @@ final class PrivacyMaskTest {
         strictRestoreRejectsWrongCaseAndSeparator();
         formattedAndNonLuhnValues();
         classifierOmissionDoesNotFailWhileMangledDoes();
+        sourceLeadingTokenIsNotMistakenForGenerated();
+        emptyAnswerIsDamagedAndRetried();
+        ordinaryHdWordsAreNotDamaged();
         retriesOnCorruptedPlaceholderAndGivesUpAfterThreeRetries();
         maskAndCallAppendsInstructionOnlyWhenNeeded();
         System.out.println("PrivacyMaskTest passed");
@@ -39,9 +42,9 @@ final class PrivacyMaskTest {
         PrivacyMask mask = new PrivacyMask(true, new Random(7));
         String source = "验证码是6633，请记住验证码6633";
         String masked = mask.mask(source);
-        int code = masked.indexOf("HD");
-        String token = masked.substring(code, code + 8);
-        require(masked.lastIndexOf(token) > code, "same value shares one token");
+        String token = tokenIn(masked);
+        require(masked.indexOf(token) >= 0 && masked.lastIndexOf(token) > masked.indexOf(token),
+                "same value shares one token");
         require(mask.maskedValueCount() == 1, "repeated value uses one token");
         PrivacyMask.RestoreResult result = mask.restore("验证码是" + token + " " + token);
         require("验证码是6633 6633".equals(result.text) && !result.corrupted, "shared token restores");
@@ -127,6 +130,49 @@ final class PrivacyMaskTest {
                 "hyphenated token is not treated as an exact placeholder");
     }
 
+    private static void emptyAnswerIsDamagedAndRetried() throws Exception {
+        PrivacyMask mask = new PrivacyMask(true, new Random(47));
+        String source = "验证码是6633";
+        PrivacyMask.RestoreResult blank = mask.restore("");
+        // No token masked yet on this fresh instance, so use a masked instance.
+        require(!blank.corrupted, "nothing to require before masking");
+        String masked = mask.mask(source);
+        PrivacyMask.RestoreResult empty = mask.restore("");
+        require(empty.corrupted, "empty response counts as a dropped placeholder");
+        AtomicInteger calls = new AtomicInteger();
+        String out = PrivacyMask.maskAndCall(mask, "sys", source, (system, user) -> {
+            if (calls.incrementAndGet() == 1) return "";
+            return "验证码是" + tokenIn(user);
+        });
+        require(calls.get() == 2 && "验证码是6633".equals(out), "empty response triggers retry");
+    }
+
+    private static void ordinaryHdWordsAreNotDamaged() {
+        PrivacyMask mask = new PrivacyMask(true, new Random(53));
+        String masked = mask.mask("验证码是6633");
+        String token = tokenIn(masked);
+        PrivacyMask.RestoreResult hdr = mask.restore("验证码是" + token + "，另有 HDR 视频");
+        require(!hdr.corrupted, "ordinary HDR word is not token damage");
+        PrivacyMask.RestoreResult hd2 = mask.restore("验证码是" + token + "，另有 HD2 视频");
+        require(!hd2.corrupted, "HD2 is not token damage");
+        PrivacyMask.RestoreResult normal = mask.restore("验证码是" + token + "，HD 视频");
+        require(!normal.corrupted, "HD word is not token damage");
+        PrivacyMask.RestoreResult damaged = mask.restore("验证码是" + token.substring(0, 5) + "ZZZ");
+        require(damaged.corrupted, "near-miss token still counts as damage");
+    }
+
+    private static void sourceLeadingTokenIsNotMistakenForGenerated() {
+        PrivacyMask mask = new PrivacyMask(true, new Random(59));
+        String source = "订单 HDABC234 的验证码是6633";
+        String masked = mask.mask(source);
+        PrivacyMask.RestoreResult ok = mask.restore(masked);
+        require(!ok.corrupted && source.equals(ok.text), "masked source restores exactly");
+        String generated = masked.substring(masked.lastIndexOf("HD"));
+        String token = generated.substring(0, PrivacyMask.TOKEN_LENGTH);
+        require(masked.contains("HDABC234") && !token.equals("HDABC234"),
+                "generated token is distinct from source literal");
+    }
+
     private static void classifierOmissionDoesNotFailWhileMangledDoes() throws Exception {
         PrivacyMask mask = new PrivacyMask(true, new Random(41));
         String source = "验证码是6633";
@@ -145,6 +191,10 @@ final class PrivacyMaskTest {
                 });
         require(failed.isEmpty() && mangledCalls.get() == PrivacyMask.MAX_RETRIES + 1,
                 "mangled placeholder in classifier response still retries then fails closed");
+        require(!InferenceProvider.preservePlaceholdersFor("req-classify")
+                && InferenceProvider.preservePlaceholdersFor("req-summary-0")
+                && InferenceProvider.preservePlaceholdersFor(null),
+                "classifier request id opts out of placeholder echo requirement");
     }
 
     private static void formattedAndNonLuhnValues() {
