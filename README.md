@@ -13,9 +13,19 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 - 仓库：[An8andex/LocalAiNotif-For-HyperOS](https://github.com/An8andex/LocalAiNotif-For-HyperOS)
 - 协议：GPL-3.0（沿用上游）
 
-这个分支保留 HyperOS 通知中心的分组摘要和单条长通知概括。默认使用端侧 MNN，兼容的玄戒设备与小米 18 系列可选小米系统模型（MiMo 或 F1）。Fork 增加了 OpenAI 兼容的第三方 API、自定义提示词、真实通知自检，以及融合小爱流光与星云极光的卡片描边。详细的上游功能、硬件支持和测试数据见文末原版说明。
+这个分支保留 HyperOS 通知中心的分组摘要、单条长通知概括、重要通知专区、推广收纳与「减少干扰」模式。默认使用端侧 MNN，兼容的玄戒设备与小米 18 系列可选小米系统模型（MiMo 或 F1），也可切换到 OpenAI 兼容的第三方 API。Fork 增加了第三方 API 与自定义提示词、真实通知自检、融合小爱流光与星云极光的卡片描边，并在 2.8.5 中加入 AI 自适应光效、消息汇总（Beta，含近 3 天历史汇总）与空闲时段批处理（Beta）。详细的上游功能、硬件支持和测试数据见文末原版说明。
 
-![分组摘要、长通知概括与重要通知专区示意](docs/images/demo-summary-priority.png)
+2.8.5 宣传图：封面、功能速览、AI 自适应光效，以及消息汇总与空闲时段批处理（Beta）。
+
+<p align="center">
+  <img src="docs/images/promo/cover.png" alt="HyperDigest 2.8.5 — 让通知，自己变成摘要" width="360">
+</p>
+
+<p align="center">
+  <img src="docs/images/promo/features.png" alt="功能速览：AI 通知摘要、重要通知专区、本地模型、AI 自适应光效、空闲时段批处理、消息汇总" width="215">
+  <img src="docs/images/promo/glow-effects.png" alt="AI 自适应光效：alert / soft / sweep / pulse / calm" width="215">
+  <img src="docs/images/promo/digest-beta.png" alt="消息汇总 Beta 与空闲时段批处理 Beta" width="215">
+</p>
 
 ## 下载与安装
 

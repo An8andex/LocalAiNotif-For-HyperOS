@@ -13,9 +13,19 @@ On-device AI notification digest module for HyperOS. Maintained as a fork of the
 - Repository: [An8andex/LocalAiNotif-For-HyperOS](https://github.com/An8andex/LocalAiNotif-For-HyperOS)
 - License: GPL-3.0 (inherited from upstream)
 
-This fork keeps HyperOS group summaries and single-notification recaps. It defaults to on-device MNN and can switch to the Xiaomi system model (MiMo or F1) on compatible XRING and Xiaomi 18 series devices. The fork adds an OpenAI-compatible third-party API, custom prompts, a real notification self-test, and fused XiaoAi glow / Nebula aurora card rims. See the original upstream section below for detailed upstream features, hardware support, and benchmark data.
+This fork keeps HyperOS group summaries, single-notification recaps, the Priority section, promotion filtering, and Reduce Interruptions mode. It defaults to on-device MNN, can switch to the Xiaomi system model (MiMo or F1) on compatible XRING and Xiaomi 18 series devices, and also supports OpenAI-compatible third-party APIs. The fork adds third-party API support and custom prompts, a real notification self-test, fused XiaoAi glow / Nebula aurora card rims, and in 2.8.5 adds AI adaptive glow effects, Digest (Beta, with a last-3-days history view), and Idle-time batching (Beta). See the original upstream section below for detailed upstream features, hardware support, and benchmark data.
 
-![AI summary, AI recap, and Priority notifications preview](docs/images/demo-summary-priority.png)
+2.8.5 promo images: cover, feature overview, AI adaptive glow effects, and Digest with Idle-time batching (Beta).
+
+<p align="center">
+  <img src="docs/images/promo/cover.png" alt="HyperDigest 2.8.5 — let notifications summarize themselves" width="360">
+</p>
+
+<p align="center">
+  <img src="docs/images/promo/features.png" alt="Feature overview: AI summary, Priority section, local models, AI adaptive glow, idle-time batching, Digest" width="215">
+  <img src="docs/images/promo/glow-effects.png" alt="AI adaptive glow effects: alert / soft / sweep / pulse / calm" width="215">
+  <img src="docs/images/promo/digest-beta.png" alt="Digest Beta and Idle-time batching Beta" width="215">
+</p>
 
 ## Download and Installation
 
