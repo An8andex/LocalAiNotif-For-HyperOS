@@ -13,7 +13,6 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
 import java.security.KeyStore;
-import java.util.regex.Pattern;
 
 /** Bounded OpenAI-compatible chat-completions client. Never logs request or credential data. */
 final class SummaryApiClient {
@@ -23,9 +22,6 @@ final class SummaryApiClient {
     private static final int MAX_RESPONSE_BYTES = 32 * 1024;
     private static final int CONNECT_TIMEOUT_MS = 5_000;
     private static final int READ_TIMEOUT_MS = 12_000;
-    private static final Pattern OTP = Pattern.compile(
-            "(?i)(验证码|安全码|动态码|动态密码|一次性密码|verification\\s+code|security\\s+code|otp)"
-                    + "\\s*(?:为|是|:|：|#|is\\b)?\\s*[A-Za-z0-9-]{3,16}");
 
     static final class Settings {
         final String url, model, prompt;
@@ -70,12 +66,6 @@ final class SummaryApiClient {
         URI b = URI.create(second);
         return a.getHost() != null && a.getHost().equalsIgnoreCase(b.getHost())
                 && (a.getPort() < 0 ? 443 : a.getPort()) == (b.getPort() < 0 ? 443 : b.getPort());
-    }
-
-    static String sanitizeNotification(String text) {
-        if (text == null) return "";
-        String sanitized = OTP.matcher(text).replaceAll("$1[已隐藏]");
-        return sanitized.length() > 6000 ? LlmEngine.clip(sanitized, 6000) : sanitized;
     }
 
     static String summarize(Settings settings, String apiKey, String systemPrompt,

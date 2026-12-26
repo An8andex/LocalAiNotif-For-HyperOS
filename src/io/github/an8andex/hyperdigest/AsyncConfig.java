@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 /** State is owned by the handler; only the provider query runs on the executor. */
@@ -30,7 +31,7 @@ final class AsyncConfig implements Supplier<Bundle> {
     /** Locally mirrored values that win over provider snapshots until their sync is acknowledged. */
     private final Map<String, Boolean> localOverrides = new HashMap<>();
     private final Map<String, Long> overrideTokens = new HashMap<>();
-    private long nextOverrideToken;
+    private final AtomicLong nextOverrideToken = new AtomicLong();
 
     AsyncConfig(Handler handler, Executor executor, Supplier<Bundle> query, Runnable updated) {
         this.handler = handler;
@@ -52,13 +53,11 @@ final class AsyncConfig implements Supplier<Bundle> {
      * Updates an entry in the handler-owned snapshot when system_server mirrors state locally.
      * The value also overrides provider snapshots (including queries already in flight) until the
      * returned callback runs; call it from any thread once the provider write has been attempted.
+     * All snapshot and override bookkeeping is marshalled to the handler thread.
      */
     Runnable putBooleanLocal(String key, boolean value) {
-        long token = ++nextOverrideToken;
-        cached.putBoolean(key, value);
-        localOverrides.put(key, value);
-        overrideTokens.put(key, token);
-        return () -> handler.post(() -> {
+        long token = nextOverrideToken.incrementAndGet();
+        Runnable release = () -> handler.post(() -> {
             Long current = overrideTokens.get(key);
             if (current == null || current != token) return;
             overrideTokens.remove(key);
@@ -66,6 +65,16 @@ final class AsyncConfig implements Supplier<Bundle> {
             // Any query already in flight may have read the provider before our sync committed.
             if (loading) dirty = true;
         });
+        handler.post(() -> {
+            Long current = overrideTokens.get(key);
+            if (current != null && current > token) return;
+            Bundle next = new Bundle(cached);
+            next.putBoolean(key, value);
+            cached = next;
+            localOverrides.put(key, value);
+            overrideTokens.put(key, token);
+        });
+        return release;
     }
 
     private volatile boolean disposed;

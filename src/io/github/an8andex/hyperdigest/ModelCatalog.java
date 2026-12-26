@@ -167,8 +167,25 @@ final class ModelCatalog {
             )
     );
 
+    // Immutable source commits (pinned 2026-12-26). Never fall back to mutable branches.
     private static final String MODELSCOPE_2B_REVISION = "607d5f78a6f34edebf27c2e60ca726ff77341ae7";
+    private static final String MODELSCOPE_4B_REVISION = "328bc6b222992b82b2ebd926f776b1b6769c2dc1";
+    private static final String MODELSCOPE_08B_REVISION = "594e8d3c5dcdd8ae7ff488a3ba5920c503721fe6";
     private static final String HF_2B_REVISION = "77cc78a9ec864f0a7067a4458c181a9c7c0f0378";
+    private static final String HF_4B_REVISION = "483e9068f1037120720216f3af250ce769a9e02e";
+    private static final String HF_08B_REVISION = "3208b55b2e3c948016c9d380a697be881a1f12f8";
+
+    static String modelScopeRevision(ModelSpec spec) {
+        if ("qwen3-4b-instruct-2507".equals(spec.id)) return MODELSCOPE_4B_REVISION;
+        if ("qwen3.5-0.8b".equals(spec.id)) return MODELSCOPE_08B_REVISION;
+        return MODELSCOPE_2B_REVISION;
+    }
+
+    static String huggingFaceRevision(ModelSpec spec) {
+        if ("qwen3-4b-instruct-2507".equals(spec.id)) return HF_4B_REVISION;
+        if ("qwen3.5-0.8b".equals(spec.id)) return HF_08B_REVISION;
+        return HF_2B_REVISION;
+    }
 
     private ModelCatalog() {}
 
@@ -363,19 +380,19 @@ final class ModelCatalog {
 
     static String modelScopeTreeUrl(ModelSpec spec) {
         return "https://www.modelscope.cn/api/v1/models/" + spec.modelScopeRepo
-                + "/repo/files?Revision=" + (spec == RECOMMENDED ? MODELSCOPE_2B_REVISION : "master") + "&Recursive=true";
+                + "/repo/files?Revision=" + modelScopeRevision(spec) + "&Recursive=true";
     }
 
     static String modelScopeFileUrl(ModelSpec spec, String relPath) {
         return "https://www.modelscope.cn/api/v1/models/" + spec.modelScopeRepo
-                + "/repo?FilePath=" + urlEncodeQuery(relPath) + "&Revision=" + (spec == RECOMMENDED ? MODELSCOPE_2B_REVISION : "master");
+                + "/repo?FilePath=" + urlEncodeQuery(relPath) + "&Revision=" + modelScopeRevision(spec);
     }
 
     static String huggingFaceTreeUrl(String source, ModelSpec spec, String subDir) {
         String host = Config.DOWNLOAD_SOURCE_HF_MIRROR.equals(source)
                 ? "hf-mirror.com"
                 : "huggingface.co";
-        String base = "https://" + host + "/api/models/" + spec.huggingFaceRepo + "/tree/" + (spec == RECOMMENDED ? HF_2B_REVISION : "main");
+        String base = "https://" + host + "/api/models/" + spec.huggingFaceRepo + "/tree/" + huggingFaceRevision(spec);
         if (subDir == null || subDir.isEmpty()) {
             return base;
         }
@@ -387,7 +404,7 @@ final class ModelCatalog {
                 ? "hf-mirror.com"
                 : "huggingface.co";
         return "https://" + host + "/" + spec.huggingFaceRepo
-                + "/resolve/" + (spec == RECOMMENDED ? HF_2B_REVISION : "main") + "/" + encodePathSegments(relPath);
+                + "/resolve/" + huggingFaceRevision(spec) + "/" + encodePathSegments(relPath);
     }
 
     static String formatBytes(long bytes) {

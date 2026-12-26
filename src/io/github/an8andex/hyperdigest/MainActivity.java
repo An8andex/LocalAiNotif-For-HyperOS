@@ -399,7 +399,7 @@ public final class MainActivity extends Activity {
     private void showUpdatePrompt(ReleaseUpdate update, String installed, String channel) {
         if (update == null || isFinishing() || isDestroyed()) return;
         if (mUpdatePromptDialog != null && mUpdatePromptDialog.isShowing()) return;
-        boolean downloadable = update.downloadUrl != null;
+        boolean downloadable = update.isDownloadable();
         StringBuilder message = new StringBuilder();
         message.append(Messages.UPDATE_CHANNEL_USED.format(channelLabel(channel))).append('\n');
         message.append(downloadable

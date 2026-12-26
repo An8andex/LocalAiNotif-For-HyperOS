@@ -84,10 +84,16 @@ final class ReleaseUpdate {
     }
 
     static String normalizeSha256(String raw) {
-        if (raw == null) return "";
-        String value = raw.trim().toLowerCase(java.util.Locale.ROOT);
-        if (value.startsWith("sha256:")) value = value.substring("sha256:".length());
-        return value.matches("[0-9a-f]{64}") ? value : "";
+        return Digests.normalizeSha256(raw);
+    }
+
+    /** Downloads are allowed only when both an APK URL and a verified SHA-256 digest are present. */
+    boolean isDownloadable() {
+        return isDownloadable(downloadUrl, sha256, apkName);
+    }
+
+    static boolean isDownloadable(String downloadUrl, String sha256, String apkName) {
+        return downloadUrl != null && apkName != null && !normalizeSha256(sha256).isEmpty();
     }
 
     static ReleaseUpdate check(String installedVersion) throws IOException, JSONException {
@@ -750,6 +756,12 @@ final class ReleaseUpdate {
     enum DownloadState { QUEUED, IN_PROGRESS, ALREADY_DOWNLOADED, INTEGRITY_FAILED }
 
     static synchronized DownloadState download(Context context, ReleaseUpdate update) throws IOException {
+        if (update.downloadUrl == null || update.apkName == null) {
+            throw new IOException("No APK download available");
+        }
+        if (update.sha256.isEmpty()) {
+            throw new IOException("Missing SHA-256 digest for update");
+        }
         DownloadManager manager = context.getSystemService(DownloadManager.class);
         if (manager == null) throw new IOException("Download manager unavailable");
         DownloadManager.Query query = new DownloadManager.Query().setFilterByStatus(
@@ -784,23 +796,30 @@ final class ReleaseUpdate {
     }
 
     boolean verifyDownloadedFile(DownloadManager manager, long downloadId) {
-        if (sha256.isEmpty()) return true;
+        if (sha256.isEmpty()) return false;
         try (ParcelFileDescriptor descriptor = manager.openDownloadedFile(downloadId)) {
             if (descriptor == null) return false;
-            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
             try (java.io.FileInputStream in = new java.io.FileInputStream(descriptor.getFileDescriptor())) {
-                byte[] buffer = new byte[64 * 1024];
-                int read;
-                while ((read = in.read(buffer)) != -1) {
-                    digest.update(buffer, 0, read);
-                }
+                return verifySha256(in);
             }
-            StringBuilder hex = new StringBuilder(64);
-            for (byte b : digest.digest()) hex.append(String.format(java.util.Locale.ROOT, "%02x", b));
-            return hex.toString().equals(sha256);
         } catch (Exception failure) {
             DiagnosticLog.w(TAG, "Could not verify downloaded update", failure);
             return false;
         }
+    }
+
+    /** Pure digest check: fails closed when no expected digest is present. */
+    static boolean verifySha256(InputStream content, String expectedSha256) {
+        String expected = normalizeSha256(expectedSha256);
+        if (expected.isEmpty()) return false;
+        try {
+            return expected.equals(Digests.sha256Hex(content));
+        } catch (Exception failure) {
+            return false;
+        }
+    }
+
+    private boolean verifySha256(InputStream content) throws IOException {
+        return verifySha256(content, sha256);
     }
 }

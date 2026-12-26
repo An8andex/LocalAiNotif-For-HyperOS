@@ -257,13 +257,17 @@ final class GroupSummaryData {
     }
 
     static String groupFingerprint(List<String> items, StatusBarNotification first) {
-        if (items.size() >= 2 && isMiLinkRelay(first)) items.add(PriorityNotification.groupKey(first));
-        return fingerprintParts(items);
+        List<String> copy = new ArrayList<>(items);
+        if (copy.size() >= 2 && isMiLinkRelay(first)) {
+            copy.add(PriorityNotification.groupKey(first));
+        }
+        return fingerprintParts(copy);
     }
 
     static String fingerprintParts(List<String> items) {
-        Collections.sort(items);
-        return digest(items);
+        List<String> sorted = new ArrayList<>(items);
+        Collections.sort(sorted);
+        return digest(sorted);
     }
 
     private static String digest(List<String> values) {

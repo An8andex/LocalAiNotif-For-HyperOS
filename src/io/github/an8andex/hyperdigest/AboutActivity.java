@@ -818,7 +818,7 @@ public final class AboutActivity extends Activity {
         if (mUpdateDialog != null && mUpdateDialog.isShowing()) {
             mUpdateDialog.dismiss();
         }
-        boolean downloadable = update.downloadUrl != null;
+        boolean downloadable = update.isDownloadable();
         String releaseUrl = REPO_URL + "/releases/tag/" + update.tag;
         List<ReleaseUpdate.NoteBlock> blocks = ReleaseUpdate.parseNotes(update.notes);
 

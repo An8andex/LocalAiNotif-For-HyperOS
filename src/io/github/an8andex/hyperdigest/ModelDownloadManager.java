@@ -15,14 +15,12 @@ import org.json.JSONObject;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -109,12 +107,29 @@ final class ModelDownloadManager {
     private static final class RemoteFile {
         final String path;
         final long size;
+        /** Verified lower-case SHA-256 of the file, or empty when the source omits/invalidates it. */
         final String sha256;
+        /** Verified lower-case git blob SHA-1 (Hugging Face non-LFS files), or empty. */
+        final String gitSha1;
 
-        RemoteFile(String path, long size, String sha256) {
+        RemoteFile(String path, long size, String sha256, String gitSha1) {
             this.path = path;
             this.size = size;
-            this.sha256 = sha256 == null ? "" : sha256.trim().toLowerCase(Locale.ROOT);
+            this.sha256 = Digests.normalizeSha256(sha256);
+            this.gitSha1 = this.sha256.isEmpty() ? Digests.normalizeGitBlobSha1(gitSha1) : "";
+        }
+
+        RemoteFile(String path, long size, String sha256) {
+            this(path, size, sha256, "");
+        }
+
+        boolean hasDigest() {
+            return !sha256.isEmpty() || !gitSha1.isEmpty();
+        }
+
+        boolean matchesDigest(String actualSha256, String actualGitSha1) {
+            if (!sha256.isEmpty()) return sha256.equals(actualSha256);
+            return !gitSha1.isEmpty() && gitSha1.equals(actualGitSha1);
         }
     }
 
@@ -524,12 +539,13 @@ final class ModelDownloadManager {
                 if (!f.isFile() || (rf.size > 0L && f.length() != rf.size)) {
                     throw new DownloadException(Messages.MODEL_INCOMPLETE);
                 }
-                if (!rf.sha256.isEmpty() && rf.sha256.length() == 64) {
-                    String actual = sha256Hex(f);
-                    if (!rf.sha256.equals(actual)) {
-                        f.delete();
-                        throw new DownloadException(Messages.VERIFICATION_FAILED.withArgs(rf.path));
-                    }
+                if (!rf.hasDigest()) {
+                    f.delete();
+                    throw new DownloadException(Messages.VERIFICATION_MISSING.withArgs(rf.path));
+                }
+                if (!matchesDigest(f, rf)) {
+                    f.delete();
+                    throw new DownloadException(Messages.VERIFICATION_FAILED.withArgs(rf.path));
                 }
             }
 
@@ -634,8 +650,13 @@ final class ModelDownloadManager {
             ProgressCallback progressCallback) throws Exception {
         long existing = partFile.isFile() ? partFile.length() : 0L;
         if (rf.size > 0L && existing == rf.size) {
-            progressCallback.onBytes(existing);
-            return existing;
+            // A complete .part is only reusable when its content matches the source digest.
+            if (rf.hasDigest() && matchesDigest(partFile, rf)) {
+                progressCallback.onBytes(existing);
+                return existing;
+            }
+            partFile.delete();
+            existing = 0L;
         }
         if (rf.size > 0L && existing > rf.size) {
             partFile.delete();
@@ -743,7 +764,10 @@ final class ModelDownloadManager {
             if (path.startsWith("./")) path = path.substring(2);
             if (!ModelCatalog.shouldDownloadFile(path)) continue;
             long size = item.optLong("Size", -1L);
-            String sha = item.optString("Sha256", "");
+            String sha = Digests.normalizeSha256(item.optString("Sha256", ""));
+            if (sha.isEmpty()) {
+                throw new DownloadException(Messages.VERIFICATION_MISSING.withArgs(path));
+            }
             result.add(new RemoteFile(path, size, sha));
         }
         return result;
@@ -769,8 +793,12 @@ final class ModelDownloadManager {
             JSONObject lfs = item.optJSONObject("lfs");
             long size = lfs != null ? lfs.optLong("size", item.optLong("size", -1L))
                     : item.optLong("size", -1L);
-            String sha = lfs != null ? lfs.optString("oid", "") : "";
-            out.add(new RemoteFile(path, size, sha));
+            String sha = lfs != null ? Digests.normalizeSha256(lfs.optString("oid", "")) : "";
+            String gitSha1 = lfs == null ? Digests.normalizeGitBlobSha1(item.optString("oid", "")) : "";
+            if (sha.isEmpty() && gitSha1.isEmpty()) {
+                throw new DownloadException(Messages.VERIFICATION_MISSING.withArgs(path));
+            }
+            out.add(new RemoteFile(path, size, sha, gitSha1));
         }
     }
 
@@ -854,22 +882,12 @@ final class ModelDownloadManager {
         }
     }
 
-    private String sha256Hex(File file) throws Exception {
-        MessageDigest md = MessageDigest.getInstance("SHA-256");
-        try (InputStream in = new BufferedInputStream(new FileInputStream(file), 256 * 1024)) {
-            byte[] buf = new byte[256 * 1024];
-            int read;
-            while ((read = in.read(buf)) != -1) {
-                checkInterrupted();
-                md.update(buf, 0, read);
-            }
-        }
-        byte[] digest = md.digest();
-        StringBuilder sb = new StringBuilder(digest.length * 2);
-        for (byte b : digest) {
-            sb.append(String.format(Locale.US, "%02x", b));
-        }
-        return sb.toString();
+    private boolean matchesDigest(File file, RemoteFile rf) throws Exception {
+        String actualSha256 = rf.sha256.isEmpty()
+                ? null : Digests.sha256Hex(file, this::checkInterrupted);
+        String actualGitSha1 = rf.sha256.isEmpty() && !rf.gitSha1.isEmpty()
+                ? Digests.gitBlobSha1Hex(file, this::checkInterrupted) : null;
+        return rf.matchesDigest(actualSha256, actualGitSha1);
     }
 
     private void callResetEngineIfNeeded(File targetDir) {
