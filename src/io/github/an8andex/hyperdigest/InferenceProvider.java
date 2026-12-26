@@ -1906,8 +1906,10 @@ public final class InferenceProvider extends ContentProvider {
                     String customPrompt = request.settings().prompt.trim();
                     SummaryApiClient.Settings tuned = request.settings().withMaxTokens(
                             Math.max(request.settings().maxTokens, maxTokens));
+                    boolean preserveTokens = !requestId.endsWith("-classify");
                     return SummaryApiClient.summarize(tuned, key,
-                            customPrompt.isEmpty() ? systemPrompt : customPrompt, stripNoThink(userPrompt));
+                            customPrompt.isEmpty() ? systemPrompt : customPrompt, stripNoThink(userPrompt),
+                            preserveTokens);
                 } catch (Exception failure) {
                     DiagnosticLog.w(TAG, "Remote generation failed request=" + requestId
                             + " " + failure.getClass().getSimpleName());

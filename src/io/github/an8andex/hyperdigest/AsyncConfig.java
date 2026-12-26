@@ -3,7 +3,6 @@ package io.github.an8andex.hyperdigest;
 import android.os.Bundle;
 import android.os.Handler;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -29,8 +28,7 @@ final class AsyncConfig implements Supplier<Bundle> {
     /** Invoked when a refresh produced no snapshot so the host can start the provider process. */
     private Runnable onFailure = () -> {};
     /** Locally mirrored values that win over provider snapshots until their sync is acknowledged. */
-    private final Map<String, Boolean> localOverrides = new HashMap<>();
-    private final Map<String, Long> overrideTokens = new HashMap<>();
+    private final ConfigOverrides localOverrides = new ConfigOverrides();
     private final AtomicLong nextOverrideToken = new AtomicLong();
 
     AsyncConfig(Handler handler, Executor executor, Supplier<Bundle> query, Runnable updated) {
@@ -57,24 +55,35 @@ final class AsyncConfig implements Supplier<Bundle> {
      */
     Runnable putBooleanLocal(String key, boolean value) {
         long token = nextOverrideToken.incrementAndGet();
-        Runnable release = () -> handler.post(() -> {
-            Long current = overrideTokens.get(key);
-            if (current == null || current != token) return;
-            overrideTokens.remove(key);
-            localOverrides.remove(key);
-            // Any query already in flight may have read the provider before our sync committed.
-            if (loading) dirty = true;
-        });
-        handler.post(() -> {
-            Long current = overrideTokens.get(key);
-            if (current != null && current > token) return;
-            Bundle next = new Bundle(cached);
-            next.putBoolean(key, value);
-            cached = next;
-            localOverrides.put(key, value);
-            overrideTokens.put(key, token);
-        });
-        return release;
+        // Apply the mirror synchronously when already on the handler thread (the provider's normal
+        // path) so callers observe the local value immediately; otherwise queue one ordered task.
+        if (ownsThread()) {
+            applyMirror(key, value, token);
+            return () -> releaseMirror(key, token);
+        }
+        handler.post(() -> applyMirror(key, value, token));
+        return () -> handler.post(() -> releaseMirror(key, token));
+    }
+
+    private boolean ownsThread() {
+        return handler.getLooper() == android.os.Looper.myLooper();
+    }
+
+    private void applyMirror(String key, boolean value, long token) {
+        if (!localOverrides.apply(key, value, token)) return;
+        Bundle next = new Bundle(cached);
+        next.putBoolean(key, value);
+        cached = next;
+    }
+
+    private void releaseMirror(String key, long token) {
+        if (!ownsThread()) {
+            handler.post(() -> releaseMirror(key, token));
+            return;
+        }
+        if (!localOverrides.release(key, token)) return;
+        // Any query already in flight may have read the provider before our sync committed.
+        if (loading) dirty = true;
     }
 
     private volatile boolean disposed;
@@ -119,7 +128,7 @@ final class AsyncConfig implements Supplier<Bundle> {
                     }
                     retryIndex = 0;
                     Bundle next = new Bundle(value);
-                    for (Map.Entry<String, Boolean> local : localOverrides.entrySet()) {
+                    for (Map.Entry<String, Boolean> local : localOverrides.snapshot().entrySet()) {
                         next.putBoolean(local.getKey(), local.getValue());
                     }
                     cached = next;

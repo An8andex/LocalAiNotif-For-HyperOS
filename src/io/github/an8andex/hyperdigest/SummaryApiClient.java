@@ -73,9 +73,14 @@ final class SummaryApiClient {
 
     static String summarize(Settings settings, String apiKey, String systemPrompt,
             String userPrompt) throws Exception {
+        return summarize(settings, apiKey, systemPrompt, userPrompt, true);
+    }
+
+    static String summarize(Settings settings, String apiKey, String systemPrompt,
+            String userPrompt, boolean preserveAllTokens) throws Exception {
         if (apiKey == null || apiKey.isEmpty()) throw new IllegalStateException("API key is not configured");
         PrivacyMask mask = new PrivacyMask(settings.privacyMask);
-        return PrivacyMask.maskAndCall(mask, systemPrompt, userPrompt,
+        return PrivacyMask.maskAndCall(mask, systemPrompt, userPrompt, preserveAllTokens,
                 (maskedSystem, maskedUser) -> summarizeTransport(settings, apiKey, maskedSystem, maskedUser));
     }
 

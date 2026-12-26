@@ -26,12 +26,14 @@ final class PrivacyMask {
     private static final String TOKEN_PREFIX = "HD";
     private static final String TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static final int TOKEN_SUFFIX_LENGTH = 6;
+    static final int TOKEN_LENGTH = TOKEN_PREFIX.length() + TOKEN_SUFFIX_LENGTH;
     private static final SecureRandom SHARED_RANDOM = new SecureRandom();
     private static final String PLACEHOLDER_RULE =
-            "\n原文中以 HD 开头的 8 位大写字母数字占位符代表敏感信息，必须逐字原样保留，"
-            + "不得改写、翻译、拆分、加空格或省略。 Placeholders are 8-character uppercase"
-            + " alphanumeric strings starting with HD; keep them verbatim without rewriting,"
-            + " translating, splitting, spacing out, or omitting them.";
+            "\n原文中形如 HD 加 6 位大写字母数字的 8 位大写占位符代表敏感信息，必须逐字原样保留，"
+            + "不得改写、翻译、拆分、加空格、加连字符、改大小写或省略。 Placeholders are"
+            + " 8-character uppercase alphanumeric strings starting with HD; keep them verbatim"
+            + " without rewriting, translating, splitting, spacing out, hyphenating, changing"
+            + " case, or omitting them.";
 
     private static final Pattern EMAIL = Pattern.compile(
             "(?i)(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}(?![A-Za-z0-9-])");
@@ -40,16 +42,17 @@ final class PrivacyMask {
     private static final Pattern BANK_CARD = Pattern.compile(
             "(?<!\\d)(?:\\d[ -]?){12,18}\\d(?!\\d)");
     private static final Pattern PHONE = Pattern.compile(
-            "(?<!\\d)(?:\\+?86[ -]?)?1[3-9]\\d(?:[ -]?\\d{4}){2}(?!\\d)");
+            "(?<![A-Za-z0-9])(?:\\+?86[ -]?)?1[3-9]\\d(?:[ -]?\\d{4}){2}(?![A-Za-z0-9])");
     /** Placeholder shape plus tolerance for spaces/hyphens or case changes. */
-    private static final Pattern TOKEN_CANDIDATE = Pattern.compile(
-            "(?i)(?<![A-Za-z0-9])HD(?:[ \\t-]?[A-Z0-9]){4,8}(?![A-Za-z0-9])");
+    /** Token-like text; a different shape, separator or letter case is damage and triggers a retry. */
+    private static final Pattern TOKEN_SHAPE = Pattern.compile(
+            "(?i)(?<![A-Za-z0-9])HD(?:[ \t-]?[A-Z0-9]){1,12}(?![A-Za-z0-9])");
 
     private final boolean enabled;
     private final Random random;
     private final Map<String, String> valueToToken = new HashMap<>();
     private final Map<String, String> tokenToValue = new HashMap<>();
-    private String original = "";
+    private final StringBuilder original = new StringBuilder();
 
     PrivacyMask(boolean enabled) {
         this(enabled, SHARED_RANDOM);
@@ -71,7 +74,7 @@ final class PrivacyMask {
     /** Masks one prompt; repeated values across system/user prompts share one token. */
     String mask(String text) {
         if (!enabled || text == null || text.isEmpty()) return text == null ? "" : text;
-        original = original.isEmpty() ? text : original + "\n" + text;
+        original.append('\n').append(text);
         List<Span> spans = new ArrayList<>();
         collect(EMAIL, text, 0, 4, spans, null);
         collect(ID_CARD, text, 0, 3, spans, PrivacyMask::validIdCard);
@@ -112,7 +115,7 @@ final class PrivacyMask {
         do {
             token = newToken();
         } while (tokenToValue.containsKey(token) || containsIgnoreCase(source, token)
-                || containsIgnoreCase(original, token));
+                || containsIgnoreCase(original.toString(), token));
         valueToToken.put(value, token);
         tokenToValue.put(token, value);
         return token;
@@ -136,29 +139,71 @@ final class PrivacyMask {
      * sequence that cannot be mapped survives, so the caller can retry instead of showing garbage.
      */
     RestoreResult restore(String answer) {
+        return restore(answer, true);
+    }
+
+    /**
+     * @param requireAllTokens when true, a masked placeholder missing from the answer is treated
+     *        as damage; structured responses that never echo input text (classification) pass false.
+     */
+    RestoreResult restore(String answer, boolean requireAllTokens) {
         if (!enabled || tokenToValue.isEmpty() || answer == null || answer.isEmpty()) {
             return new RestoreResult(answer == null ? "" : answer, false);
         }
-        Matcher matcher = TOKEN_CANDIDATE.matcher(answer);
+        String source = original.toString();
+        List<String> tokens = new ArrayList<>(tokenToValue.keySet());
+        boolean[] seen = new boolean[tokens.size()];
         StringBuilder out = new StringBuilder(answer.length() + 32);
         int cursor = 0;
         boolean corrupted = false;
-        String normalizedOriginal = normalize(original);
-        while (matcher.find()) {
-            String raw = matcher.group();
-            String key = normalize(raw);
-            String value = tokenToValue.get(key);
-            if (value != null) {
-                out.append(answer, cursor, matcher.start()).append(value);
-                cursor = matcher.end();
-            } else if (normalizedOriginal.contains(key)) {
-                // The source text itself happened to contain an HD-prefixed identifier.
-            } else if (looksDamaged(key)) {
-                corrupted = true;
+        Matcher shape = TOKEN_SHAPE.matcher(answer);
+        while (shape.find()) {
+            int start = shape.start();
+            int end = shape.end();
+            if (start < cursor) continue;
+            String raw = shape.group();
+            // Trim harmless sentence spacing around the shape before exact matching.
+            int tokenStart = start;
+            int tokenEnd = end;
+            while (tokenStart < tokenEnd && answer.charAt(tokenStart) == ' ') tokenStart++;
+            while (tokenEnd > tokenStart && answer.charAt(tokenEnd - 1) == ' ') tokenEnd--;
+            String candidate = answer.substring(tokenStart, tokenEnd);
+            String exactValue = candidate.length() == TOKEN_LENGTH
+                    && candidate.startsWith(TOKEN_PREFIX)
+                    ? tokenToValue.get(candidate) : null;
+            if (exactValue != null) {
+                seen[indexOf(tokens, candidate)] = true;
+                out.append(answer, cursor, tokenStart).append(exactValue);
+                cursor = tokenEnd;
+                continue;
             }
+            if (source.contains(candidate)) {
+                // The source itself contained this exact literal; keep it untouched.
+                out.append(answer, cursor, tokenEnd);
+                cursor = tokenEnd;
+                continue;
+            }
+            // Any other HD-prefixed token-like run is either a damaged placeholder or an unmapped
+            // identifier; retrying is safer than showing it or leaking it as a token.
+            corrupted = true;
+            out.append(answer, cursor, tokenEnd);
+            cursor = tokenEnd;
         }
         out.append(answer, cursor, answer.length());
+        if (requireAllTokens) {
+            for (int i = 0; i < tokens.size(); i++) {
+                if (!seen[i] && !source.contains(tokens.get(i))) {
+                    // A placeholder present in the prompt disappeared from the model answer.
+                    corrupted = true;
+                }
+            }
+        }
         return new RestoreResult(out.toString(), corrupted);
+    }
+
+    private static int indexOf(List<String> tokens, String token) {
+        for (int i = 0; i < tokens.size(); i++) if (tokens.get(i).equals(token)) return i;
+        return -1;
     }
 
     /**
@@ -169,13 +214,18 @@ final class PrivacyMask {
      */
     static String maskAndCall(PrivacyMask mask, String systemPrompt, String userPrompt, Call call)
             throws Exception {
+        return maskAndCall(mask, systemPrompt, userPrompt, true, call);
+    }
+
+    static String maskAndCall(PrivacyMask mask, String systemPrompt, String userPrompt,
+            boolean requireAllTokens, Call call) throws Exception {
         if (mask == null || !mask.enabled) return call.call(systemPrompt, userPrompt);
         String maskedSystem = mask.mask(systemPrompt);
         String maskedUser = mask.mask(userPrompt);
         if (mask.maskedValueCount() == 0) return call.call(maskedSystem, maskedUser);
         maskedSystem = maskedSystem + PLACEHOLDER_RULE;
         for (int attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-            RestoreResult restored = mask.restore(call.call(maskedSystem, maskedUser));
+            RestoreResult restored = mask.restore(call.call(maskedSystem, maskedUser), requireAllTokens);
             if (!restored.corrupted) return restored.text;
         }
         return "";
@@ -209,44 +259,11 @@ final class PrivacyMask {
         }
     }
 
-    private boolean looksDamaged(String normalized) {
-        if (normalized.length() == TOKEN_PREFIX.length() + TOKEN_SUFFIX_LENGTH
-                && normalized.startsWith(TOKEN_PREFIX) && allTokenChars(normalized)) {
-            return true;
-        }
-        for (String token : tokenToValue.keySet()) {
-            if (editDistanceAtMost(normalized, token, 2)) return true;
-        }
-        return false;
-    }
-
     private static boolean allTokenChars(String token) {
         for (int i = TOKEN_PREFIX.length(); i < token.length(); i++) {
             if (TOKEN_ALPHABET.indexOf(token.charAt(i)) < 0) return false;
         }
         return true;
-    }
-
-    private static boolean editDistanceAtMost(String a, String b, int limit) {
-        if (Math.abs(a.length() - b.length()) > limit) return false;
-        int[] previous = new int[b.length() + 1];
-        int[] current = new int[b.length() + 1];
-        for (int j = 0; j <= b.length(); j++) previous[j] = j;
-        for (int i = 1; i <= a.length(); i++) {
-            current[0] = i;
-            int rowMin = current[0];
-            for (int j = 1; j <= b.length(); j++) {
-                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
-                current[j] = Math.min(Math.min(current[j - 1] + 1, previous[j] + 1),
-                        previous[j - 1] + cost);
-                rowMin = Math.min(rowMin, current[j]);
-            }
-            if (rowMin > limit) return false;
-            int[] swap = previous;
-            previous = current;
-            current = swap;
-        }
-        return previous[b.length()] <= limit;
     }
 
     private static String normalize(String text) {
@@ -277,7 +294,12 @@ final class PrivacyMask {
             sum += digit;
             doubleDigit = !doubleDigit;
         }
-        return sum % 10 == 0;
+        if (sum % 10 == 0) return true;
+        // Notifications sometimes truncate or mistype a card; still recognize common 16-19 digit
+        // UnionPay (62), Visa (4), Mastercard (5) and domestic (6) BIN ranges.
+        if (digits.length() < 16 || digits.length() > 19) return false;
+        char first = digits.charAt(0);
+        return first == '6' || first == '4' || first == '5';
     }
 
     private static boolean validIdCard(String text) {
