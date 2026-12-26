@@ -115,6 +115,8 @@ public final class Config {
     public static final String KEY_API_MAX_TOKENS = "api_max_tokens";
     public static final String KEY_API_TEMPERATURE = "api_temperature";
     public static final String KEY_API_NO_THINK = "api_no_think";
+    /** Opt-in test switch: mask codes, phones, emails, ID and bank cards before third-party API calls. */
+    public static final String KEY_API_PRIVACY_MASK = "api_privacy_mask";
     public static final String KEY_SUMMARY_READY = "summary_ready";
     public static final String KEY_SUMMARY_REVISION = "summary_revision";
     public static final String METHOD_GET_API_CONFIG = "get_api_config";
@@ -125,6 +127,7 @@ public final class Config {
     public static final int DEFAULT_API_MAX_TOKENS = 256;
     public static final float DEFAULT_API_TEMPERATURE = 0.3f;
     public static final boolean DEFAULT_API_NO_THINK = true;
+    public static final boolean DEFAULT_API_PRIVACY_MASK = false;
     public static final long DEFAULT_SUMMARY_REVISION = 0L;
     public static final int API_MAX_TOKENS_LIMIT = 2048;
 

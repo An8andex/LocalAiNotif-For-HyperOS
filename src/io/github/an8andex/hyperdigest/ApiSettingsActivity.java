@@ -29,10 +29,11 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
     private static final String K_MAX = Config.KEY_API_MAX_TOKENS;
     private static final String K_TEMP = Config.KEY_API_TEMPERATURE;
     private static final String K_NO_THINK = Config.KEY_API_NO_THINK;
+    private static final String K_PRIVACY_MASK = Config.KEY_API_PRIVACY_MASK;
     private static final String K_KEY_SET = Config.KEY_API_KEY_SET;
 
     private HyperSettingsUi.Palette palette;
-    private HyperSettingsUi.SwitchRowParts noThinkRow;
+    private HyperSettingsUi.SwitchRowParts noThinkRow, privacyRow;
     private HyperSettingsUi.NavRowParts urlRow, modelRow, promptRow, maxRow, tempRow, keyRow, testRow;
     private Bundle config = new Bundle();
     private boolean busy;
@@ -100,9 +101,15 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
         LinearLayout behavior = HyperSettingsUi.createGroupCard(this, palette, 0);
         noThinkRow = HyperSettingsUi.createSwitchRow(this, palette,
                 Messages.API_NO_THINK_TITLE.get(), Messages.API_NO_THINK_HINT.get(),
-                true, true, true);
+                true, true, false);
         noThinkRow.row.setOnClickListener(v -> toggleNoThink());
         behavior.addView(noThinkRow.row);
+        behavior.addView(HyperSettingsUi.createInsetDivider(this, palette));
+        privacyRow = HyperSettingsUi.createSwitchRow(this, palette,
+                Messages.API_PRIVACY_TITLE.get(), Messages.API_PRIVACY_HINT.get(),
+                false, false, true);
+        privacyRow.row.setOnClickListener(v -> togglePrivacyMask());
+        behavior.addView(privacyRow.row);
         content.addView(behavior);
 
         content.addView(HyperSettingsUi.createSmallTitle(
@@ -261,11 +268,26 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
         saveApi(delta);
     }
 
+    private void togglePrivacyMask() {
+        if (busy) return;
+        boolean target = !privacyRow.toggle.isChecked();
+        privacyRow.row.performHapticFeedback(4);
+        privacyRow.toggle.setChecked(target, true);
+        Bundle delta = new Bundle();
+        delta.putBoolean(K_PRIVACY_MASK, target);
+        saveApi(delta);
+    }
+
+    private void setSwitchRowsClickable(boolean clickable) {
+        if (noThinkRow != null) noThinkRow.row.setClickable(clickable);
+        if (privacyRow != null) privacyRow.row.setClickable(clickable);
+    }
+
     // ---- IPC -----------------------------------------------------------------
 
     private void load() {
         busy = true;
-        noThinkRow.row.setClickable(false);
+        setSwitchRowsClickable(false);
         new Thread(() -> {
             Bundle cfg = null;
             try {
@@ -277,7 +299,7 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 busy = false;
-                noThinkRow.row.setClickable(true);
+                setSwitchRowsClickable(true);
                 if (result != null && "0".equals(result.getString("status"))) apply(result);
             });
         }, "LocalAiNotif-api-load").start();
@@ -285,7 +307,7 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
 
     private void saveApi(Bundle delta) {
         busy = true;
-        noThinkRow.row.setClickable(false);
+        setSwitchRowsClickable(false);
         new Thread(() -> {
             Bundle reply = null;
             try {
@@ -297,12 +319,14 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
             runOnUiThread(() -> {
                 busy = false;
                 if (isFinishing() || isDestroyed()) return;
-                noThinkRow.row.setClickable(true);
+                setSwitchRowsClickable(true);
                 if (result != null && "0".equals(result.getString("status"))) {
                     apply(result);
                 } else {
                     noThinkRow.toggle.setChecked(
                             config.getBoolean(K_NO_THINK, Config.DEFAULT_API_NO_THINK), true);
+                    privacyRow.toggle.setChecked(
+                            config.getBoolean(K_PRIVACY_MASK, Config.DEFAULT_API_PRIVACY_MASK), true);
                     String reason = result == null ? null : result.getString("reason");
                     toast(reason == null ? Messages.API_SAVE_FAILED.get()
                             : Messages.API_SAVE_FAILED_DETAIL.format(reason));
@@ -353,6 +377,10 @@ public final class ApiSettingsActivity extends Activity implements SummaryProbeU
         if (noThinkRow != null && !busy) {
             noThinkRow.toggle.setChecked(
                     config.getBoolean(K_NO_THINK, Config.DEFAULT_API_NO_THINK), false);
+        }
+        if (privacyRow != null && !busy) {
+            privacyRow.toggle.setChecked(
+                    config.getBoolean(K_PRIVACY_MASK, Config.DEFAULT_API_PRIVACY_MASK), false);
         }
     }
 

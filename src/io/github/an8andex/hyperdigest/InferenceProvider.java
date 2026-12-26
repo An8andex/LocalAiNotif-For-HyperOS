@@ -125,7 +125,7 @@ public final class InferenceProvider extends ContentProvider {
     private static final String CODE_END =
             "(?![A-Za-z0-9-])(?!\\s*(?:分钟|分|秒|小时|天|条|次|个|笔|元|折|位))";
     /** Matches explicit OTP / pickup / verification codes that must never be dropped or mutated. */
-    private static final java.util.regex.Pattern EXPLICIT_CODE_PATTERN =
+    static final java.util.regex.Pattern EXPLICIT_CODE_PATTERN =
             java.util.regex.Pattern.compile(
                     "(?i)" + CODE_LABEL + CODE_SEPARATOR
                     + "([A-Za-z0-9]{1,3}(?:-[A-Za-z0-9]{1,4}){1,3}|[A-Za-z0-9]{4,8})" + CODE_END);
@@ -629,6 +629,8 @@ public final class InferenceProvider extends ContentProvider {
                 prefs.getFloat(Config.KEY_API_TEMPERATURE, Config.DEFAULT_API_TEMPERATURE));
         out.putBoolean(Config.KEY_API_NO_THINK,
                 prefs.getBoolean(Config.KEY_API_NO_THINK, Config.DEFAULT_API_NO_THINK));
+        out.putBoolean(Config.KEY_API_PRIVACY_MASK,
+                prefs.getBoolean(Config.KEY_API_PRIVACY_MASK, Config.DEFAULT_API_PRIVACY_MASK));
         out.putString(Config.KEY_INFERENCE_ENGINE, readInferenceEngine());
         out.putBoolean(Config.KEY_API_KEY_SET,
                 hasUsableApiKey(prefs.getString(SummaryApiClient.KEY_ENCRYPTED, "")));
@@ -659,6 +661,9 @@ public final class InferenceProvider extends ContentProvider {
         boolean noThink = input.containsKey(Config.KEY_API_NO_THINK)
                 ? input.getBoolean(Config.KEY_API_NO_THINK)
                 : prefs.getBoolean(Config.KEY_API_NO_THINK, Config.DEFAULT_API_NO_THINK);
+        boolean privacyMask = input.containsKey(Config.KEY_API_PRIVACY_MASK)
+                ? input.getBoolean(Config.KEY_API_PRIVACY_MASK)
+                : prefs.getBoolean(Config.KEY_API_PRIVACY_MASK, Config.DEFAULT_API_PRIVACY_MASK);
 
         if (input.containsKey(Config.KEY_API_URL) && !url.isEmpty()) {
             try {
@@ -691,6 +696,7 @@ public final class InferenceProvider extends ContentProvider {
                 .putInt(Config.KEY_API_MAX_TOKENS, tokens)
                 .putFloat(Config.KEY_API_TEMPERATURE, temperature)
                 .putBoolean(Config.KEY_API_NO_THINK, noThink)
+                .putBoolean(Config.KEY_API_PRIVACY_MASK, privacyMask)
                 .putLong(Config.KEY_SUMMARY_REVISION, prefs.getLong(
                         Config.KEY_SUMMARY_REVISION, Config.DEFAULT_SUMMARY_REVISION) + 1L);
         if (encrypted != null) {
@@ -854,6 +860,7 @@ public final class InferenceProvider extends ContentProvider {
         out.putInt(Config.KEY_API_MAX_TOKENS, api.settings().maxTokens);
         out.putFloat(Config.KEY_API_TEMPERATURE, api.settings().temperature);
         out.putBoolean(Config.KEY_API_NO_THINK, api.settings().noThink);
+        out.putBoolean(Config.KEY_API_PRIVACY_MASK, api.settings().privacyMask);
         out.putLong(Config.KEY_SUMMARY_REVISION, api.revision());
         IdleLearning idleLearning = readIdleLearning(prefs, System.currentTimeMillis());
         out.putBoolean(Config.KEY_BETA_IDLE_ENABLED, prefs.getBoolean(
@@ -1863,7 +1870,8 @@ public final class InferenceProvider extends ContentProvider {
                 prefs.getString(Config.KEY_API_PROMPT, ""),
                 prefs.getInt(Config.KEY_API_MAX_TOKENS, Config.DEFAULT_API_MAX_TOKENS),
                 prefs.getFloat(Config.KEY_API_TEMPERATURE, Config.DEFAULT_API_TEMPERATURE),
-                prefs.getBoolean(Config.KEY_API_NO_THINK, Config.DEFAULT_API_NO_THINK)),
+                prefs.getBoolean(Config.KEY_API_NO_THINK, Config.DEFAULT_API_NO_THINK),
+                prefs.getBoolean(Config.KEY_API_PRIVACY_MASK, Config.DEFAULT_API_PRIVACY_MASK)),
                 prefs.getString(SummaryApiClient.KEY_ENCRYPTED, ""),
                 prefs.getLong(Config.KEY_SUMMARY_REVISION, Config.DEFAULT_SUMMARY_REVISION));
     }

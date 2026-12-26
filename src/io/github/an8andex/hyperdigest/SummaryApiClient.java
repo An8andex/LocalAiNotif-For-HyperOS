@@ -28,13 +28,16 @@ final class SummaryApiClient {
         final int maxTokens;
         final float temperature;
         final boolean noThink;
-        Settings(String url, String model, String prompt, int maxTokens, float temperature, boolean noThink) {
+        final boolean privacyMask;
+        Settings(String url, String model, String prompt, int maxTokens, float temperature,
+                boolean noThink, boolean privacyMask) {
             this.url = url; this.model = model; this.prompt = prompt;
             this.maxTokens = maxTokens; this.temperature = temperature; this.noThink = noThink;
+            this.privacyMask = privacyMask;
         }
 
         Settings withMaxTokens(int tokens) {
-            return new Settings(url, model, prompt, tokens, temperature, noThink);
+            return new Settings(url, model, prompt, tokens, temperature, noThink, privacyMask);
         }
     }
 
@@ -71,6 +74,13 @@ final class SummaryApiClient {
     static String summarize(Settings settings, String apiKey, String systemPrompt,
             String userPrompt) throws Exception {
         if (apiKey == null || apiKey.isEmpty()) throw new IllegalStateException("API key is not configured");
+        PrivacyMask mask = new PrivacyMask(settings.privacyMask);
+        return PrivacyMask.maskAndCall(mask, systemPrompt, userPrompt,
+                (maskedSystem, maskedUser) -> summarizeTransport(settings, apiKey, maskedSystem, maskedUser));
+    }
+
+    private static String summarizeTransport(Settings settings, String apiKey, String systemPrompt,
+            String userPrompt) throws Exception {
         try {
             return summarizeOnce(settings, apiKey, systemPrompt, userPrompt, settings.noThink ? 2 : 0);
         } catch (Rejected rejection) {
