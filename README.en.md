@@ -19,7 +19,7 @@ This fork keeps HyperOS group summaries and single-notification recaps. It defau
 
 ## Download and Installation
 
-The current test build is **`2.8.5beta10`** (`versionCode 71`, package `io.github.an8andex.hyperdigest`), synced to upstream `v2.3.6`. Both the regular test package and the `2.8.5beta10-debug` diagnostic build are provided. [Download APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
+The current stable release is **`2.8.5`** (`versionCode 72`, package `io.github.an8andex.hyperdigest`), synced to upstream `v2.3.6`. Both the regular release and the `2.8.5-debug` diagnostic build are provided. [Download APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
 
 1. Target environment: **HyperOS 4 / Android 17 / ARM64** with LSPosed supporting `libxposed` API 102. Other versions are not yet verified.
 2. Enable the module in LSPosed and select the System Framework, System UI, Notification management, Settings, and module scopes; also select Xiaomi AI Service (`com.xiaomi.aiservice`) when using MiMo. [Scope list](META-INF/xposed/scope.list)
@@ -49,6 +49,10 @@ You can enter an HTTPS domain, a `/v1` base URL, or a full Chat Completions URL;
 
 ## Recent Updates
 
+- **2.8.5 stable** (`versionCode 72`):
+  - Fixed duplicate notification ringtone on HyperOS after priority classification: module-initiated refreshes now carry a transient `localai.silent_update` marker so SystemUI skips the extra alert and heads-up scheduling, while native app notifications still ring normally.
+  - Synced upstream `v2.3.6`: recover notification rows occasionally hidden after Control Center handoffs (with an idle timeout fallback) and skip redundant HyperMusicCover lock screen moon refreshes; also added the English README.
+  - Includes all features and fixes from 2.8.5beta1–beta10: unified Diagnostics and logs entry, idle-time batching (per-item counting, adaptive threshold, promotions excluded), summary/recap accuracy improvements, in-app update channels with Atom fallback, QQ beta group popup frequency adjustment, and hardened update/download paths.
 - **2.8.5beta10**:
   - Fixed duplicate notification ringtone on HyperOS after priority classification: module-initiated refreshes now carry a transient `localai.silent_update` marker so SystemUI skips the extra alert and heads-up scheduling, while native app notifications still ring normally.
   - Synced upstream `v2.3.6`: recover notification rows occasionally hidden after Control Center handoffs (with an idle timeout fallback) and skip redundant HyperMusicCover lock screen moon refreshes; also added the English README.

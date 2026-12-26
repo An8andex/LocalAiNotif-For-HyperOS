@@ -19,7 +19,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 下载与安装
 
-当前测试版 **`2.8.5beta10`**（`versionCode 71`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.6`。提供正式测试包与 `2.8.5beta10-debug` 详细日志调试包。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
+当前正式版 **`2.8.5`**（`versionCode 72`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.6`。提供正式版与 `2.8.5-debug` 详细日志调试包。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
 
 1. 目标环境为 **HyperOS 4 / Android 17 / ARM64**，使用支持 `libxposed` API 102 的 LSPosed。其他版本兼容性待验证。
 2. 在 LSPosed 中启用模块，勾选系统框架、系统界面、通知管理、设置与模块自身作用域；使用 MiMo 时再勾选小米 AI 服务（`com.xiaomi.aiservice`）。 [作用域列表](META-INF/xposed/scope.list)
@@ -49,6 +49,10 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 近期更新
 
+- **2.8.5 正式版**（`versionCode 72`）：
+  - 修复 HyperOS 上重要通知分类完成后重复响铃：模块自身刷新通知时仅临时标记 `localai.silent_update`，SystemUI 跳过该次提示音与横幅调度，应用原生通知仍正常响铃。
+  - 同步上游 `v2.3.6`：修复控制中心切回通知栏偶发通知行隐藏（含空闲超时兜底）、优化 HyperOS 锁屏 HyperMusicCover 月亮刷新，并新增英文 README。
+  - 完整包含 2.8.5beta1–beta10 的全部功能与修复：诊断与日志合并入口、空闲时段批处理（单条计数、自适应阈值、推广排除）、摘要与概括准确度优化、APP 内更新渠道与 Atom 回退、QQ 内测群弹窗频率调整、更新与下载链路加固。
 - **2.8.5beta10**：
   - 修复 HyperOS 上重要通知分类完成后重复响铃：模块自身刷新通知时仅临时标记 `localai.silent_update`，SystemUI 跳过该次提示音与横幅调度，应用原生通知仍正常响铃。
   - 同步上游 `v2.3.6`：修复控制中心切回通知栏偶发通知行隐藏（含空闲超时兜底）、优化 HyperOS 锁屏 HyperMusicCover 月亮刷新，并新增英文 README。

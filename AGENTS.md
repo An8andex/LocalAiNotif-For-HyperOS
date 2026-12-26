@@ -1,6 +1,6 @@
 # HyperDigest Agent 开发指引
 
-本仓库是面向 **HyperOS 4 / Android 17** 的 LSPosed 本地端侧通知智能模块 Fork（包名 `io.github.an8andex.hyperdigest`，当前同步上游 `v2.3.6`）。详细架构设计见 `docs/design.md`，Fork 构建说明见 `FORK_README.md`。
+本仓库是面向 **HyperOS 4 / Android 17** 的 LSPosed 本地端侧通知智能模块 Fork（包名 `io.github.an8andex.hyperdigest`，当前正式版 `2.8.5`，同步上游 `v2.3.6`）。详细架构设计见 `docs/design.md`，Fork 构建说明见 `FORK_README.md`。
 
 ## 关键工程约束
 
@@ -10,7 +10,7 @@
 - **修改边界**：改动设置页时不要波及 Xposed Hook（`ModuleMain` / `NotificationSummaries` / `SystemUi*` / `PrioritySectionFrame`）、`InferenceProvider` 或 `AndroidManifest.xml`。
 - **签名与构建契约（严禁回退或泄漏密钥）**：
   - 个人测试构建使用 `tools/personal-test/build-lite.sh`：复用经 SHA-256 校验的上游 `v2.3.6` 官方 APK 的资源、原生库与 Xposed 元数据，`tools/personal-test/patch-axml.py` 在 AXML 层写入版本号、`HyperDigest` 标签、`allowBackup=false` 与 `.ApiSettingsActivity`。编译前由 `tools/i18n.py` 与 `tools/generate_version.py` 生成 `Messages.java`、`ModuleVersion.java`。
-  - 版本号四处同步：`AndroidManifest.xml`、`tools/personal-test/patch-axml.py` 的 `NEW_VERSION_CODE` / `NEW_VERSION_NAME`、`tools/personal-test/build-lite.sh` 的 `APK_NAME` 与注释；`Config.MODULE_VERSION_*` 已改为读取生成的 `ModuleVersion`，不再手改。
+  - 版本号四处同步（当前 `72 / 2.8.5`）：`AndroidManifest.xml`、`tools/personal-test/patch-axml.py` 的 `NEW_VERSION_CODE` / `NEW_VERSION_NAME`、`tools/personal-test/build-lite.sh` 的 `APK_NAME` 与注释；`Config.MODULE_VERSION_*` 已改为读取生成的 `ModuleVersion`，不再手改。
   - **本地签名**：`build-lite.sh` 读取外部 `KEYSTORE`、`KS_ALIAS`、`KS_PASS`（`KS_KEY_PASS` 可选），Fork 使用 `localainotif-fork.p12`（证书 SHA-256 `db9a07706b1162a621bf2495b3373da645c05f19754b6daf8ae8d07649ed35e2`）。缺失配置时直接报错退出，**严禁**回退到 debug 密钥或静默新建密钥，**严禁**将任何密钥、口令提交入库或打印到日志/文档。
   - **发布流程**：本地 `build-lite.sh` 构建签名后提交并打标签 `<versionCode>-<versionName>`，推送 GitHub `main` 与标签；GitHub Release 与 LSPosed 镜像仓库由维护者手动上传（上游自动发版工作流与 Xposed 同步脚本已从本仓库移除）。
 - **安装后调试**：安装新版本后进行调试时，直接通过 `adb` 重启 SystemUI（`com.android.systemui`）即可，无需重启整机。

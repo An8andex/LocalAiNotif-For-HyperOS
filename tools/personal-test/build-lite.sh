@@ -4,7 +4,7 @@
 # Rationale: Google only ships an x86_64 aapt2, this host is aarch64 and has no
 # x86_64 runtime. resources/ and resources.arsc are therefore taken byte-for-byte
 # from the official upstream release, and only AndroidManifest.xml is patched at the
-# AXML level (versionCode 71, versionName 2.8.5beta10, allowBackup=false, plus four
+# AXML level (versionCode 72, versionName 2.8.5, allowBackup=false, plus four
 # unexported <activity> elements). Native libraries and the Xposed metadata are copied and
 # hash-verified against that same official APK.
 #
@@ -13,8 +13,8 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-OFFICIAL_APK=${OFFICIAL_APK:?set OFFICIAL_APK to the upstream v2.3.5 release APK}
-OFFICIAL_SHA256=56b217ef49e3661ed768716a19f344bce08472627e5205b43f894f37227f31b9
+OFFICIAL_APK=${OFFICIAL_APK:?set OFFICIAL_APK to the upstream v2.3.6 release APK}
+OFFICIAL_SHA256=784c3d4fd9bf9bfc46a5e48598694e70094123aa3ebc8ef2f74f65ae60cb48b3
 ANDROID_JAR=${ANDROID_JAR:?set ANDROID_JAR to API 36 android.jar}
 D8_JAR=${D8_JAR:?set D8_JAR to the R8/D8 JAR}
 APKSIGNER_JAR=${APKSIGNER_JAR:-}
@@ -25,9 +25,9 @@ KS_ALIAS=${KS_ALIAS:-localai}
 UNSIGNED_ONLY=${UNSIGNED_ONLY:-0}
 DEBUG_BUILD=${DEBUG_BUILD:-0}
 if [ "$DEBUG_BUILD" = 1 ]; then
-    APK_NAME=${APK_NAME:-HyperDigest-v2.8.5beta10-debug.apk}
+    APK_NAME=${APK_NAME:-HyperDigest-v2.8.5-debug.apk}
 else
-    APK_NAME=${APK_NAME:-HyperDigest-v2.8.5beta10.apk}
+    APK_NAME=${APK_NAME:-HyperDigest-v2.8.5.apk}
 fi
 OUT_DIR=${OUT_DIR:-$ROOT/.personal-test-output}
 

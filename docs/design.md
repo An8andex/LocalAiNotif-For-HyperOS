@@ -1,6 +1,6 @@
 # LocalAiNotif For HyperOS 现行架构设计
 
-> 对应代码版本：**2.8.5beta10**（`versionCode = 71`，`minSdkVersion = 34`，`targetSdkVersion = 36`，`libxposed` API 102）
+> 对应代码版本：**2.8.5**（`versionCode = 72`，`minSdkVersion = 34`，`targetSdkVersion = 36`，`libxposed` API 102）
 > 实测环境：**HyperOS 4 / Android 17**（主力机型小米 15 `SM8750` Hexagon `v79`；另实测小米 14 `SM8650` Hexagon `v75`、小米 15S Pro `dijun` 玄戒 O1 端侧 F1、小米 18 Pro `hongkong` `SM8950` 高通 QNN 系统 MiMo）
 
 本文档记录模块当前的进程拓扑、全作用域 Hook 符号清单、跨进程 IPC 协议、双推理后端（MNN 本地模型与玄戒/小米 18 系列小米系统模型）以及五大通知智能功能的实现契约。
