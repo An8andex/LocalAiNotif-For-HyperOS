@@ -43,10 +43,15 @@ final class PrivacyMask {
             "(?<!\\d)(?:\\d[ -]?){12,18}\\d(?!\\d)");
     private static final Pattern PHONE = Pattern.compile(
             "(?<![A-Za-z0-9])(?:\\+?86[ -]?)?1[3-9]\\d(?:[ -]?\\d{4}){2}(?![A-Za-z0-9])");
-    /** Placeholder shape plus tolerance for spaces/hyphens or case changes. */
-    /** Token-like text; a different shape, separator or letter case is damage and triggers a retry. */
-    private static final Pattern TOKEN_SHAPE = Pattern.compile(
-            "(?i)(?<![A-Za-z0-9])HD(?:[ \t-]?[A-Z0-9]){1,12}(?![A-Za-z0-9])");
+    /** Full 8-character placeholder shape (case-insensitive); never crosses word boundaries. */
+    private static final Pattern TOKEN_EXACT = Pattern.compile(
+            "(?i)(?<![A-Za-z0-9])HD[A-Z0-9]{6}(?![A-Za-z0-9])");
+    /** Any contiguous HD-prefixed word, including hyphenated or truncated variants. */
+    private static final Pattern HD_WORD = Pattern.compile(
+            "(?i)(?<![A-Za-z0-9])HD[A-Z0-9-]*[A-Z0-9](?![A-Za-z0-9])");
+    /** Spaced token fragment: "HD Z R3 PV" / "HDZR 3PVU" style runs with at least 2 groups. */
+    private static final Pattern HD_SPACED = Pattern.compile(
+            "(?i)(?<![A-Za-z0-9])HD(?:[ \\t][A-Z0-9]{1,4}){1,7}(?![A-Za-z0-9])");
 
     private final boolean enabled;
     private final Random random;
@@ -135,8 +140,9 @@ final class PrivacyMask {
     }
 
     /**
-     * Restores placeholders in a model answer. {@code corrupted} is set when a placeholder-shaped
-     * sequence that cannot be mapped survives, so the caller can retry instead of showing garbage.
+     * Restores placeholders in a model answer. {@code corrupted} is set when a placeholder is
+     * missing, changed in case/separator, truncated, or replaced by a near-identical token, so the
+     * caller can retry instead of showing garbage.
      */
     RestoreResult restore(String answer) {
         return restore(answer, true);
@@ -157,37 +163,31 @@ final class PrivacyMask {
         String source = original.toString();
         List<String> tokens = new ArrayList<>(tokenToValue.keySet());
         boolean[] seen = new boolean[tokens.size()];
+        List<Span> spans = collectCandidates(answer);
         StringBuilder out = new StringBuilder(answer.length() + 32);
         int cursor = 0;
         boolean corrupted = false;
-        Matcher shape = TOKEN_SHAPE.matcher(answer);
-        while (shape.find()) {
-            int start = shape.start();
-            int end = shape.end();
-            if (start < cursor) continue;
-            int tokenStart = start;
-            int tokenEnd = end;
-            while (tokenStart < tokenEnd && answer.charAt(tokenStart) == ' ') tokenStart++;
-            while (tokenEnd > tokenStart && answer.charAt(tokenEnd - 1) == ' ') tokenEnd--;
-            String candidate = answer.substring(tokenStart, tokenEnd);
+        for (Span span : spans) {
+            if (span.start < cursor) continue;
+            String candidate = span.value;
             String exactValue = candidate.length() == TOKEN_LENGTH
                     && candidate.startsWith(TOKEN_PREFIX)
                     ? tokenToValue.get(candidate) : null;
             if (exactValue != null) {
                 seen[indexOf(tokens, candidate)] = true;
-                out.append(answer, cursor, tokenStart).append(exactValue);
-                cursor = tokenEnd;
+                out.append(answer, cursor, span.start).append(exactValue);
+                cursor = span.end;
                 continue;
             }
             if (source.contains(candidate)) {
                 // The source itself contained this exact literal; keep it untouched.
-                out.append(answer, cursor, tokenEnd);
-                cursor = tokenEnd;
+                out.append(answer, cursor, span.end);
+                cursor = span.end;
                 continue;
             }
             if (looksLikeDamagedToken(candidate, tokens)) corrupted = true;
-            out.append(answer, cursor, tokenEnd);
-            cursor = tokenEnd;
+            out.append(answer, cursor, span.end);
+            cursor = span.end;
         }
         out.append(answer, cursor, answer.length());
         if (requireAllTokens) {
@@ -201,37 +201,69 @@ final class PrivacyMask {
         return new RestoreResult(out.toString(), corrupted);
     }
 
+    /**
+     * Finds non-overlapping candidates. Exact 8-character shapes win over the broader HD word
+     * scan, so a real placeholder is never merged with an adjacent word.
+     */
+    private static List<Span> collectCandidates(String answer) {
+        List<Span> exact = new ArrayList<>();
+        Matcher exactMatcher = TOKEN_EXACT.matcher(answer);
+        while (exactMatcher.find()) {
+            exact.add(new Span(exactMatcher.start(), exactMatcher.end(), exactMatcher.group(), 1));
+        }
+        List<Span> all = new ArrayList<>(exact);
+        addUncovered(HD_WORD, answer, exact, all);
+        addUncovered(HD_SPACED, answer, exact, all);
+        all.sort(Comparator.comparingInt((Span s) -> s.start)
+                .thenComparingInt((Span s) -> -(s.end - s.start)));
+        List<Span> selected = new ArrayList<>(all.size());
+        int coveredUntil = 0;
+        for (Span span : all) {
+            if (span.start < coveredUntil) continue;
+            selected.add(span);
+            coveredUntil = span.end;
+        }
+        return selected;
+    }
+
+    private static void addUncovered(Pattern pattern, String answer, List<Span> exact, List<Span> all) {
+        Matcher matcher = pattern.matcher(answer);
+        while (matcher.find()) {
+            int start = matcher.start();
+            int end = matcher.end();
+            boolean covered = false;
+            for (Span e : exact) {
+                if (start >= e.start && end <= e.end) {
+                    covered = true;
+                    break;
+                }
+            }
+            if (!covered) all.add(new Span(start, end, matcher.group(), 0));
+        }
+    }
+
     private static boolean looksLikeDamagedToken(String candidate, List<String> tokens) {
         String normalized = normalize(candidate);
-        // Exact 8-char token shape (case/separator variant after normalization), or a
-        // separator/hyphen/spacing variant that still has the token character count.
-        if (normalized.length() == TOKEN_LENGTH && normalized.startsWith(TOKEN_PREFIX)
-                && allTokenChars(normalized)) {
+        if (!normalized.startsWith(TOKEN_PREFIX) || !isUpperAlnum(normalized)) return false;
+        if (normalized.length() >= TOKEN_LENGTH - 2 && normalized.length() <= TOKEN_LENGTH) {
+            // Truncated, separator/case variant or full-shape unknown token.
             return true;
         }
-        // A copy of the token with one changed/repeated/dropped character (e.g. HDXXXXXX, HDZZZZZZ).
-        String upper = candidate.toUpperCase(Locale.ROOT);
         for (String token : tokens) {
-            if (upper.length() == TOKEN_LENGTH && upper.startsWith(TOKEN_PREFIX)
-                    && sharedPrefixLength(upper, token) >= 5) {
-                return true;
-            }
-            if (upper.length() == TOKEN_LENGTH && upper.startsWith("HD")
-                    && levenshteinAtMost(upper, token, 1)) {
-                return true;
-            }
+            if (editDistanceAtMost(normalized, token, 2)) return true;
         }
         return false;
     }
 
-    private static int sharedPrefixLength(String a, String b) {
-        int limit = Math.min(a.length(), b.length());
-        int i = 0;
-        while (i < limit && a.charAt(i) == b.charAt(i)) i++;
-        return i;
+    private static boolean isUpperAlnum(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (!((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9'))) return false;
+        }
+        return true;
     }
 
-    private static boolean levenshteinAtMost(String a, String b, int limit) {
+    private static boolean editDistanceAtMost(String a, String b, int limit) {
         if (Math.abs(a.length() - b.length()) > limit) return false;
         int[] previous = new int[b.length() + 1];
         int[] current = new int[b.length() + 1];
@@ -256,6 +288,16 @@ final class PrivacyMask {
     private static int indexOf(List<String> tokens, String token) {
         for (int i = 0; i < tokens.size(); i++) if (tokens.get(i).equals(token)) return i;
         return -1;
+    }
+
+    private static String normalize(String text) {
+        StringBuilder sb = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '-') continue;
+            sb.append(Character.toUpperCase(ch));
+        }
+        return sb.toString();
     }
 
     /**
@@ -309,23 +351,6 @@ final class PrivacyMask {
             this.value = value;
             this.priority = priority;
         }
-    }
-
-    private static boolean allTokenChars(String token) {
-        for (int i = TOKEN_PREFIX.length(); i < token.length(); i++) {
-            if (TOKEN_ALPHABET.indexOf(token.charAt(i)) < 0) return false;
-        }
-        return true;
-    }
-
-    private static String normalize(String text) {
-        StringBuilder sb = new StringBuilder(text.length());
-        for (int i = 0; i < text.length(); i++) {
-            char ch = text.charAt(i);
-            if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '-') continue;
-            sb.append(Character.toUpperCase(ch));
-        }
-        return sb.toString();
     }
 
     private static boolean validBankCard(String text) {

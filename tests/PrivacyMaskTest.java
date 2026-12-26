@@ -17,6 +17,8 @@ final class PrivacyMaskTest {
         sourceLeadingTokenIsNotMistakenForGenerated();
         emptyAnswerIsDamagedAndRetried();
         ordinaryHdWordsAreNotDamaged();
+        ordinaryHdWordsDoNotSwallowAdjacentTokens();
+        truncatedTokenIsDamaged();
         retriesOnCorruptedPlaceholderAndGivesUpAfterThreeRetries();
         maskAndCallAppendsInstructionOnlyWhenNeeded();
         System.out.println("PrivacyMaskTest passed");
@@ -171,6 +173,33 @@ final class PrivacyMaskTest {
         String token = generated.substring(0, PrivacyMask.TOKEN_LENGTH);
         require(masked.contains("HDABC234") && !token.equals("HDABC234"),
                 "generated token is distinct from source literal");
+    }
+
+    private static void ordinaryHdWordsDoNotSwallowAdjacentTokens() throws Exception {
+        PrivacyMask mask = new PrivacyMask(true, new Random(61));
+        String masked = mask.mask("验证码是6633");
+        String token = tokenIn(masked);
+        for (String prefix : new String[]{"HDR ", "HD2 ", "HD "}) {
+            PrivacyMask.RestoreResult r = mask.restore(prefix + token);
+            require(!r.corrupted && r.text.equals(prefix + "6633"),
+                    "ordinary word before token stays separate: " + prefix + r.text);
+        }
+        AtomicInteger calls = new AtomicInteger();
+        String out = PrivacyMask.maskAndCall(mask, "sys", "验证码是6633", (system, user) ->
+                "HDR " + tokenIn(user));
+        require(calls.get() == 0 && "HDR 6633".equals(out), "HDR + token restores without retry");
+    }
+
+    private static void truncatedTokenIsDamaged() {
+        PrivacyMask mask = new PrivacyMask(true, new Random(67));
+        String masked = mask.mask("验证码是6633");
+        String token = tokenIn(masked);
+        PrivacyMask.RestoreResult truncated = mask.restore(token.substring(0, token.length() - 1) + " 验证码是" + token);
+        require(truncated.corrupted, "truncated token alongside real token is damage");
+        PrivacyMask.RestoreResult spaced = mask.restore(
+                token.substring(0, 2) + " " + token.substring(2, 4) + " " + token.substring(4)
+                        + " 验证码是" + token);
+        require(spaced.corrupted, "space-split token alongside real token is damage");
     }
 
     private static void classifierOmissionDoesNotFailWhileMangledDoes() throws Exception {
