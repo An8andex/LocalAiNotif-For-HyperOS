@@ -24,8 +24,8 @@ TYPE_STRING = 0x03
 TYPE_INT_DEC = 0x10
 TYPE_INT_BOOLEAN = 0x12
 
-NEW_VERSION_CODE = 72
-NEW_VERSION_NAME = "2.8.5"
+NEW_VERSION_CODE = 73
+NEW_VERSION_NAME = "2.8.5-privacy-beta1"
 if os.environ.get("AXML_DEBUG") == "1":
     NEW_VERSION_NAME += "-debug"
 NEW_ACTIVITY_NAME = ".ApiSettingsActivity"

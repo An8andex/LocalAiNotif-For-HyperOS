@@ -29,7 +29,7 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 下载与安装
 
-当前正式版 **`2.8.5`**（`versionCode 72`，包名 `io.github.an8andex.hyperdigest`），已同步上游 `v2.3.6`。提供正式版与 `2.8.5-debug` 详细日志调试包。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
+当前预发布测试版 **`2.8.5-privacy-beta1`**（`versionCode 73`，包名 `io.github.an8andex.hyperdigest`），新增第三方 API 隐私保护（测试版，默认关闭）；正式版为 **`2.8.5`**（`versionCode 72`），已同步上游 `v2.3.6`。提供预发布版、正式版与对应 `-debug` 详细日志调试包。 [下载 APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
 
 1. 目标环境为 **HyperOS 4 / Android 17 / ARM64**，使用支持 `libxposed` API 102 的 LSPosed。其他版本兼容性待验证。
 2. 在 LSPosed 中启用模块，勾选系统框架、系统界面、通知管理、设置与模块自身作用域；使用 MiMo 时再勾选小米 AI 服务（`com.xiaomi.aiservice`）。 [作用域列表](META-INF/xposed/scope.list)
@@ -59,6 +59,10 @@ HyperOS 通知的端侧 AI 摘要模块。基于上游 [LocalAiNotif For HyperOS
 
 ## 近期更新
 
+- **2.8.5-privacy-beta1 预发布测试版**（`versionCode 73`）：
+  - 新增「第三方 API → 输出行为 → 隐私保护（测试版）」，默认关闭；开启后发送前将验证码、取件码、手机号、邮箱、银行卡号、18 位身份证号替换为 `HD` 开头占位符，模型返回后本机精确还原，映射仅存内存。
+  - 模型漏掉或改写占位符时最多重试 3 次（最多 4 次请求），仍失败则放弃该条 AI 摘要并回退系统原生文本。
+  - 修复：模型/APK 下载哈希严格校验（缺哈希直接拒绝，模型源固定具体 commit）；「减少打扰」本地开关线程收敛；清理无用代码并在五语言中明确告知第三方 API 会收到通知标题与正文；分组摘要指纹不再修改调用方列表。
 - **2.8.5 正式版**（`versionCode 72`）：
   - 修复 HyperOS 上重要通知分类完成后重复响铃：模块自身刷新通知时仅临时标记 `localai.silent_update`，SystemUI 跳过该次提示音与横幅调度，应用原生通知仍正常响铃。
   - 同步上游 `v2.3.6`：修复控制中心切回通知栏偶发通知行隐藏（含空闲超时兜底）、优化 HyperOS 锁屏 HyperMusicCover 月亮刷新，并新增英文 README。

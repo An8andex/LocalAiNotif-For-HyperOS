@@ -29,7 +29,7 @@ This fork keeps HyperOS group summaries, single-notification recaps, the Priorit
 
 ## Download and Installation
 
-The current stable release is **`2.8.5`** (`versionCode 72`, package `io.github.an8andex.hyperdigest`), synced to upstream `v2.3.6`. Both the regular release and the `2.8.5-debug` diagnostic build are provided. [Download APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
+The current pre-release test build is **`2.8.5-privacy-beta1`** (`versionCode 73`, package `io.github.an8andex.hyperdigest`), adding opt-in third-party API privacy protection (beta, off by default). The current stable release is **`2.8.5`** (`versionCode 72`), synced to upstream `v2.3.6`. The pre-release, stable release, and matching `-debug` diagnostic builds are provided. [Download APK](https://github.com/An8andex/LocalAiNotif-For-HyperOS/releases)
 
 1. Target environment: **HyperOS 4 / Android 17 / ARM64** with LSPosed supporting `libxposed` API 102. Other versions are not yet verified.
 2. Enable the module in LSPosed and select the System Framework, System UI, Notification management, Settings, and module scopes; also select Xiaomi AI Service (`com.xiaomi.aiservice`) when using MiMo. [Scope list](META-INF/xposed/scope.list)
@@ -59,6 +59,10 @@ You can enter an HTTPS domain, a `/v1` base URL, or a full Chat Completions URL;
 
 ## Recent Updates
 
+- **2.8.5-privacy-beta1 pre-release** (`versionCode 73`):
+  - Adds **Third-party API → Output behavior → Privacy protection (beta)**, off by default. When enabled, verification codes, pickup codes, phone numbers, email addresses, bank card numbers and 18-digit ID numbers are replaced with `HD`-prefixed placeholders before sending; answers are restored exactly on-device and the mapping stays in memory only.
+  - If the model omits or rewrites a placeholder, the request retries up to 3 times (at most 4 requests), then gives up on that AI summary and falls back to native notification text.
+  - Fixes: strict model/APK download hash verification (missing hashes are rejected; model sources are pinned to specific commits); thread-safe local "Reduce interruptions" toggle; dead-code cleanup and explicit five-language disclosure that third-party APIs receive notification titles and bodies; group summary fingerprints no longer mutate the caller's list.
 - **2.8.5 stable** (`versionCode 72`):
   - Fixed duplicate notification ringtone on HyperOS after priority classification: module-initiated refreshes now carry a transient `localai.silent_update` marker so SystemUI skips the extra alert and heads-up scheduling, while native app notifications still ring normally.
   - Synced upstream `v2.3.6`: recover notification rows occasionally hidden after Control Center handoffs (with an idle timeout fallback) and skip redundant HyperMusicCover lock screen moon refreshes; also added the English README.
